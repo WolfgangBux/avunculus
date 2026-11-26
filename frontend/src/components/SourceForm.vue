@@ -1,6 +1,8 @@
 <script>
-import { ref, reactive, computed, onMounted, defineComponent } from 'vue'
-import { createSource, updateSource } from '../api/sources.js'
+import { ref, reactive, computed, watch, onMounted, defineComponent } from 'vue'
+import { createSource, updateSource, mergeSource, sourceLabel } from '../api/sources.js'
+import { useNotify, useAsk } from '../composables/feedback.js'
+import SourcePicker from './SourcePicker.vue'
 import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
 import { currentTreeId } from '../trees.js'
@@ -26,9 +28,9 @@ const blank = () => ({
 })
 
 export default defineComponent({
-  components: { InputText, Textarea, Button, Select, MediaStrip, LastChange, SaveStatus },
+  components: { InputText, Textarea, Button, Select, MediaStrip, LastChange, SaveStatus, SourcePicker },
   props: { editSource: { type: Object, default: null } },
-  emits: ['source-saved', 'open-repository'],
+  emits: ['source-saved', 'open-repository', 'merged'],
 
   setup(props, { emit }) {
     const form   = ref(blank())
@@ -91,8 +93,29 @@ export default defineComponent({
     const eventHref = e => `${location.pathname}#/${currentTreeId.value}/${e.kind === 'family' ? 'families' : 'persons'}/${e.owner_id}`
     const fmt = n => n.toLocaleString()
 
+    // ── Zusammenführen: diese Quelle geht in einer anderen auf ─────
+    const notify    = useNotify()
+    const ask       = useAsk()
+    const mergeId   = ref(null)
+    const mergeName = ref('')
+    watch(() => props.editSource?.id, () => { mergeId.value = null; mergeName.value = '' })
+    async function merge() {
+      if (!mergeId.value) return
+      await flush()   // ausstehende Änderungen erst speichern, sie gehen sonst mit der Quelle verloren
+      const name = sourceLabel(props.editSource)
+      if (!(await ask(t('source.mergeConfirm', { name, target: mergeName.value, n: fmt(eventTotal.value) }),
+                      { acceptLabel: t('source.merge'), danger: false }))) return
+      try {
+        const target = await mergeSource(props.editSource.id, mergeId.value)
+        notify.success(t('source.merged', { name: sourceLabel(target) }))
+        emit('merged', target)
+      } catch (e) {
+        notify.error(e?.error ?? t('action.saveError'))
+      }
+    }
+
     return { canEdit, t, form, errors, status, flush, isEditing, repositoryOptions, mediaOptions, emit,
-             events, eventTotal, eventLabel, ownersLabel, eventHref, displayDate, fmt }
+             events, eventTotal, eventLabel, ownersLabel, eventHref, displayDate, fmt, mergeId, mergeName, merge }
   },
 })
 </script>
@@ -198,6 +221,17 @@ export default defineComponent({
     <p v-if="eventTotal > events.length" class="field-hint">
       {{ t('source.moreEvents', { n: fmt(events.length), total: fmt(eventTotal) }) }}
     </p>
+  </fieldset>
+
+  <fieldset v-if="canEdit && isEditing()" class="place-section">
+    <legend>{{ t('source.mergeTitle') }}</legend>
+    <div class="place-add-row">
+      <SourcePicker v-model:source-id="mergeId" v-model:label="mergeName" size="small"
+        :exclude-ids="[editSource.id]" :placeholder="t('source.mergePlaceholder')" />
+      <Button type="button" :label="t('source.merge')" icon="pi pi-arrow-right-arrow-left" size="small" outlined
+        :disabled="!mergeId" @click="merge" />
+    </div>
+    <small class="field-hint">{{ t('source.mergeHint') }}</small>
   </fieldset>
   <LastChange type="source" :id="editSource?.id" :label="editSource?.title" :stamp="editSource" />
 </div>

@@ -66,6 +66,42 @@ class RepositoryController extends TreeScopedController
         http_response_code(204);
     }
 
+    // POST /api/repositories/{id}/merge  –  body: { target_id }; liefert das Zielarchiv.
+    // Doppelt erfasstes Archiv: Quellen wandern zum Zielarchiv, dessen leere Angaben werden ergänzt
+    // (Notizen angehängt), dann entfällt dieses Archiv.
+    public function merge(int $id): void
+    {
+        $src    = $this->findOrFail($id);
+        $target = (int) ($this->body()['target_id'] ?? 0);
+        if ($target === $id) { $this->json(['error' => 'Ein Archiv kann nicht mit sich selbst zusammengeführt werden.'], 422); return; }
+        $dst = $this->findOrFail($target);
+
+        $set = [];
+        foreach (array_keys(self::FIELDS) as $f) {
+            if ($f === 'name') continue;
+            $set[$f] = match (true) {
+                ($src[$f] ?? '') === '' || $src[$f] === $dst[$f] => $dst[$f],
+                ($dst[$f] ?? '') === ''                          => $src[$f],
+                $f === 'notes'                                   => $dst[$f] . "\n\n" . $src[$f],
+                default                                          => $dst[$f],
+            };
+        }
+        $this->db->beginTransaction();
+        try {
+            foreach ([['sources', 'repository_id'], ...Modules::references('repositories')] as [$table, $col]) {
+                $this->db->prepare("UPDATE $table SET $col = ? WHERE $col = ?")->execute([$target, $id]);
+            }
+            $this->db->prepare('UPDATE repositories SET ' . implode(', ', array_map(fn($c) => "$c = ?", array_keys($set)))
+                             . ' WHERE id = ?')->execute([...array_values($set), $target]);
+            $this->db->prepare('DELETE FROM repositories WHERE id = ?')->execute([$id]);
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        $this->show($target);
+    }
+
     // -------------------------------------------------------------------------
 
     private function findOrFail(int $id): array

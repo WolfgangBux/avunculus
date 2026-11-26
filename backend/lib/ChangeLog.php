@@ -113,7 +113,7 @@ final class ChangeLog
             'region'                          => $this->detailRegion(),
             'addEvent', 'updateEvent'         => $this->details['event_type'] = $this->body['event_type'] ?? null,
             'merge'                           => $this->details += ['target_id' => (int) ($this->body['target_id'] ?? 0),
-                                                                    'target'    => $this->label('place', (int) ($this->body['target_id'] ?? 0))],
+                                                                    'target'    => $this->label($this->type, (int) ($this->body['target_id'] ?? 0))],
             'applyWikidata', 'destroyUnused'  => $this->details += array_intersect_key($res, ['updated' => 1, 'deleted' => 1]),
             'import', 'commitImport'          => $this->details['stats'] = $res['stats'] ?? null,
             'relativesTree'                   => $this->details += ['stats' => $res['stats'] ?? null, 'from_tree' => $this->before,

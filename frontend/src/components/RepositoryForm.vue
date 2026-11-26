@@ -1,17 +1,20 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import InputText from 'openvue/inputtext'
+import Select from 'openvue/select'
+import Button from 'openvue/button'
 import Textarea from 'openvue/textarea'
 import LastChange from './LastChange.vue'
 import SaveStatus from './SaveStatus.vue'
-import { createRepository, updateRepository } from '../api/repositories.js'
+import { createRepository, updateRepository, mergeRepository, fetchRepositories } from '../api/repositories.js'
+import { useNotify, useAsk } from '../composables/feedback.js'
 import { useRecordAutosave } from '../composables/autosave.js'
 import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
 
 /** Archiv / Aufbewahrungsort (GEDCOM REPO) anlegen oder bearbeiten */
 const props = defineProps({ editRepository: { type: Object, default: null } })
-const emit  = defineEmits(['saved', 'open-source'])
+const emit  = defineEmits(['saved', 'open-source', 'merged'])
 
 const FIELDS = ['name', 'address', 'postal_code', 'city', 'country', 'phone', 'email', 'website', 'notes']
 const blank  = () => Object.fromEntries(FIELDS.map(f => [f, '']))
@@ -40,6 +43,32 @@ const { status, flush } = useRecordAutosave({
   save:  (id, data) => id ? updateRepository(id, data) : createRepository(data),
   saved: (repo, shown) => emit('saved', repo, shown),
 })
+
+// ── Zusammenführen: dieses Archiv geht in einem anderen auf ─────
+const notify  = useNotify()
+const ask     = useAsk()
+const others  = ref([])
+const mergeId = ref(null)
+watch(() => props.editRepository?.id, async id => {
+  mergeId.value = null
+  if (!id || !canEdit.value) return
+  try { others.value = (await fetchRepositories()).filter(r => r.id !== id) } catch { others.value = [] }
+}, { immediate: true })
+const mergeOptions = computed(() => others.value.map(r => ({ value: r.id, label: r.name })))
+async function merge() {
+  if (!mergeId.value) return
+  await flush()   // ausstehende Änderungen erst speichern, sie gehen sonst mit dem Archiv verloren
+  const target = others.value.find(r => r.id === mergeId.value)
+  if (!(await ask(t('repository.mergeConfirm', { name: props.editRepository.name, target: target?.name ?? '', n: sources.value.length }),
+                  { acceptLabel: t('repository.merge'), danger: false }))) return
+  try {
+    const repo = await mergeRepository(props.editRepository.id, mergeId.value)
+    notify.success(t('repository.merged', { name: repo.name }))
+    emit('merged', repo)
+  } catch (e) {
+    notify.error(e?.error ?? t('action.saveError'))
+  }
+}
 
 const websiteHref = computed(() => { const w = form.value.website; return /^https?:\/\//i.test(w) ? w : w ? 'https://' + w : '' })
 </script>
@@ -129,6 +158,17 @@ const websiteHref = computed(() => { const w = form.value.website; return /^http
       </fieldset>
 
     </form>
+
+    <fieldset v-if="canEdit && isEditing && mergeOptions.length" class="place-section">
+      <legend>{{ t('repository.mergeTitle') }}</legend>
+      <div class="place-add-row">
+        <Select v-model="mergeId" :options="mergeOptions" option-label="label" option-value="value" size="small"
+          :placeholder="t('repository.mergePlaceholder')" filter show-clear fluid />
+        <Button type="button" :label="t('repository.merge')" icon="pi pi-arrow-right-arrow-left" size="small" outlined
+          :disabled="!mergeId" @click="merge" />
+      </div>
+      <small class="field-hint">{{ t('repository.mergeHint') }}</small>
+    </fieldset>
     <LastChange type="repository" :id="editRepository?.id" :label="editRepository?.name" :stamp="editRepository" />
   </div>
 </template>

@@ -296,8 +296,8 @@ final class PlaceIndex
 
     private function mergeInto(int $src, int $dst): void
     {
-        foreach (['person_events', 'family_events'] as $table) {
-            $this->db->prepare("UPDATE $table SET place_id = ? WHERE place_id = ?")->execute([$dst, $src]);
+        foreach ([['person_events', 'place_id'], ['family_events', 'place_id'], ...Modules::references('places')] as [$table, $col]) {
+            $this->db->prepare("UPDATE $table SET $col = ? WHERE $col = ?")->execute([$dst, $src]);
         }
 
         // Angaben ergänzen; Namen übernehmen, der alte Name wird anderer Name des Ziels

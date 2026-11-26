@@ -88,6 +88,22 @@ final class Modules
         return $routes;
     }
 
+    /**
+     * Spalten geladener Module, die auf eine Kerntabelle zeigen (module.php: 'references' => [Tabelle => ['tabelle.spalte']]).
+     * Beim Zusammenführen von Quellen, Archiven und Orten werden sie umgehängt, statt durch ON DELETE SET NULL zu verfallen.
+     * @return list<array{0: string, 1: string}> [Tabelle, Spalte]
+     */
+    public static function references(string $table): array
+    {
+        $out = [];
+        foreach (self::$loaded ?? [] as $m) {
+            foreach ((array) (((array) ($m['references'] ?? []))[$table] ?? []) as $ref) {
+                if (is_string($ref) && preg_match('/^([a-z][a-z0-9_]{0,63})\.([a-z][a-z0-9_]{0,63})$/', $ref, $x)) $out[] = [$x[1], $x[2]];
+            }
+        }
+        return $out;
+    }
+
     /** Für die Oberfläche: Module, die die aktuelle Rolle sehen darf, mit Adressen ihrer Dateien */
     public static function forFrontend(): array
     {

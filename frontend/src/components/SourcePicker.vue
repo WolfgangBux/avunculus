@@ -15,6 +15,8 @@ const props = defineProps({
   label:    { type: String, default: '' },
   size:     { type: String, default: undefined },
   inputId:  { type: String, default: undefined },
+  excludeIds:  { type: Array, default: () => [] },
+  placeholder: { type: String, default: undefined },
 })
 const emit = defineEmits(['update:sourceId', 'update:label'])
 
@@ -29,7 +31,7 @@ async function search(event) {
   const my = ++seq
   try {
     const res = await searchSources(event.query.trim(), { limit: LIMIT })
-    if (my === seq) suggestions.value = res.items
+    if (my === seq) suggestions.value = res.items.filter(s => !props.excludeIds.includes(s.id))
   } catch {
     if (my === seq) suggestions.value = []
   }
@@ -61,7 +63,7 @@ const meta = s => [s.abbreviation && s.abbreviation !== s.title ? s.title : null
     :model-value="text"
     :suggestions="suggestions"
     :option-label="sourceLabel"
-    :placeholder="t('person.citations.sourceNone')"
+    :placeholder="placeholder ?? t('person.citations.sourceNone')"
     :input-id="inputId"
     :size="size"
     :delay="200"

@@ -73,11 +73,13 @@ return [
     ['POST',   'sources',                         SourceController::class,     'store',            $E],
     ['PUT',    'sources/{id}',                    SourceController::class,     'update',           $E],
     ['DELETE', 'sources/{id}',                    SourceController::class,     'destroy',          $E],
+    ['POST',   'sources/{id}/merge',              SourceController::class,     'merge',            $E],
     ['GET',    'repositories',                    RepositoryController::class, 'index',            $G],
     ['GET',    'repositories/{id}',               RepositoryController::class, 'show',             $G],
     ['POST',   'repositories',                    RepositoryController::class, 'store',            $E],
     ['PUT',    'repositories/{id}',               RepositoryController::class, 'update',           $E],
     ['DELETE', 'repositories/{id}',               RepositoryController::class, 'destroy',          $E],
+    ['POST',   'repositories/{id}/merge',         RepositoryController::class, 'merge',            $E],
 
     // ── Orte (gemeinsame Ortsbasis; Zählungen je Stammbaum) ─────────────────────
     ['GET',    'places',                          PlaceController::class,      'index',            $G],

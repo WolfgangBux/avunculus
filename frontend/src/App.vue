@@ -651,6 +651,7 @@ export default defineComponent({
       v-if="canEdit || editingSource"
       :edit-source="editingSource"
       @source-saved="onSourceSaved"
+      @merged="onSourceSaved"
       @open-repository="openRepositoryFromSource"
     />
     <div v-else class="card empty-hint">
@@ -663,7 +664,7 @@ export default defineComponent({
     <RepositoryList :refresh="repoRefresh" @switch="v => view = v" :selected-id="editingRepository?.id ?? null"
       @edit="startEditRepository" @create="editingRepository = null" @deleted="onRepositoryDeleted" />
     <RepositoryForm v-if="canEdit || editingRepository" :edit-repository="editingRepository"
-      @saved="onRepositorySaved" @open-source="openSourceFromRepository" />
+      @saved="onRepositorySaved" @merged="onRepositorySaved" @open-source="openSourceFromRepository" />
     <div v-else class="card empty-hint">
       <i class="pi pi-building" />
       <p>{{ t('repository.selectHint') }}</p>

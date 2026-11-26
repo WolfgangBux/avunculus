@@ -177,6 +177,67 @@ class SourceController extends TreeScopedController
         http_response_code(204);
     }
 
+    /** Tabellen mit Verweisen auf eine Quelle (außer source_media, das gesondert umgehängt wird) */
+    private const REFERENCES = [
+        ['event_citations', 'source_id'], ['family_event_citations', 'source_id'],
+        ['person_citations', 'source_id'], ['family_citations', 'source_id'],
+    ];
+
+    // POST /api/sources/{id}/merge  –  body: { target_id }; liefert die Zielquelle.
+    // Doppelt erfasste Quelle: Quellenangaben und Medien wandern zur Zielquelle, deren leere Angaben werden
+    // ergänzt (Abschrift und Notizen angehängt), dann entfällt diese Quelle.
+    public function merge(int $id): void
+    {
+        $src    = $this->findOrFail($id);
+        $target = (int) ($this->body()['target_id'] ?? 0);
+        if ($target === $id) { $this->json(['error' => 'Eine Quelle kann nicht mit sich selbst zusammengeführt werden.'], 422); return; }
+        $dst = $this->findOrFail($target);
+
+        $this->db->beginTransaction();
+        try {
+            foreach ([...self::REFERENCES, ...Modules::references('sources')] as [$table, $col]) {
+                $this->db->prepare("UPDATE $table SET $col = ? WHERE $col = ?")->execute([$target, $id]);
+            }
+            $this->moveMedia($id, $target);
+
+            $fill = fn(string $f) => ($dst[$f] ?? '') !== '' ? $dst[$f] : $src[$f];
+            $join = fn(string $f) => match (true) {
+                ($src[$f] ?? '') === '' || $src[$f] === $dst[$f] => $dst[$f],
+                ($dst[$f] ?? '') === ''                          => $src[$f],
+                default                                          => $dst[$f] . "\n\n" . $src[$f],
+            };
+            $this->db->prepare('
+                UPDATE sources SET abbreviation = ?, author = ?, publication = ?, repository_id = ?, call_number = ?,
+                       media_type = ?, source_text = ?, notes = ?
+                WHERE id = ?
+            ')->execute([$fill('abbreviation'), $fill('author'), $fill('publication'), $fill('repository_id'),
+                         $fill('call_number'), $fill('media_type'), $join('source_text'), $join('notes'), $target]);
+            $this->db->prepare('DELETE FROM sources WHERE id = ?')->execute([$id]);
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        $this->json($this->full($target));
+    }
+
+    /** Medien der Quelle hinter die der Zielquelle hängen; schon verknüpfte entfallen */
+    private function moveMedia(int $from, int $to): void
+    {
+        $stmt = $this->db->prepare('SELECT media_id, sort_order FROM source_media WHERE source_id = ? ORDER BY sort_order, id');
+        $stmt->execute([$to]);
+        $have  = $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
+        $order = $have ? max($have) + 1 : 0;
+        $stmt->execute([$from]);
+        $upd = $this->db->prepare('UPDATE source_media SET source_id = ?, sort_order = ? WHERE source_id = ? AND media_id = ?');
+        $del = $this->db->prepare('DELETE FROM source_media WHERE source_id = ? AND media_id = ?');
+        foreach ($stmt->fetchAll(PDO::FETCH_KEY_PAIR) as $mediaId => $_) {
+            if (isset($have[$mediaId])) { $del->execute([$from, $mediaId]); continue; }
+            $upd->execute([$to, min($order++, 255), $from, $mediaId]);
+            $have[$mediaId] = true;
+        }
+    }
+
     // -------------------------------------------------------------------------
 
     private function findOrFail(int $id): array
