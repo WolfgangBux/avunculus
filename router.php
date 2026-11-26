@@ -26,11 +26,10 @@ if (str_starts_with($path, '/api/')) {
     return;
 }
 
-// Vorhandene statische Dateien (JS, CSS, Bilder …) aus public/ ausliefern
-$file = __DIR__ . '/public' . $path;
-if ($path !== '/' && is_file($file)) {
-    $ext  = strtolower(pathinfo($file, PATHINFO_EXTENSION));
-    $mime = match($ext) {
+/** Datei mit passendem Content-Type ausliefern */
+function avunculus_send(string $file): void
+{
+    $mime = match (strtolower(pathinfo($file, PATHINFO_EXTENSION))) {
         'html'        => 'text/html; charset=utf-8',
         'js', 'mjs'   => 'application/javascript; charset=utf-8',
         'css'         => 'text/css; charset=utf-8',
@@ -46,6 +45,27 @@ if ($path !== '/' && is_file($file)) {
     };
     header('Content-Type: ' . $mime);
     readfile($file);
+}
+
+// Oberfläche eines Moduls (modules/<name>/…, nur was dessen module.php unter 'frontend' freigibt)
+if (preg_match('#^/modules/([a-z][a-z0-9_]*)/(.+)$#', $path, $m)) {
+    require_once __DIR__ . '/backend/lib/AppInfo.php';
+    require_once __DIR__ . '/backend/lib/Modules.php';
+    $file = Modules::asset($m[1], rawurldecode($m[2]));
+    if ($file === null) {
+        http_response_code(404);
+        header('Content-Type: text/plain; charset=utf-8');
+        echo "Not found\n";
+        return;
+    }
+    avunculus_send($file);
+    return;
+}
+
+// Vorhandene statische Dateien (JS, CSS, Bilder …) aus public/ ausliefern
+$file = __DIR__ . '/public' . $path;
+if ($path !== '/' && is_file($file)) {
+    avunculus_send($file);
     return;
 }
 

@@ -1,5 +1,5 @@
 <script>
-import { ref, computed, watch, watchEffect, onMounted, defineComponent } from 'vue'
+import { ref, reactive, computed, watch, watchEffect, onMounted, defineComponent } from 'vue'
 import { usePrimeVue } from 'openvue/config'
 import Toast from 'openvue/toast'
 import ConfirmDialog from 'openvue/confirmdialog'
@@ -52,6 +52,7 @@ import { useHashRoute } from './composables/hashRoute.js'
 import { useTreeMenu, useUserMenu, useAnalysisMenu } from './composables/appMenus.js'
 import { useNavOverflow } from './composables/navOverflow.js'
 import { SOURCE_URL, APP_VERSION, LICENSES_URL } from './about.js'
+import { moduleViews, loadModules } from './modules.js'
 
 export default defineComponent({
   components: { PersonForm, PersonList, SourceForm, SourceList, FamilyModal, FamilyList, FamilyEditor, RepositoryList, RepositoryForm, PlaceList, PlaceForm, MediaList, MediaForm, StatisticsView, RelativesTreeDialog, TreeView, Toast, ConfirmDialog,
@@ -146,6 +147,7 @@ export default defineComponent({
       editingSource.value = null; editingRepository.value = null; familyPerson.value = null
       editingFamilyId.value = null; creatingFamily.value = false
       showNew.value = false
+      await loadModules()
       await loadTrees()
     }
     async function onLoggedIn(u) {
@@ -196,6 +198,7 @@ export default defineComponent({
     onMounted(async () => {
       await loadMe()
       if (needsSetup.value) showLogin.value = true   // erster Start: Administrator anlegen
+      await loadModules()   // vor parseHash: Module bringen eigene Ansichten mit
       const h = parseHash()
       if (h) setCurrentTree(h.tree)   // wird von loadTrees übernommen, wenn es den Baum gibt
       await loadTrees()
@@ -431,6 +434,9 @@ export default defineComponent({
         active: view.value === 'sources' || view.value === 'repositories', go: () => { view.value = sourcesView.value } },
       { key: 'places',   icon: 'pi pi-map-marker',  label: t('nav.places'),   active: view.value === 'places',   go: () => { view.value = 'places' } },
       { key: 'media',    icon: 'pi pi-images',      label: t('nav.media'),    active: view.value === 'media',    go: () => { view.value = 'media' } },
+      // Ansichten der Module (modules.js)
+      ...moduleViews.value.map(mv => ({ key: mv.key, icon: mv.icon, label: typeof mv.label === 'function' ? mv.label() : mv.label, active: view.value === mv.key,
+                                        go: () => { view.value = mv.key } })),
     ])
     const navEl    = ref(null)
     const navItems = ref([])      // Tabs, dann der Auswertungs-Knopf
@@ -465,10 +471,21 @@ export default defineComponent({
                   restore: id => id ? selectMedia(id).catch(() => { editingMedia.value = null }) : (editingMedia.value = null) },
       statistics: { id: () => null, restore: () => {} },
     }
+    const BUILTIN_VIEWS = new Set(Object.keys(TABS))
     const { parseHash, applyHash } = useHashRoute({ view, tabs: TABS, trees })
 
+    // Module: je Ansicht eine ID in der Adresse (z. B. das geöffnete Buch), die das Modul per v-model:route-id pflegt
+    const moduleIds = reactive({})
+    watch(moduleViews, list => {
+      for (const mv of list) {
+        TABS[mv.key] ??= { id: () => moduleIds[mv.key] ?? null, restore: id => { moduleIds[mv.key] = id } }
+      }
+      // Modul nach dem Abmelden nicht mehr verfügbar
+      if (!BUILTIN_VIEWS.has(view.value) && !list.some(mv => mv.key === view.value)) view.value = 'tree'
+    }, { immediate: true, flush: 'sync' })   // sync: parseHash() direkt nach loadModules() kennt die Ansichten schon
+
     return {
-      updateAvailable,
+      updateAvailable, moduleViews, moduleIds,
       SOURCE_URL, APP_VERSION, LICENSES_URL,
       t, locale, setLocale, availableLocales,
       siteName, user, needsSetup, isAdmin, canEdit, userLabel, showLogin, showPassword, showUsers, showSettings, legalLinks, userMenu, userMenuItems, onLoggedIn,
@@ -667,6 +684,12 @@ export default defineComponent({
 
   <StatisticsView v-if="view === 'statistics'" :tree-name="currentTree?.name ?? ''"
     @open-person="openPersonFromMedia" @open-place="openPlaceFromStats" @open-surname="openSurname" @open-given="openGivenName" />
+
+  <template v-for="mv in moduleViews" :key="mv.key">
+    <component :is="mv.component" v-if="view === mv.key" v-model:route-id="moduleIds[mv.key]"
+      @open-person="openPersonFromMedia" @open-family="openFamilyEditor" @open-source="openSourceFromMedia"
+      @changed="onFamilyEdited(); sourceRefresh++" />
+  </template>
 
   <div v-if="view === 'media'" class="workspace workspace-media">
     <MediaList :refresh="mediaRefresh" :selected-id="editingMedia?.id ?? null" @select="selectMedia"

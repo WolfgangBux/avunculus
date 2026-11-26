@@ -144,6 +144,7 @@ frontend/            Vue source code, built into public/
   src/assets/main.css  global styles; all adjustments to the UI library at the end
 public/              built user interface (not in Git; included in releases)
 scripts/             release build
+modules/             optional add-ons, one folder each (not in Git or in releases; see modules/README.md)
 ```
 
 ### Technology
@@ -162,6 +163,10 @@ The PHP backend has no third-party dependencies, so there is no Composer step.
 2. `router.php` serves files from `public/`, falls back to `public/index.html` for the single-page app, and forwards `/api/…` to `backend/index.php`.
 3. `backend/index.php` checks the session and the origin of write requests, matches the route in `routes.php`, checks the required role and, for tree data, the tree given in the `X-Tree-Id` header.
 4. The controller action runs. Every successful write request is recorded in the change log.
+
+### Modules
+
+Features that are not part of Avunculus can be added as modules in `modules/<name>/`: their own API endpoints, database tables and views in the main navigation. Updates leave this folder alone. See [modules/README.md](modules/README.md).
 
 ### Database
 

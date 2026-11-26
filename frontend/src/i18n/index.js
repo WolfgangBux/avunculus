@@ -18,6 +18,22 @@ export function t(key, params) {
   return val.replace(/\{\{(\w+)\}\}/g, (_, k) => String(params[k] ?? `{{${k}}}`))
 }
 
+/**
+ * Weitere Texte hinzufügen (Module): { de: { kb: { … } }, en: { … } } – vorhandene Schlüssel werden
+ * zusammengeführt, gleichnamige Texte überschrieben. Nur bekannte Sprachen.
+ */
+export function addMessages(messages) {
+  const merge = (target, src) => {
+    for (const [k, v] of Object.entries(src ?? {})) {
+      if (v && typeof v === 'object' && !Array.isArray(v)) merge(target[k] ??= {}, v)
+      else target[k] = v
+    }
+  }
+  for (const [lang, msgs] of Object.entries(messages ?? {})) {
+    if (LOCALES[lang]) merge(LOCALES[lang], msgs)
+  }
+}
+
 export const availableLocales = [
   { value: 'de', label: 'DE', name: 'Deutsch' },
   { value: 'en', label: 'EN', name: 'English' },

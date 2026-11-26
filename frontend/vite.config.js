@@ -21,6 +21,7 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': 'http://localhost:8000',
+      '/modules': 'http://localhost:8000',   // Oberfläche der Module (modules/<name>/…)
     },
   },
   build: {

@@ -106,6 +106,9 @@ return [
     ['GET',    'system/update',                   SystemController::class,     'updateStatus',     $A],
     ['POST',   'system/update',                   SystemController::class,     'installUpdate',    $A],
 
+    // ── Module (Ordner modules/; ihre eigenen Endpunkte liegen unter modules/<name>/…) ──
+    ['GET',    'modules',                         ModuleController::class,     'index',            $G],
+
     // ── Änderungsprotokoll ──────────────────────────────────────────────────────
     ['GET',    'changes',                         ChangeController::class,     'index',            $E],
 

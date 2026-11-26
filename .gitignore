@@ -22,3 +22,7 @@ node_modules/
 
 # Projekt-Homepage (eigenes Git-Repo)
 /homepage/
+
+# Module (eigene Erweiterungen, je Ordner ein eigenes Repo) – nur die Beschreibung gehört zu Avunculus
+/modules/*
+!/modules/README.md

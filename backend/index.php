@@ -9,6 +9,7 @@ require_once __DIR__ . '/lib/HttpError.php';
 require_once __DIR__ . '/lib/AppInfo.php';
 require_once __DIR__ . '/lib/Settings.php';
 require_once __DIR__ . '/lib/Migrations.php';
+require_once __DIR__ . '/lib/Modules.php';
 require_once __DIR__ . '/lib/Updater.php';
 require_once __DIR__ . '/lib/Router.php';
 require_once __DIR__ . '/lib/Auth.php';
@@ -44,6 +45,7 @@ require_once __DIR__ . '/api/ChangeController.php';
 require_once __DIR__ . '/api/CheckController.php';
 require_once __DIR__ . '/api/RelationshipController.php';
 require_once __DIR__ . '/api/SystemController.php';
+require_once __DIR__ . '/api/ModuleController.php';
 
 $method = $_SERVER['REQUEST_METHOD'];
 // router.php hat den Pfad schon ohne Unterordner und ohne /api ermittelt
@@ -75,12 +77,13 @@ try {
     }
     $db = Database::getConnection();
     Migrations::run($db);   // Datenbank auf den Stand des Codes bringen (meist nur eine Abfrage)
+    Modules::boot($db);     // Erweiterungen aus modules/ (fehlerhafte werden übergangen)
     Auth::init($db);
 
     // Schreibende Anfragen nur von der eigenen Seite
     if ($method !== 'GET' && !Auth::checkOrigin()) throw new HttpError(403, 'Anfrage von fremder Seite abgelehnt');
 
-    $route = (new Router(require __DIR__ . '/routes.php'))->match($method, $path)
+    $route = (new Router([...require __DIR__ . '/routes.php', ...Modules::routes()]))->match($method, $path)
         ?? throw new HttpError(404, 'Endpunkt nicht gefunden');
     ['class' => $class, 'action' => $action, 'role' => $role, 'args' => $args] = $route;
 
