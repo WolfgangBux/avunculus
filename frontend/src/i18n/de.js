@@ -23,7 +23,7 @@ export default {
     label:       'Suchen',
     ctrlK:       'Strg K',
     placeholder: 'Personen, Orte, Quellen, Medien …',
-    hint:        'Namen, Jahreszahl, Ort oder Titel eingeben (mindestens zwei Zeichen).',
+    hint:        'Namen, Jahreszahl, Ort oder Titel eingeben (mindestens zwei Zeichen). Name und Ort lassen sich mischen: „Raab Hobelsberg“.',
     none:        'Nichts gefunden.',
     more:        '{{n}} von {{total}}',
     groups:      { person: 'Personen', place: 'Orte', source: 'Quellen', media: 'Medien' },

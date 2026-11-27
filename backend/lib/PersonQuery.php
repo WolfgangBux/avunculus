@@ -183,16 +183,67 @@ final class PersonQuery
             $where .= " AND EXISTS (SELECT 1 FROM person_names n WHERE n.person_id = p.id AND TRIM(n.surname) = ?)";
             $params[] = $surname;
         }
-        foreach (array_slice(preg_split('/\s+/', trim($q), -1, PREG_SPLIT_NO_EMPTY), 0, 6) as $tok) {
+        // Ort: „Raidler in Waldkirchen“ bzw. „Raidler @Waldkirchen“ – alles nach „in“ (oder das Wort mit @) ist der Ort
+        $tokens = preg_split('/\s+/', trim($q), -1, PREG_SPLIT_NO_EMPTY);
+        $place  = [];
+        foreach ($tokens as $i => $tok) {
+            if (mb_strtolower($tok) !== 'in') continue;
+            // „in“ am Ende (noch beim Tippen) bleibt unbeachtet; „in Waldkirchen“ allein sucht nur nach dem Ort
+            $place  = array_merge($place, array_slice($tokens, $i + 1));
+            $tokens = array_slice($tokens, 0, $i);
+            break;
+        }
+        $tokens = array_values(array_filter($tokens, function ($tok) use (&$place) {
+            if (str_starts_with($tok, '@') && mb_strlen($tok) > 1) { $place[] = mb_substr($tok, 1); return false; }
+            return true;
+        }));
+        if ($place = array_slice($place, 0, 4)) {
+            // Ort oder ein Ort darunter (der volle Name enthält die übergeordneten Ebenen): alle Wörter im selben Ort
+            $match = implode(' AND ', array_fill(0, count($place), 'pl.full_name LIKE ?'));
+            $likes = array_map(fn($w) => '%' . addcslashes($w, '%_\\') . '%', $place);
+            // nicht je Person prüfen, sondern einmal die Orte und die Personen mit Ereignissen dort bestimmen
+            // (als abgeleitete Tabelle: so wird die Liste einmal berechnet – mit OR zweier IN prüft MariaDB je Person neu)
+            $where .= " AND p.id IN (SELECT x.person_id FROM (
+                              SELECT e.person_id FROM person_events e
+                               WHERE e.place_id IN (SELECT pl.id FROM places pl WHERE $match)
+                              UNION
+                              SELECT fm.person_id FROM family_members fm JOIN family_events fe ON fe.family_id = fm.family_id
+                               WHERE fm.role IN ('HUSB', 'WIFE') AND fe.place_id IN (SELECT pl.id FROM places pl WHERE $match)
+                          ) x)";
+            array_push($params, ...$likes, ...$likes);
+        }
+        $tokens    = array_slice($tokens, 0, 6);
+        $nameTerms = array_values(array_filter($tokens, fn($t) => !preg_match('/^\d{3,4}$/', $t)));
+        $fullName  = "CONCAT_WS(' ', n.name_prefix, n.given_name, n.nickname, n.surname_prefix, n.surname)";
+        foreach ($tokens as $tok) {
             $like = '%' . addcslashes($tok, '%_\\') . '%';
             if (preg_match('/^\d{3,4}$/', $tok)) {
                 $where .= " AND EXISTS (SELECT 1 FROM person_events e WHERE e.person_id = p.id
                                         AND e.event_type IN ('BIRT', 'BAPM', 'DEAT') AND e.event_date LIKE ?)";
+                $params[] = $like;
+            } elseif (count($nameTerms) === 1) {
+                $where .= " AND EXISTS (SELECT 1 FROM person_names n WHERE n.person_id = p.id AND $fullName LIKE ?)";
+                $params[] = $like;
             } else {
-                $where .= " AND EXISTS (SELECT 1 FROM person_names n WHERE n.person_id = p.id
-                                        AND CONCAT_WS(' ', n.name_prefix, n.given_name, n.nickname, n.surname_prefix, n.surname) LIKE ?)";
+                // mehrere Wörter: jedes steht im Namen oder im Ort eines Ereignisses („Raab Hobelsberg“ findet Raab in
+                // Hobelsberg und Hobelsberg in Raab) – als abgeleitete Tabelle, damit MariaDB die Liste einmal berechnet
+                $where .= " AND p.id IN (SELECT x.person_id FROM (
+                                  SELECT n.person_id FROM person_names n WHERE $fullName LIKE ?
+                                  UNION
+                                  SELECT e.person_id FROM person_events e
+                                   WHERE e.place_id IN (SELECT pl.id FROM places pl WHERE pl.full_name LIKE ?)
+                                  UNION
+                                  SELECT fm.person_id FROM family_members fm JOIN family_events fe ON fe.family_id = fm.family_id
+                                   WHERE fm.role IN ('HUSB', 'WIFE') AND fe.place_id IN (SELECT pl.id FROM places pl WHERE pl.full_name LIKE ?)
+                              ) x)";
+                array_push($params, $like, $like, $like);
             }
-            $params[] = $like;
+        }
+        // … aber mindestens ein Wort im Namen – sonst fände „Berger Bergern“ alle aus Bergern
+        if (count($nameTerms) > 1) {
+            $where .= " AND EXISTS (SELECT 1 FROM person_names n WHERE n.person_id = p.id AND ("
+                    . implode(' OR ', array_fill(0, count($nameTerms), "$fullName LIKE ?")) . '))';
+            array_push($params, ...array_map(fn($t) => '%' . addcslashes($t, '%_\\') . '%', $nameTerms));
         }
         $exclude = array_values(array_filter(array_map('intval', $exclude)));
         if ($exclude) {

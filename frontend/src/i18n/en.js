@@ -23,7 +23,7 @@ export default {
     label:       'Search',
     ctrlK:       'Ctrl K',
     placeholder: 'People, places, sources, media …',
-    hint:        'Type a name, year, place or title (at least two characters).',
+    hint:        'Type a name, year, place or title (at least two characters). Names and places can be combined: “Raab Hobelsberg”.',
     none:        'Nothing found.',
     more:        '{{n}} of {{total}}',
     groups:      { person: 'People', place: 'Places', source: 'Sources', media: 'Media' },
