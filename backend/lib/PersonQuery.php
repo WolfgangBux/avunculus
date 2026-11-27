@@ -107,7 +107,20 @@ final class PersonQuery
         ");
         $stmt->execute([$this->treeId, $this->treeId, ...$params]);
 
-        return ['total' => $total, 'offset' => $offset, 'items' => $this->slim($stmt->fetchAll(PDO::FETCH_COLUMN))];
+        $ids = $stmt->fetchAll(PDO::FETCH_COLUMN);
+
+        // Personennummer („123“ oder „#123“): diese Person als ersten Treffer, sofern es sie im Baum gibt
+        if ($offset === 0 && preg_match('/^#?(\d+)$/', trim($q), $m) && !in_array($m[1], $exclude, false)) {
+            $byId = (int) $m[1];
+            $hit  = $this->db->prepare('SELECT 1 FROM persons WHERE id = ? AND tree_id = ?');
+            $hit->execute([$byId, $this->treeId]);
+            if ($hit->fetchColumn()) {
+                if (!in_array($byId, array_map('intval', $ids), true)) $total++;
+                $ids = [$byId, ...array_values(array_filter($ids, fn($id) => (int) $id !== $byId))];
+            }
+        }
+
+        return ['total' => $total, 'offset' => $offset, 'items' => $this->slim($ids)];
     }
 
     /** So viele Personen stehen bei „around“ noch über der gesuchten */
