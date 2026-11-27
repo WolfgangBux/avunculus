@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import AutoComplete from 'openvue/autocomplete'
 import { searchPersons } from '../api/persons.js'
 import { nameLabel, lifeSpan, sexClass } from '../format.js'
+import RecordLink from './RecordLink.vue'
 
 /**
  * Eingabefeld zur Auswahl einer Person per Server-Suche (für große Bäume).
@@ -59,12 +60,15 @@ function onClear()   { selected.value = null; emit('update:modelValue', '') }
     @option-select="onSelect"
     @clear="onClear"
   >
+    <!-- Vorschlag als Link: Klick wählt aus, Rechtsklick/mittlere Maustaste/Strg+Klick öffnen die Person in neuem Tab -->
     <template #option="{ option }">
-      <div :class="['search-option', sexClass(option)]">
-        <span class="search-dot" />
-        <span class="search-option-name">{{ nameLabel(option) }}</span>
-        <span class="search-option-years">{{ lifeSpan(option) }}</span>
-      </div>
+      <RecordLink type="person" :id="option.id" wrap>
+        <div :class="['search-option', sexClass(option)]">
+          <span class="search-dot" />
+          <span class="search-option-name">{{ nameLabel(option) }}</span>
+          <span class="search-option-years">{{ lifeSpan(option) }}</span>
+        </div>
+      </RecordLink>
     </template>
   </AutoComplete>
 </template>
