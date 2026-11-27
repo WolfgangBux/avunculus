@@ -421,6 +421,7 @@ export default defineComponent({
     // Treffer der Suche (Kopfzeile) in seinem Tab öffnen
     async function openFromSearch({ type, id }) {
       if (type === 'person') return openPersonFromMedia(id)
+      if (type === 'family') { view.value = 'families'; return selectFamily(id) }
       if (type === 'source') return openSourceFromMedia(id)
       if (type === 'place')  return openPlaceFromStats(id)
       if (type === 'media')  { view.value = 'media'; await selectMedia(id) }

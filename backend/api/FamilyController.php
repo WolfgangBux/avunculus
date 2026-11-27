@@ -41,10 +41,12 @@ class FamilyController extends TreeScopedController
 
         $where  = '';
         $params = [];
+        // partners=1: nur die Namen der Partner (globale Suche „Baumgartner Sachsenhauser“) – sonst auch die der Kinder
+        $roles  = !empty($_GET['partners']) ? " AND fm.role IN ('HUSB', 'WIFE')" : '';
         foreach (array_slice(preg_split('/\s+/', trim((string) ($_GET['q'] ?? '')), -1, PREG_SPLIT_NO_EMPTY), 0, 6) as $tok) {
             $where   .= " AND EXISTS (SELECT 1 FROM family_members fm JOIN person_names n ON n.person_id = fm.person_id
                                       JOIN persons sp ON sp.id = fm.person_id
-                                      WHERE fm.family_id = f.id" . Privacy::personSql('sp') . "
+                                      WHERE fm.family_id = f.id$roles" . Privacy::personSql('sp') . "
                                         AND CONCAT_WS(' ', n.given_name, n.surname_prefix, n.surname) LIKE ?)";
             $params[] = '%' . addcslashes($tok, '%_\\') . '%';
         }

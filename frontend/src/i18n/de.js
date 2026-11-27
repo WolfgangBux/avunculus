@@ -23,10 +23,11 @@ export default {
     label:       'Suchen',
     ctrlK:       'Strg K',
     placeholder: 'Personen, Orte, Quellen, Medien …',
-    hint:        'Namen, Jahreszahl, Ort oder Titel eingeben (mindestens zwei Zeichen). Name und Ort lassen sich mischen: „Raab Hobelsberg“.',
+    hint:        'Namen, Jahreszahl, Ort oder Titel eingeben (mindestens zwei Zeichen). Name und Ort lassen sich mischen: „Raab Hobelsberg“; Familien über die Namen der Partner: „Baumgartner Sachsenhauser“.',
     none:        'Nichts gefunden.',
+    children:    '{{n}} Kinder',
     more:        '{{n}} von {{total}}',
-    groups:      { person: 'Personen', place: 'Orte', source: 'Quellen', media: 'Medien' },
+    groups:      { person: 'Personen', family: 'Familien', place: 'Orte', source: 'Quellen', media: 'Medien' },
   },
   action: {
     yes:         'Ja',

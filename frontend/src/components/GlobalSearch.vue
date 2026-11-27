@@ -4,16 +4,18 @@ import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import Dialog from 'openvue/dialog'
 import { searchPersons } from '../api/persons.js'
 import { searchPlaces } from '../api/places.js'
+import { searchFamilies } from '../api/families.js'
 import { searchSources, sourceLabel } from '../api/sources.js'
 import { searchMedia, isImage, mediaThumbUrl, mediaIcon } from '../api/media.js'
 import { currentTreeId } from '../trees.js'
 import { nameLabel, lifeSpan } from '../format.js'
+import { extractYear } from '../gedcom.js'
 import { t } from '../i18n/index.js'
 
 /**
- * Suche über alles (Kopfzeile, Strg+K / ⌘K): Personen, Orte, Quellen und Medien gleichzeitig.
+ * Suche über alles (Kopfzeile, Strg+K / ⌘K): Personen, Familien, Orte, Quellen und Medien gleichzeitig.
  * Pfeiltasten wählen, Enter öffnet den Treffer in seinem Tab.
- * emit('open', { type: 'person' | 'place' | 'source' | 'media', id })
+ * emit('open', { type: 'person' | 'family' | 'place' | 'source' | 'media', id })
  */
 const emit = defineEmits(['open'])
 
@@ -30,8 +32,8 @@ const hotkey = computed(() => isMac ? '⌘K' : t('search.ctrlK'))
 /** „Wiesent“ statt „Wiesent, Wiesent, Regensburg, Oberpfalz …“ */
 const shortPlace = pl => pl?.split(',')[0].trim() ?? ''
 
-const LIMIT = { person: 8, place: 5, source: 5, media: 4 }
-const GROUP_ORDER = ['person', 'place', 'source', 'media']
+const LIMIT = { person: 8, family: 5, place: 5, source: 5, media: 4 }
+const GROUP_ORDER = ['person', 'family', 'place', 'source', 'media']
 
 /** alle Treffer in Anzeigereihenfolge (für die Pfeiltasten) */
 const flat = computed(() => groups.value.flatMap(g => g.items.map(i => ({ ...i, type: g.type }))))
@@ -70,8 +72,9 @@ watch(query, q => {
 async function run(term) {
   const my = ++seq
   const settle = p => p.then(r => r, () => null)   // ein Fehler in einem Bereich soll die anderen nicht verdecken
-  const [persons, places, sources, media] = await Promise.all([
+  const [persons, families, places, sources, media] = await Promise.all([
     settle(searchPersons(term, { limit: LIMIT.person })),
+    settle(searchFamilies(term, { limit: LIMIT.family, partners: true })),
     settle(searchPlaces(term, LIMIT.place)),
     settle(searchSources(term, { limit: LIMIT.source })),
     settle(searchMedia(term, { limit: LIMIT.media })),
@@ -81,6 +84,7 @@ async function run(term) {
     person: persons && { total: persons.total, items: persons.items.map(p => ({
       id: p.id, title: nameLabel(p), detail: p.private ? '' : [lifeSpan(p), shortPlace(p.birth_place || p.death_place)].filter(Boolean).join(' · '),
       icon: 'pi pi-user' })) },
+    family: families && { total: families.total, items: families.families.map(f => familyItem(f, families.persons)) },
     place: places && { total: null, items: places.map(p => ({
       id: p.id, title: p.name, detail: p.full_name !== p.name ? p.full_name : '', icon: 'pi pi-map-marker' })) },
     source: sources && { total: sources.total, items: sources.items.map(s => ({
@@ -92,6 +96,19 @@ async function run(term) {
   groups.value = GROUP_ORDER.filter(k => out[k]?.items.length).map(k => ({ type: k, ...out[k] }))
   active.value = 0
   loading.value = false
+}
+
+/** Familie: „Baumgartner, Johann ⚭ Sachsenhauser, Maria“, darunter Heiratsjahr und Kinderzahl */
+function familyItem(f, persons) {
+  const byId = new Map((persons ?? []).map(p => [Number(p.id), p]))
+  const partners = (f.members ?? []).filter(m => m.role === 'HUSB' || m.role === 'WIFE')
+    .map(m => byId.get(Number(m.person_id))).filter(Boolean).map(nameLabel)
+  const children = (f.members ?? []).filter(m => m.role === 'CHIL').length
+  const marr = extractYear((f.events ?? []).find(e => e.event_type === 'MARR')?.event_date ?? '')
+  return {
+    id: f.id, title: partners.join(' ⚭ ') || '–', icon: 'pi pi-users',
+    detail: [marr && '⚭ ' + marr, children && t('search.children', { n: children })].filter(Boolean).join(' · '),
+  }
 }
 
 function move(step) {

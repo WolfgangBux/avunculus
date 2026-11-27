@@ -23,10 +23,11 @@ export default {
     label:       'Search',
     ctrlK:       'Ctrl K',
     placeholder: 'People, places, sources, media …',
-    hint:        'Type a name, year, place or title (at least two characters). Names and places can be combined: “Raab Hobelsberg”.',
+    hint:        'Type a name, year, place or title (at least two characters). Names and places can be combined: “Raab Hobelsberg”; families by the partners’ names: “Baumgartner Sachsenhauser”.',
     none:        'Nothing found.',
+    children:    '{{n}} children',
     more:        '{{n}} of {{total}}',
-    groups:      { person: 'People', place: 'Places', source: 'Sources', media: 'Media' },
+    groups:      { person: 'People', family: 'Families', place: 'Places', source: 'Sources', media: 'Media' },
   },
   action: {
     yes:         'Yes',
