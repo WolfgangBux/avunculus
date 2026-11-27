@@ -1,7 +1,7 @@
 <script setup>
 // Person anzeigen und bearbeiten. Die Abschnitte (Namen, Ereignisse, Quellen, verknüpfte Personen)
 // sind eigene Komponenten; hier: Kopf, Laden, Prüfen, automatisches Speichern, Wechsel zu Verwandten.
-import { ref, reactive, computed } from 'vue'
+import { ref, reactive, computed, watch } from 'vue'
 import MultiSelect  from 'openvue/multiselect'
 import Textarea     from 'openvue/textarea'
 import Button       from 'openvue/button'
@@ -15,13 +15,14 @@ import PersonAssociations from './PersonAssociations.vue'
 import PersonRelations    from './PersonRelations.vue'
 import PersonPlacesMap    from './PersonPlacesMap.vue'
 import MediaStrip         from './MediaStrip.vue'
-import { createPerson, updatePerson } from '../api/persons.js'
+import { createPerson, updatePerson, mergePerson } from '../api/persons.js'
+import PersonPicker from './PersonPicker.vue'
 import { mediaThumbUrl } from '../api/media.js'
 import { isValidGedcomDate, extractYear, toGedcomDate } from '../gedcom.js'
 import { t } from '../i18n/index.js'
 import { displayDate } from '../format.js'
 import { canEdit, isAdmin } from '../auth.js'
-import { useAsk } from '../composables/feedback.js'
+import { useAsk, useNotify } from '../composables/feedback.js'
 import { useRecordAutosave } from '../composables/autosave.js'
 import {
   RESTRICTION_VALUES, personFromApi, personToApi, sentRows, assignIds, isPeriodType, fullName,
@@ -35,6 +36,7 @@ const props = defineProps({
 const emit = defineEmits(['person-saved', 'edit-person', 'edit-family', 'relations', 'relatives-tree', 'relationship', 'set-start', 'open-place'])
 
 const ask    = useAsk()
+const notify = useNotify()
 
 // ── Zustand ───────────────────────────────────────────────
 const form    = ref(personFromApi(null))   // sex, restriction, notes, names, events, citations, associations, media
@@ -162,6 +164,31 @@ async function leaveTo(event, payload) {
 const goPerson = id => leaveTo('edit-person', id)
 const goFamily = id => leaveTo('edit-family', id)
 const goPlace  = id => leaveTo('open-place', id)
+// ── Zusammenführen: doppelt erfasste Person geht in der gewählten auf (erst Ausstehendes speichern) ──
+const mergeId   = ref('')
+const mergeName = ref('')
+const merging   = ref(false)
+watch(personId, () => { mergeId.value = ''; mergeName.value = '' })
+async function merge() {
+  if (!mergeId.value || merging.value) return
+  // ungespeicherte Eingaben gingen mit der Person verloren – erst speichern, sonst abbrechen
+  let saved = 'error'
+  try { saved = await flush() } catch { /* unten gemeldet */ }
+  if (saved !== 'saved') { notify.error(t('person.mergeUnsaved')); return }
+  if (!(await ask(t('person.mergeConfirm', { name: headerName.value, target: mergeName.value }),
+                  { acceptLabel: t('person.merge'), danger: true }))) return
+  merging.value = true
+  try {
+    const target = await mergePerson(personId.value, Number(mergeId.value))
+    notify.success(t('person.merged', { name: mergeName.value }))
+    emit('person-saved', target, true)   // die Zielperson anzeigen, Listen und Stammbaum neu laden
+  } catch (e) {
+    notify.error(e?.error ?? e?.message ?? String(e))
+  } finally {
+    merging.value = false
+  }
+}
+
 // Neuer Stammbaum mit allen Verwandten dieser Person (nur Administratoren legen Bäume an)
 const relativesTree = () => emit('relatives-tree', { id: personId.value, name: headerName.value })
 </script>
@@ -243,6 +270,17 @@ const relativesTree = () => emit('relatives-tree', { id: personId.value, name: h
     <!-- ── Karte: alle Orte der Person und ihrer Familien ── -->
     <PersonPlacesMap v-if="isEditing" :person-id="personId" :person="editPerson" :refresh="refresh"
       @open-place="goPlace" />
+
+    <!-- ── Zusammenführen: doppelt erfasste Person ── -->
+    <fieldset v-if="canEdit && isEditing" class="place-section">
+      <legend>{{ t('person.mergeTitle') }}</legend>
+      <div class="place-add-row">
+        <PersonPicker v-model="mergeId" v-model:label="mergeName" :exclude-ids="[personId]" :placeholder="t('person.mergePlaceholder')" />
+        <Button type="button" :label="t('person.merge')" icon="pi pi-arrow-right-arrow-left" size="small" outlined
+          :disabled="!mergeId || merging" :loading="merging" @click="merge" />
+      </div>
+      <small class="field-hint">{{ t('person.mergeHint') }}</small>
+    </fieldset>
 
     <LastChange type="person" :id="editPerson?.id" :label="headerName" :stamp="editPerson" />
 

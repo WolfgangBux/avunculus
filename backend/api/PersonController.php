@@ -99,6 +99,189 @@ class PersonController extends TreeScopedController
         http_response_code(204);
     }
 
+    /** Ereignisse, die eine Person nur einmal hat: bei gleichem oder fehlendem Datum zusammenlegen */
+    private const SINGLE_EVENTS = ['BIRT', 'CHR', 'BAPM', 'DEAT', 'BURI', 'CREM'];
+
+    /**
+     * POST /persons/{id}/merge  –  body: { target_id }
+     * Doppelt erfasste Person: diese geht in der Zielperson auf und entfällt. Namen, Ereignisse, Quellenangaben, Medien,
+     * Beziehungen, Familienrollen und Verweise (Pate, Zeuge …) wandern zur Zielperson; Doppeltes entfällt, leere Angaben
+     * dort werden ergänzt, Notizen angehängt. Geburt, Taufe, Tod … mit gleichem oder fehlendem Datum werden ein Ereignis;
+     * bei abweichendem Datum bleiben beide stehen (zum Prüfen).
+     */
+    public function merge(int $id): void
+    {
+        $src    = $this->findPersonOrFail($id);
+        $target = (int) ($this->body()['target_id'] ?? 0);
+        if ($target === $id) { $this->json(['error' => 'Eine Person kann nicht mit sich selbst zusammengeführt werden.'], 422); return; }
+        $dst = $this->findPersonOrFail($target);
+
+        // in derselben Familie in verschiedenen Rollen (z. B. Vater und Kind): nicht zusammenführbar
+        $stmt = $this->db->prepare('
+            SELECT COUNT(*) FROM family_members a JOIN family_members b ON b.family_id = a.family_id
+            WHERE a.person_id = ? AND b.person_id = ? AND a.role <> b.role
+        ');
+        $stmt->execute([$id, $target]);
+        if ((int) $stmt->fetchColumn()) {
+            $this->json(['error' => 'Die beiden Personen gehören derselben Familie in verschiedenen Rollen an (z. B. Elternteil und Kind) und lassen sich nicht zusammenführen.'], 422);
+            return;
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $this->mergeNames($id, $target);
+            $this->mergeEvents($id, $target);
+            $this->moveRows('person_citations', 'person_id', $id, $target, ['source_id', 'page', 'url', 'transcription'], 'person_citation_media', 'citation_id');
+            $this->moveMediaLinks('person_media', 'person_id', $id, $target, true);
+
+            // Beziehungen: eigene wandern mit, Verweise auf diese Person zeigen auf die Zielperson; Bezug auf sich selbst entfällt
+            $this->db->prepare('UPDATE person_associations SET person_id = ? WHERE person_id = ?')->execute([$target, $id]);
+            $this->db->prepare('UPDATE person_associations SET associate_id = ? WHERE associate_id = ?')->execute([$target, $id]);
+            $this->db->prepare('DELETE FROM person_associations WHERE person_id = associate_id AND person_id = ?')->execute([$target]);
+            // Pate, Zeuge, Geistlicher … an Ereignissen
+            foreach (['event_associations', 'family_event_associations'] as $table) {
+                $this->db->prepare("UPDATE $table SET person_id = ? WHERE person_id = ?")->execute([$target, $id]);
+            }
+
+            // Familien: gleiche Rolle in derselben Familie entfällt, sonst übernimmt die Zielperson die Rolle
+            $this->db->prepare('
+                DELETE a FROM family_members a JOIN family_members b ON b.family_id = a.family_id AND b.role = a.role
+                WHERE a.person_id = ? AND b.person_id = ?
+            ')->execute([$id, $target]);
+            $this->db->prepare('UPDATE family_members SET person_id = ? WHERE person_id = ?')->execute([$target, $id]);
+
+            $this->db->prepare('UPDATE trees SET start_person_id = ? WHERE start_person_id = ?')->execute([$target, $id]);
+            foreach (Modules::references('persons') as [$table, $col]) {
+                $this->db->prepare("UPDATE $table SET $col = ? WHERE $col = ?")->execute([$target, $id]);
+            }
+
+            // Angaben der Person: Geschlecht ergänzen, Datenschutz-Kennzeichen vereinigen, Notizen anhängen
+            $sex   = in_array($dst['sex'], ['M', 'F', 'X'], true) ? $dst['sex'] : $src['sex'];
+            $resn  = GedcomTags::restriction(implode(',', array_filter([$dst['restriction'], $src['restriction']])));
+            $notes = self::joinText($dst['notes'], $src['notes']);
+            $this->db->prepare('UPDATE persons SET sex = ?, restriction = ?, notes = ? WHERE id = ?')->execute([$sex, $resn, $notes, $target]);
+
+            $this->db->prepare('DELETE FROM persons WHERE id = ?')->execute([$id]);
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        $this->json($this->full($target));
+    }
+
+    private static function joinText(?string $a, ?string $b): ?string
+    {
+        $a = trim((string) $a); $b = trim((string) $b);
+        if ($b === '' || $a === $b) return $a !== '' ? $a : null;
+        return $a === '' ? $b : "$a\n\n$b";
+    }
+
+    /** Namen anhängen; schon vorhandene (gleiche Schreibweise) entfallen */
+    private function mergeNames(int $from, int $to): void
+    {
+        $key  = fn(array $n) => mb_strtolower(implode('|', array_map(fn($f) => trim((string) ($n[$f] ?? '')),
+                    ['name_prefix', 'given_name', 'nickname', 'surname_prefix', 'surname', 'name_suffix'])));
+        $have = array_flip(array_map($key, $this->fetchNames($to)));
+        $order = count($have);
+        $upd = $this->db->prepare('UPDATE person_names SET person_id = ?, sort_order = ? WHERE id = ?');
+        $del = $this->db->prepare('DELETE FROM person_names WHERE id = ?');
+        foreach ($this->fetchNames($from) as $n) {
+            if (isset($have[$key($n)])) { $del->execute([$n['id']]); continue; }
+            $have[$key($n)] = true;
+            $upd->execute([$to, min($order++, 255), $n['id']]);
+        }
+    }
+
+    /** Ereignisse übernehmen; Doppeltes zusammenlegen (siehe SINGLE_EVENTS) */
+    private function mergeEvents(int $from, int $to): void
+    {
+        $load = function (int $pid): array {
+            $s = $this->db->prepare('SELECT * FROM person_events WHERE person_id = ? ORDER BY sort_order, id');
+            $s->execute([$pid]);
+            return $s->fetchAll();
+        };
+        $norm   = fn($v) => mb_strtoupper(preg_replace('/\s+/', ' ', trim((string) $v)));
+        $mine   = $load($to);
+        $order  = count($mine);
+        foreach ($load($from) as $e) {
+            $match = null;
+            foreach ($mine as $m) {
+                if ($m['event_type'] !== $e['event_type']) continue;
+                $dateOk = $norm($m['event_date']) === $norm($e['event_date']);
+                if (in_array($e['event_type'], self::SINGLE_EVENTS, true)) {
+                    // gleiches oder fehlendes Datum, kein widersprechender Ort
+                    if (($dateOk || $norm($m['event_date']) === '' || $norm($e['event_date']) === '')
+                        && (!$m['place_id'] || !$e['place_id'] || (int) $m['place_id'] === (int) $e['place_id'])) { $match = $m; break; }
+                } elseif ($dateOk && $norm($m['event_value']) === $norm($e['event_value']) && (int) $m['place_id'] === (int) $e['place_id']) {
+                    $match = $m; break;   // andere Ereignisse nur bei völliger Gleichheit
+                }
+            }
+            if (!$match) {
+                $this->db->prepare('UPDATE person_events SET person_id = ?, sort_order = ? WHERE id = ?')->execute([$to, min($order++, 255), $e['id']]);
+                $mine[] = [...$e, 'person_id' => $to];
+                continue;
+            }
+            // leere Felder ergänzen, Notizen anhängen, Quellenangaben/Medien/Verknüpfungen umhängen, Ereignis löschen
+            $fill = [];
+            foreach (['event_date', 'place_id', 'event_value', 'event_descriptor', 'age', 'cause', 'agency', 'religion', 'event_time'] as $f) {
+                if (($match[$f] ?? '') === '' || $match[$f] === null) $fill[$f] = $e[$f];
+            }
+            $fill['notes'] = self::joinText($match['notes'], $e['notes']);
+            $this->db->prepare('UPDATE person_events SET ' . implode(', ', array_map(fn($f) => "$f = ?", array_keys($fill))) . ' WHERE id = ?')
+                     ->execute([...array_values($fill), $match['id']]);
+            $this->moveRows('event_citations', 'event_id', (int) $e['id'], (int) $match['id'], ['source_id', 'page', 'url', 'transcription'], 'event_citation_media', 'citation_id');
+            $this->moveMediaLinks('event_media', 'event_id', (int) $e['id'], (int) $match['id'], false);
+            $this->db->prepare('
+                DELETE a FROM event_associations a JOIN event_associations b ON b.event_id = ? AND b.person_id = a.person_id AND b.role <=> a.role
+                WHERE a.event_id = ?
+            ')->execute([$match['id'], $e['id']]);
+            $this->db->prepare('UPDATE event_associations SET event_id = ? WHERE event_id = ?')->execute([$match['id'], $e['id']]);
+            $this->db->prepare('DELETE FROM person_events WHERE id = ?')->execute([$e['id']]);
+        }
+    }
+
+    /**
+     * Quellenangaben von einem Besitzer zum anderen; eine gleiche (Quelle, Seite, Link, Abschrift) ohne eigene Medien
+     * entfällt, sonst angehängt
+     */
+    private function moveRows(string $table, string $col, int $from, int $to, array $same, string $mediaTable, string $mediaCol): void
+    {
+        $load = $this->db->prepare("SELECT * FROM $table WHERE $col = ? ORDER BY sort_order, id");
+        $load->execute([$to]);
+        $sig   = fn(array $r) => implode('|', array_map(fn($f) => trim((string) ($r[$f] ?? '')), $same));
+        $have  = array_flip(array_map($sig, $load->fetchAll()));
+        $order = count($have);
+        $load->execute([$from]);
+        $media = $this->db->prepare("SELECT COUNT(*) FROM $mediaTable WHERE $mediaCol = ?");
+        foreach ($load->fetchAll() as $r) {
+            $media->execute([$r['id']]);
+            if (isset($have[$sig($r)]) && !(int) $media->fetchColumn()) {
+                $this->db->prepare("DELETE FROM $table WHERE id = ?")->execute([$r['id']]);
+                continue;
+            }
+            $have[$sig($r)] = true;
+            $this->db->prepare("UPDATE $table SET $col = ?, sort_order = ? WHERE id = ?")->execute([$to, min($order++, 255), $r['id']]);
+        }
+    }
+
+    /** Medienverknüpfungen umhängen; schon verknüpfte entfallen; Hauptbild bleibt das der Zielperson */
+    private function moveMediaLinks(string $table, string $col, int $from, int $to, bool $primary): void
+    {
+        $have = $this->db->prepare("SELECT media_id FROM $table WHERE $col = ?");
+        $have->execute([$to]);
+        $ids   = array_flip(array_map('intval', $have->fetchAll(PDO::FETCH_COLUMN)));
+        $order = count($ids);
+        if ($primary && $ids) $this->db->prepare("UPDATE $table SET is_primary = 0 WHERE $col = ?")->execute([$from]);
+        $rows = $this->db->prepare("SELECT id, media_id FROM $table WHERE $col = ? ORDER BY sort_order, id");
+        $rows->execute([$from]);
+        foreach ($rows->fetchAll() as $r) {
+            if (isset($ids[(int) $r['media_id']])) { $this->db->prepare("DELETE FROM $table WHERE id = ?")->execute([$r['id']]); continue; }
+            $ids[(int) $r['media_id']] = true;
+            $this->db->prepare("UPDATE $table SET $col = ?, sort_order = ? WHERE id = ?")->execute([$to, min($order++, 255), $r['id']]);
+        }
+    }
+
     // -------------------------------------------------------------------------
 
     private function findPersonOrFail(int $id): array

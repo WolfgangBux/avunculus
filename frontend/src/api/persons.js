@@ -4,6 +4,7 @@ export const fetchPerson    = (id)        => request('GET',    `/persons/${id}`)
 export const createPerson   = (data)      => request('POST',   '/persons', data)
 export const updatePerson   = (id, data)  => request('PUT',    `/persons/${id}`, data)
 export const deletePerson   = (id)        => request('DELETE', `/persons/${id}`)
+export const mergePerson    = (id, targetId) => request('POST', `/persons/${id}/merge`, { target_id: targetId })
 
 /**
  * Serverseitige Suche: { total, items } – q: Namen und/oder Jahreszahl, exclude: Personen-IDs,

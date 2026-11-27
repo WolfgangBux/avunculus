@@ -50,6 +50,7 @@ return [
     ['POST',   'persons',                         PersonController::class,     'store',            $E],
     ['PUT',    'persons/{id}',                    PersonController::class,     'update',           $E],
     ['DELETE', 'persons/{id}',                    PersonController::class,     'destroy',          $E],
+    ['POST',   'persons/{id}/merge',              PersonController::class,     'merge',            $E],
     ['GET',    'persons/{id}/families',           FamilyController::class,     'personFamilies',   $G],
     ['GET',    'persons/{id}/places',             PersonController::class,     'places',           $G],
 
