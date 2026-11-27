@@ -770,7 +770,7 @@ export default {
     nameTypes: {
       BIRTH:        'Geburtsname',
       MARRIED:      'Heiratsname',
-      AKA:          'Rufname / Alias',
+      AKA:          'auch bekannt als',
       IMMIGRANT:    'Einwanderungsname',
       FORMAL:       'Formeller Name',
       PROFESSIONAL: 'Berufsname',
