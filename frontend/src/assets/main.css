@@ -147,6 +147,8 @@ button { font-family: inherit; }
 }
 
 .nav-tab:hover        { color: var(--color-primary); }
+/* Tabs sind Links (neuer Tab per mittlerer Maustaste/Kontextmenü) – wie die Knöpfe aussehen lassen */
+a.nav-tab { display: inline-flex; align-items: center; text-decoration: none; }
 .nav-tab.active       { color: var(--color-primary); }
 .nav-tab.active::after { background: var(--color-primary); }
 

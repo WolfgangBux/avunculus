@@ -5,6 +5,7 @@ import Toast from 'openvue/toast'
 import ConfirmDialog from 'openvue/confirmdialog'
 import Menu from 'openvue/menu'
 import TieredMenu from 'openvue/tieredmenu'
+import { recordHref } from './links.js'
 import { fetchTrees, setTreeStartPerson, setTreePublic } from './api/trees.js'
 import { currentTreeId, setCurrentTree, storedTreeId } from './trees.js'
 import TreeOpenDialog     from './components/TreeOpenDialog.vue'
@@ -445,9 +446,26 @@ export default defineComponent({
     const { visible: navVisible, measuring: navMeasuring, update: updateNav } = useNavOverflow({ nav: navEl, items: navItems, more: moreBtn })
     watch([locale, () => currentTree.value?.name, user], updateNav)   // Beschriftungen bzw. Nachbarn ändern ihre Breite
     const analysisShown = computed(() => navMeasuring.value || navVisible.value > navTabs.value.length)
+    // Hauptmenü als echte Links: Adresse der Ansicht mit dem Datensatz, den sie gerade zeigt bzw. wieder zeigen würde –
+    // mittlere Maustaste, Strg+Klick und Kontextmenü öffnen sie in einem neuen Tab; ein einfacher Klick bleibt in der App (tab.go)
+    const tabHref = tab => {
+      const v = tab.key === 'sources' ? sourcesView.value : tab.key
+      return recordHref(v, TABS[v]?.id() ?? null)
+    }
+    function onNavClick(e, tab) {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+      e.preventDefault()
+      tab.go()
+    }
     const moreItems = computed(() => [
       ...navTabs.value.slice(navVisible.value).map(tab => ({
-        label: tab.label, icon: tab.icon, class: tab.active ? 'menu-active' : undefined, command: tab.go })),
+        label: tab.label, icon: tab.icon, class: tab.active ? 'menu-active' : undefined, url: tabHref(tab),
+        command: ({ originalEvent: e }) => {
+          // Strg+Klick: der Browser öffnet den Link in einem neuen Tab
+          if (e && (e.ctrlKey || e.metaKey || e.shiftKey)) return
+          e?.preventDefault()
+          tab.go()
+        } })),
       ...(analysisShown.value ? [] : [{ label: t('nav.analysis'), icon: 'pi pi-chart-line', items: analysisMenuItems.value }]),
     ])
     const moreActive = computed(() => navTabs.value.slice(navVisible.value).some(tab => tab.active)
@@ -490,7 +508,7 @@ export default defineComponent({
       t, locale, setLocale, availableLocales,
       siteName, user, needsSetup, isAdmin, canEdit, userLabel, showLogin, showPassword, showUsers, showSettings, legalLinks, userMenu, userMenuItems, onLoggedIn,
       view, openFromSearch, treeRootId, startPersonId, openRelationship, setStartPerson, goTree, goPersons, showInTree, editFromTree, createFromTree,
-      navTabs, navEl, navItems, navVisible, navMeasuring, moreBtn, moreMenu, moreItems, moreActive, analysisShown,
+      navTabs, tabHref, onNavClick, navEl, navItems, navVisible, navMeasuring, moreBtn, moreMenu, moreItems, moreActive, analysisShown,
       trees, currentTree, currentTreeId, showOpen, showNew, showImport, treeMenu, treeMenuItems, analysisMenu, analysisMenuItems, sourcesView,
       loadTrees, openTree, onTreeDeleted,
       personRefresh, editingPerson, startEditPerson, onPersonSaved, onCancelEditPerson, showRelatives, relativesPerson, openRelativesTree,
@@ -529,8 +547,9 @@ export default defineComponent({
   <Menu id="tree-menu" ref="treeMenu" :model="treeMenuItems" popup />
 
   <nav ref="navEl" class="app-nav">
-    <button v-for="(tab, i) in navTabs" :key="tab.key" :ref="el => (navItems[i] = el)"
-      :class="['nav-tab', { active: tab.active, 'nav-hidden': i >= navVisible }]" @click="tab.go">{{ tab.label }}</button>
+    <a v-for="(tab, i) in navTabs" :key="tab.key" :ref="el => (navItems[i] = el)" :href="tabHref(tab)" draggable="false"
+      :class="['nav-tab', { active: tab.active, 'nav-hidden': i >= navVisible }]" :aria-current="tab.active ? 'page' : undefined"
+      @click="onNavClick($event, tab)">{{ tab.label }}</a>
     <span :class="['nav-divider', { 'nav-hidden': !analysisShown }]" aria-hidden="true" />
     <button :ref="el => (navItems[navTabs.length] = el)"
       :class="['nav-tab', 'nav-menu', { active: view === 'statistics', 'nav-hidden': !analysisShown }]"
