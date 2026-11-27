@@ -893,6 +893,7 @@ export default {
       title:                   'Source citations',
       sourceLabel:             'Source',
       sourceNone:              '– none –',
+      openSource:              'Open source',
       nth:                     'Source {{n}}',
       pageLabel:               'Page / location',
       pagePlaceholder:         'p. 42, no. 7',

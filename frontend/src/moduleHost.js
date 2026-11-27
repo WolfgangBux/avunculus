@@ -59,6 +59,7 @@ import * as personModel from './personModel.js'
 import PersonPicker  from './components/PersonPicker.vue'
 import PlacePicker   from './components/PlacePicker.vue'
 import SourcePicker  from './components/SourcePicker.vue'
+import RecordLink    from './components/RecordLink.vue'
 import SexSelect     from './components/SexSelect.vue'
 import QualitySelect from './components/QualitySelect.vue'
 import { APP_VERSION } from './about.js'
@@ -82,7 +83,7 @@ export function installHost() {
     },
     api: { request, apiUrl, persons, families, sources, repositories, places },
     i18n, auth, trees, feedback, format, gedcom, personModel,
-    components: { PersonPicker, PlacePicker, SourcePicker, SexSelect, QualitySelect },
+    components: { PersonPicker, PlacePicker, SourcePicker, SexSelect, QualitySelect, RecordLink },
 
     /**
      * Anmeldung eines Moduls, beim Laden seines Bundles:

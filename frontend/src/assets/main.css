@@ -2323,3 +2323,11 @@ button.media-strip-add.media-thumb-md { width: 84px; height: 84px; }
 .global-search-detail { font-size: .8rem; color: var(--color-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .global-search-go { font-size: .75rem; color: var(--color-muted); visibility: hidden; }
 .global-search-item.active .global-search-go { visibility: visible; color: var(--color-primary); }
+
+/* Links auf Datensätze (RecordLink): aussehen wie bisher, verhalten sich wie Links */
+/* :where – Spezifität 0, damit die Klassen der Elemente (Farbe usw.) Vorrang haben */
+:where(.record-link) { color: inherit; text-decoration: none; }
+.record-link-wrap { display: contents; }
+/* Quelle in einer Quellenangabe: normaler Link – die App folgt der Adresse (Klick, mittlere Maustaste, Kontextmenü) */
+.view-source-link { color: inherit; text-decoration: none; }
+.view-source-link:hover { color: var(--color-primary); text-decoration: underline; }

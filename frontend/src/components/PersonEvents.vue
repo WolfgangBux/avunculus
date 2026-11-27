@@ -1,4 +1,5 @@
 <script setup>
+import RecordLink from './RecordLink.vue'
 // Ereignisse einer Person: eine Zeile je Ereignis, Klick klappt die Leseansicht auf, der Stift den Editor.
 // Auf Wunsch dazwischen Ereignisse der Familie (Heirat, Kinder, Tod von Partner/Eltern).
 import { ref, computed } from 'vue'
@@ -59,6 +60,7 @@ const goRel = rel => rel.family ? emit('go-family', rel.familyId) : emit('go-per
       <!-- Ereignis aus der Familie (nur lesen; Klick öffnet Person bzw. Familie) -->
       <li v-if="rel" class="event-item event-rel">
         <div class="event-line" role="button" tabindex="0" @click="goRel(rel)" @keydown.enter="goRel(rel)">
+          <RecordLink :type="rel.family ? 'family' : 'person'" :id="rel.family ? rel.familyId : rel.personId" wrap>
           <span class="event-icon">
             <template v-if="rel.symbol">{{ rel.symbol }}</template>
             <i v-else :class="['pi', rel.family ? 'pi-heart' : 'pi-calendar']" />
@@ -75,6 +77,7 @@ const goRel = rel => rel.family ? emit('go-family', rel.familyId) : emit('go-per
           <span class="name-line-actions">
             <i :class="['pi', rel.family ? 'pi-sitemap' : 'pi-user', 'event-chevron']" />
           </span>
+          </RecordLink>
         </div>
       </li>
 

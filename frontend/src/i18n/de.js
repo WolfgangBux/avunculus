@@ -893,6 +893,7 @@ export default {
       title:                   'Quellenangaben',
       sourceLabel:             'Quelle',
       sourceNone:              '– keine –',
+      openSource:              'Quelle öffnen',
       nth:                     'Quelle {{n}}',
       pageLabel:               'Seite / Stelle',
       pagePlaceholder:         'S. 42, Nr. 7',

@@ -1,4 +1,5 @@
 <script setup>
+import RecordLink from './RecordLink.vue'
 import SourceSwitch from './SourceSwitch.vue'
 import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import Button from 'openvue/button'
@@ -88,11 +89,13 @@ watch(() => [props.selectedId, filtered.value.length], async () => {
       <li v-for="r in filtered" :key="r.id"
         :class="['person-card', 'source-card', { selected: isSelected(r) }]"
         tabindex="0" @click="emit('edit', r)" @keydown.enter="emit('edit', r)">
+        <RecordLink type="repository" :id="r.id" wrap>
         <div class="source-icon" aria-hidden="true"><i class="pi pi-building" /></div>
         <div class="person-info">
           <div class="person-name source-title" :title="r.name">{{ r.name }}</div>
           <div class="name-detail">{{ meta(r) }}</div>
         </div>
+        </RecordLink>
         <div class="row-actions" @click.stop>
           <button v-if="canEdit" class="icon-btn danger" :title="t('action.delete')" :aria-label="t('action.delete')" @click="remove(r)"><i class="pi pi-trash" /></button>
         </div>

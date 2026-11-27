@@ -1,4 +1,5 @@
 <script setup>
+import RecordLink from './RecordLink.vue'
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import Dialog from 'openvue/dialog'
 import { searchPersons } from '../api/persons.js'
@@ -133,6 +134,7 @@ function choose(item = flat.value[active.value]) {
         <ul>
           <li v-for="i in g.items" :key="i.id" :class="['global-search-item', { active: indexOf(g.type, i.id) === active }]"
             @mousemove="active = indexOf(g.type, i.id)" @click="choose({ ...i, type: g.type })">
+            <RecordLink :type="g.type" :id="i.id" wrap>
             <img v-if="i.thumb" :src="i.thumb" alt="" class="global-search-thumb" loading="lazy" />
             <i v-else :class="[i.icon, 'global-search-icon']" />
             <div class="global-search-text">
@@ -140,6 +142,7 @@ function choose(item = flat.value[active.value]) {
               <div v-if="i.detail" class="global-search-detail">{{ i.detail }}</div>
             </div>
             <i class="pi pi-arrow-right global-search-go" />
+            </RecordLink>
           </li>
         </ul>
       </section>

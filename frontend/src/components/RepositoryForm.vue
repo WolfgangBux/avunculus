@@ -1,4 +1,5 @@
 <script setup>
+import RecordLink from './RecordLink.vue'
 import { ref, computed, watch } from 'vue'
 import InputText from 'openvue/inputtext'
 import Select from 'openvue/select'
@@ -148,11 +149,11 @@ const websiteHref = computed(() => { const w = form.value.website; return /^http
         <p v-if="!sources.length" class="field-hint">{{ t('repository.noSources') }}</p>
         <ul v-else class="repo-sources">
           <li v-for="s in sources" :key="s.id">
-            <button type="button" class="repo-source" @click="emit('open-source', s.id)">
+            <RecordLink type="source" :id="s.id" class="repo-source" @click="emit('open-source', s.id)">
               <i class="pi pi-book" />
               <span class="repo-source-title">{{ s.title }}</span>
               <span v-if="canEdit && (s.call_number)" class="repo-source-caln">{{ s.call_number }}</span>
-            </button>
+            </RecordLink>
           </li>
         </ul>
       </fieldset>

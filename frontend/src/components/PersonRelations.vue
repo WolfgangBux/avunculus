@@ -1,4 +1,5 @@
 <script setup>
+import RecordLink from './RecordLink.vue'
 import { ref, computed, watch } from 'vue'
 import Button from 'openvue/button'
 import { fetchPersonFamilies } from '../api/families.js'
@@ -96,24 +97,24 @@ const isEmpty = computed(() => !loading.value && !families.value.length
         <span v-if="ownPedigree(f) && ownPedigree(f) !== 'BIRTH'" class="pedigree-tag">{{ t('family.pedigree.' + ownPedigree(f)) }}</span>
       </span>
       <div class="relations-chips">
-        <button type="button" v-for="m in parentsOf(f)" :key="m.person_id" :class="['rel-chip', sexClass(m)]"
+        <RecordLink type="person" :id="m.person_id" v-for="m in parentsOf(f)" :key="m.person_id" :class="['rel-chip', sexClass(m)]"
           :title="parentLabel(m)" @click="emit('edit-person', m.person_id)">
           <span class="rel-name">{{ m.display_name }}</span>
           <span v-if="years(m)" class="rel-years">{{ years(m) }}</span>
-        </button>
+        </RecordLink>
         <span v-if="!parentsOf(f).length" class="muted">–</span>
-        <button type="button" class="rel-family" :title="t('relations.openFamily')" @click="emit('edit-family', f.id)">
+        <RecordLink type="family" :id="f.id" class="rel-family" :title="t('relations.openFamily')" @click="emit('edit-family', f.id)">
           <i class="pi pi-sitemap" /> {{ t('relations.family') }}
-        </button>
+        </RecordLink>
       </div>
       <template v-if="siblingsOf(f).length">
         <span class="relations-label">{{ t('relations.siblings') }}</span>
         <div class="relations-chips">
-          <button type="button" v-for="m in siblingsOf(f)" :key="m.person_id" :class="['rel-chip', 'rel-chip-sm', sexClass(m)]"
+          <RecordLink type="person" :id="m.person_id" v-for="m in siblingsOf(f)" :key="m.person_id" :class="['rel-chip', 'rel-chip-sm', sexClass(m)]"
             @click="emit('edit-person', m.person_id)">
             <span class="rel-name">{{ m.display_name }}</span>
             <span v-if="years(m)" class="rel-years">{{ years(m) }}</span>
-          </button>
+          </RecordLink>
         </div>
       </template>
     </div>
@@ -123,22 +124,22 @@ const isEmpty = computed(() => !loading.value && !families.value.length
       <template v-if="eventPersons.length">
         <span class="relations-label">{{ t('relations.inEvents') }}</span>
         <div class="relations-chips">
-          <button type="button" v-for="(a, i) in eventPersons" :key="'e' + i" :class="['rel-chip', 'rel-chip-sm', sexClass(a)]"
+          <RecordLink type="person" :id="a.person_id" v-for="(a, i) in eventPersons" :key="'e' + i" :class="['rel-chip', 'rel-chip-sm', sexClass(a)]"
             :title="a.notes || ''" @click="emit('edit-person', a.person_id)">
             <span class="rel-name">{{ a.display_name }}</span>
             <span class="rel-years">{{ roleAt(a) }}</span>
-          </button>
+          </RecordLink>
         </div>
       </template>
       <template v-if="associatedIn.length">
         <span class="relations-label">{{ t('relations.associatedIn') }}</span>
         <div class="relations-chips">
-          <button type="button" v-for="(a, i) in associatedIn" :key="'r' + i" :class="['rel-chip', 'rel-chip-sm', sexClass(a)]"
+          <RecordLink :type="a.scope === 'family' ? 'family' : 'person'" :id="a.scope === 'family' ? a.family_id : a.person_id" v-for="(a, i) in associatedIn" :key="'r' + i" :class="['rel-chip', 'rel-chip-sm', sexClass(a)]"
             :title="a.notes || ''" @click="openAssociated(a)">
             <i v-if="a.scope === 'family'" class="pi pi-users" />
             <span class="rel-name">{{ a.display_name }}</span>
             <span class="rel-years">{{ roleAt(a) }}</span>
-          </button>
+          </RecordLink>
         </div>
       </template>
     </div>
@@ -150,25 +151,25 @@ const isEmpty = computed(() => !loading.value && !families.value.length
         <span v-if="marriageYear(f) !== null" class="rel-marriage"><i class="pi pi-heart" /> {{ marriageYear(f) }}</span>
       </span>
       <div class="relations-chips">
-        <button type="button" v-for="m in partnersOf(f)" :key="m.person_id" :class="['rel-chip', sexClass(m)]"
+        <RecordLink type="person" :id="m.person_id" v-for="m in partnersOf(f)" :key="m.person_id" :class="['rel-chip', sexClass(m)]"
           @click="emit('edit-person', m.person_id)">
           <span class="rel-name">{{ m.display_name }}</span>
           <span v-if="years(m)" class="rel-years">{{ years(m) }}</span>
-        </button>
+        </RecordLink>
         <span v-if="!partnersOf(f).length" class="muted">{{ t('relations.noPartner') }}</span>
-        <button type="button" class="rel-family" :title="t('relations.openFamily')" @click="emit('edit-family', f.id)">
+        <RecordLink type="family" :id="f.id" class="rel-family" :title="t('relations.openFamily')" @click="emit('edit-family', f.id)">
           <i class="pi pi-sitemap" /> {{ t('relations.family') }}
-        </button>
+        </RecordLink>
       </div>
       <template v-if="childrenOf(f).length">
         <span class="relations-label">{{ t('relations.children') }}</span>
         <div class="relations-chips">
-          <button type="button" v-for="m in childrenOf(f)" :key="m.person_id" :class="['rel-chip', 'rel-chip-sm', sexClass(m)]"
+          <RecordLink type="person" :id="m.person_id" v-for="m in childrenOf(f)" :key="m.person_id" :class="['rel-chip', 'rel-chip-sm', sexClass(m)]"
             @click="emit('edit-person', m.person_id)">
             <span class="rel-name">{{ m.display_name }}</span>
             <span v-if="years(m)" class="rel-years">{{ years(m) }}</span>
             <span v-if="m.pedigree && m.pedigree !== 'BIRTH'" class="pedigree-tag">{{ t('family.pedigree.' + m.pedigree) }}</span>
-          </button>
+          </RecordLink>
         </div>
       </template>
     </div>

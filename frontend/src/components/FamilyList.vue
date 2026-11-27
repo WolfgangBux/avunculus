@@ -1,4 +1,5 @@
 <script setup>
+import RecordLink from './RecordLink.vue'
 import { watch, onMounted } from 'vue'
 import Button from 'openvue/button'
 import IconField from 'openvue/iconfield'
@@ -93,6 +94,7 @@ async function remove(item) {
         @click="emit('select', item.id)"
         @keydown.enter="emit('select', item.id)"
       >
+        <RecordLink type="family" :id="item.id" wrap>
         <div class="couple-avatars" aria-hidden="true">
           <div v-for="(p, i) in item.partners.slice(0, 2)" :key="i" :class="['avatar', 'avatar-xs', sexClass(p)]">
             <svg viewBox="0 0 32 32" fill="currentColor"><circle cx="16" cy="12" r="6"/><path d="M4 32c0-7 5.4-11 12-11s12 4 12 11z"/></svg>
@@ -109,6 +111,7 @@ async function remove(item) {
             {{ t(item.childCount === 1 ? 'families.oneChild' : 'families.children', { n: item.childCount }) }}
           </div>
         </div>
+        </RecordLink>
 
         <div class="row-actions" @click.stop>
           <button v-if="canEdit" class="icon-btn danger" :title="t('action.delete')" :aria-label="t('action.delete')" @click="remove(item)"><i class="pi pi-trash" /></button>

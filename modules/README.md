@@ -76,7 +76,7 @@ Modules share Vue, the UI library, the theme and the login session with Avunculu
 | `vue` | Vue |
 | `openvue/<name>` | OpenVue components: autocomplete, badge, button, card, checkbox, column, datatable, dialog, divider, fieldset, iconfield, inputgroup, inputgroupaddon, inputicon, inputnumber, inputtext, menu, message, multiselect, popover, progressbar, progressspinner, radiobutton, select, selectbutton, splitbutton, tag, textarea, tieredmenu, togglebutton, toggleswitch, tooltip, useconfirm, usetoast |
 | `avunculus/api` | `request(method, path, data)`, `apiUrl(path)`, and `persons`, `families`, `sources`, `repositories`, `places` (the frontend API modules) |
-| `avunculus/components` | `PersonPicker`, `PlacePicker`, `SourcePicker`, `SexSelect`, `QualitySelect` |
+| `avunculus/components` | `PersonPicker`, `PlacePicker`, `SourcePicker`, `SexSelect`, `QualitySelect`, `RecordLink` (real link to a record or view, `type` + `id`, `wrap` for whole list rows: middle click, Ctrl+click and the context menu open it in a new tab, a plain click stays in the app) |
 | `avunculus/i18n`, `auth`, `trees`, `feedback`, `format`, `gedcom`, `personModel` | the corresponding frontend modules (`t`, `canEdit`, `currentTreeId`, `useNotify`/`useAsk`, display and GEDCOM helpers, person form model) |
 
 The list is in `frontend/src/moduleHost.js`. Anything not listed there is not available to modules. Use these with care: they are internal, not a stable API. A module may need changes after an Avunculus update.

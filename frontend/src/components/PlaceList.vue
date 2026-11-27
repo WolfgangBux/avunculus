@@ -1,4 +1,5 @@
 <script setup>
+import RecordLink from './RecordLink.vue'
 import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import Tree from 'openvue/tree'
 import Select from 'openvue/select'
@@ -195,7 +196,7 @@ const fmt = n => n.toLocaleString()
       class="place-tree" @node-select="onSelect">
       <template #default="{ node }">
         <span class="place-node">
-          <span class="place-node-name">{{ node.label }}</span>
+          <RecordLink type="place" :id="node.data.id" class="place-node-name">{{ node.label }}</RecordLink>
           <span v-if="node.data.place_type" class="place-node-type">{{ node.data.place_type }}</span>
           <span class="place-node-flags">
             <i v-if="node.data.has_coords" class="pi pi-map-marker" :title="t('place.flags.coords')" />

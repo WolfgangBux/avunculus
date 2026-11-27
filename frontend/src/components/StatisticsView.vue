@@ -1,4 +1,5 @@
 <script setup>
+import RecordLink from './RecordLink.vue'
 import { ref, computed, watch } from 'vue'
 import { fetchStatistics } from '../api/statistics.js'
 import { currentTreeId } from '../trees.js'
@@ -193,10 +194,10 @@ const century = c => t('stats.century', { n: c / 100 + 1, from: c, to: c + 99 })
           <h2 class="card-title">{{ t('stats.oldest') }}</h2>
           <ol class="oldest-list">
             <li v-for="o in stats.oldest" :key="o.person_id">
-              <button type="button" :class="['rel-chip', 'rel-chip-sm', 'sex-' + o.sex]" @click="emit('open-person', o.person_id)">
+              <RecordLink type="person" :id="o.person_id" :class="['rel-chip', 'rel-chip-sm', 'sex-' + o.sex]" @click="emit('open-person', o.person_id)">
                 <span class="rel-name">{{ o.name }}</span>
                 <span class="rel-years">{{ o.birth_year }}–{{ o.death_year }}</span>
-              </button>
+              </RecordLink>
               <strong class="oldest-age">{{ t('stats.years', { n: o.age }) }}</strong>
             </li>
           </ol>

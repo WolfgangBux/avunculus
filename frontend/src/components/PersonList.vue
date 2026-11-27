@@ -1,4 +1,5 @@
 <script>
+import RecordLink from './RecordLink.vue'
 import { ref, computed, watch, onMounted, nextTick, defineComponent } from 'vue'
 import { searchPersons, deletePerson } from '../api/persons.js'
 import { nameLabel as primaryNameLabel, lifeSpan, sexClass } from '../format.js'
@@ -185,6 +186,7 @@ export default defineComponent({
       @click="emit('edit', p)"
       @keydown.enter="emit('edit', p)"
     >
+      <RecordLink type="person" :id="p.id" wrap>
       <div :class="['avatar', { 'avatar-photo': p.photo_id }]" aria-hidden="true">
         <img v-if="p.photo_id" :src="mediaThumbUrl(p.photo_id, p.photo_crop)" alt="" loading="lazy" />
         <svg v-else viewBox="0 0 32 32" fill="currentColor"><circle cx="16" cy="12" r="6"/><path d="M4 32c0-7 5.4-11 12-11s12 4 12 11z"/></svg>
@@ -202,6 +204,7 @@ export default defineComponent({
           </span>
         </div>
       </div>
+      </RecordLink>
 
       <div class="row-actions" @click.stop>
         <button class="icon-btn" :title="t('tree.showInTree')" :aria-label="t('tree.showInTree')" @click="emit('tree', p)"><i class="pi pi-sitemap" /></button>

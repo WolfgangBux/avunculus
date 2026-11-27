@@ -1,4 +1,5 @@
 <script setup>
+import RecordLink from './RecordLink.vue'
 import { ref, computed } from 'vue'
 import InputText from 'openvue/inputtext'
 import Textarea from 'openvue/textarea'
@@ -93,6 +94,7 @@ const links = computed(() => (props.media.links ?? []).map(l => ({
          : l.kind === 'person' && l.is_primary ? t('media.primary') : '',
            l.citation ? t('media.viaCitation') : ''].filter(Boolean).join(' · '),
 })))
+const linkType = l => l.kind === 'person' || l.kind === 'event' ? 'person' : l.kind === 'source' ? 'source' : 'family'
 function openLink(l) {
   if (l.kind === 'person' || l.kind === 'event') emit('open-person', l.target_id)
   else if (l.kind === 'source') emit('open-source', l.target_id)
@@ -146,10 +148,12 @@ function openLink(l) {
         <p v-if="!links.length" class="field-hint">{{ t('media.noLinks') }}</p>
         <ul v-else class="media-links">
           <li v-for="(l, i) in links" :key="i" role="button" tabindex="0" @click="openLink(l)" @keydown.enter="openLink(l)">
+            <RecordLink :type="linkType(l)" :id="l.target_id" wrap>
             <i :class="['pi', l.icon]" />
             <span class="media-link-label">{{ l.label }}</span>
             <span v-if="l.detail" class="muted">{{ l.detail }}<template v-if="canEdit && (l.event_date)"> · {{ displayDate(l.event_date) }}</template></span>
             <i class="pi pi-angle-right media-link-go" />
+            </RecordLink>
           </li>
         </ul>
       </fieldset>

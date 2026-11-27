@@ -1,4 +1,5 @@
 <script setup>
+import RecordLink from './RecordLink.vue'
 import { ref, computed, watch } from 'vue'
 import Dialog from 'openvue/dialog'
 import Button from 'openvue/button'
@@ -97,7 +98,10 @@ function open(c) {
         <i :class="['pi', ICONS[c.entity_type] ?? 'pi-circle', 'change-icon']" aria-hidden="true" />
         <div class="change-main">
           <div class="change-label">
-            <span :class="{ 'change-gone': c.entity_id && !c.exists }">{{ c.entity_label || (c.entity_id ? '#' + c.entity_id : t('changes.types.' + c.entity_type)) }}</span>
+            <RecordLink v-if="canOpen(c)" :type="CHANGE_VIEWS[c.entity_type]" :id="c.entity_id" wrap>
+              <span>{{ c.entity_label || '#' + c.entity_id }}</span>
+            </RecordLink>
+            <span v-else :class="{ 'change-gone': c.entity_id && !c.exists }">{{ c.entity_label || (c.entity_id ? '#' + c.entity_id : t('changes.types.' + c.entity_type)) }}</span>
           </div>
           <div class="change-action">{{ changeAction(c) }}</div>
           <div v-if="changeStats(c)" class="change-stats muted">{{ changeStats(c) }}</div>

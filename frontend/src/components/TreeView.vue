@@ -1,4 +1,5 @@
 <script setup>
+import RecordLink from './RecordLink.vue'
 import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import Select from 'openvue/select'
 import Button from 'openvue/button'
@@ -549,6 +550,8 @@ function onNodeClick(n) {
             @pointerleave="hoverEnd"
           >
             <template v-if="n.person">
+              <!-- Klick: Person in die Mitte; mittlere Maustaste/Kontextmenü: ihr Stammbaum in neuem Tab -->
+              <RecordLink type="tree" :id="n.person.id" wrap>
               <div :class="['avatar', 'avatar-sm', { 'avatar-photo': n.person.photo_id }]" aria-hidden="true">
                 <img v-if="n.person.photo_id" :src="mediaThumbUrl(n.person.photo_id, n.person.photo_crop)" alt="" loading="lazy" />
                 <svg v-else viewBox="0 0 32 32" fill="currentColor"><circle cx="16" cy="12" r="6"/><path d="M4 32c0-7 5.4-11 12-11s12 4 12 11z"/></svg>
@@ -558,8 +561,9 @@ function onNodeClick(n) {
                 <div class="tree-node-surname">{{ nameParts(n.person).surname }}</div>
                 <div class="tree-node-years">{{ lifeSpan(n.person) }}</div>
               </div>
+              </RecordLink>
               <div class="tree-node-actions" @click.stop>
-                <button class="icon-btn" :title="canEdit ? t('action.edit') : t('action.show')" :aria-label="canEdit ? t('action.edit') : t('action.show')" @click="emit('edit', n.person)"><i :class="['pi', canEdit ? 'pi-pencil' : 'pi-eye']" /></button>
+                <RecordLink type="person" :id="n.person.id" class="icon-btn" :title="canEdit ? t('action.edit') : t('action.show')" :aria-label="canEdit ? t('action.edit') : t('action.show')" @click="emit('edit', n.person)"><i :class="['pi', canEdit ? 'pi-pencil' : 'pi-eye']" /></RecordLink>
                 <button v-if="canEdit" class="icon-btn" :title="t('person.list.relations')" :aria-label="t('person.list.relations')" @click="emit('family', n.person)"><i class="pi pi-users" /></button>
               </div>
             </template>

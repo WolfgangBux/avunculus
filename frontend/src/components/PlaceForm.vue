@@ -1,4 +1,5 @@
 <script setup>
+import RecordLink from './RecordLink.vue'
 import { ref, computed } from 'vue'
 import InputText from 'openvue/inputtext'
 import Textarea from 'openvue/textarea'
@@ -248,7 +249,7 @@ const { status, flush, discard } = useRecordAutosave({
     <nav class="place-path" :aria-label="t('place.path')">
       <template v-for="(p, i) in place.path" :key="p.id">
         <i v-if="i" class="pi pi-angle-right" aria-hidden="true" />
-        <button v-if="p.id !== place.id" type="button" class="place-path-link" @click="emit('select', p.id)">{{ p.name }}</button>
+        <RecordLink v-if="p.id !== place.id" type="place" :id="p.id" class="place-path-link" @click="emit('select', p.id)">{{ p.name }}</RecordLink>
         <span v-else class="place-path-current">{{ p.name }}</span>
       </template>
     </nav>
@@ -354,9 +355,9 @@ const { status, flush, discard } = useRecordAutosave({
           :disabled="!newChild.trim()" @click="addChild" />
       </div>
       <div v-if="place.children.length" class="place-children">
-        <button v-for="c in place.children" :key="c.id" type="button" class="place-chip" @click="emit('select', c.id)">
+        <RecordLink v-for="c in place.children" :key="c.id" type="place" :id="c.id" class="place-chip" @click="emit('select', c.id)">
           {{ c.name }}
-        </button>
+        </RecordLink>
       </div>
     </fieldset>
 

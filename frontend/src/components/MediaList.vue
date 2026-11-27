@@ -1,4 +1,5 @@
 <script setup>
+import RecordLink from './RecordLink.vue'
 import { ref, computed, watch, onMounted } from 'vue'
 import Button from 'openvue/button'
 import IconField from 'openvue/iconfield'
@@ -107,8 +108,10 @@ function onDrop(e) { dragging.value = false; if (canEdit.value) upload(e.dataTra
     <ul v-else class="media-grid">
       <li v-for="m in items" :key="m.id" :class="['media-tile', { selected: isSelected(m) }]"
         :title="m.title || m.original_name" tabindex="0" @click="emit('select', m.id)" @keydown.enter="emit('select', m.id)">
+        <RecordLink type="media" :id="m.id" wrap>
         <MediaThumb :media="m" />
         <span class="media-tile-title">{{ m.title || m.original_name }}</span>
+        </RecordLink>
         <span v-if="!m.link_count" class="media-tile-flag" :title="t('media.filter.unlinked')"><i class="pi pi-link" /></span>
       </li>
     </ul>
