@@ -90,6 +90,7 @@ return [
     ['POST',   'places',                          PlaceController::class,      'store',            $E],
     ['PUT',    'places/{id}',                     PlaceController::class,      'update',           $E],
     ['DELETE', 'places/{id}',                     PlaceController::class,      'destroy',          $E],
+    ['POST',   'places/{id}/names',               PlaceController::class,      'addName',          $E],
     ['POST',   'places/{id}/merge',               PlaceController::class,      'merge',            $E],
     ['POST',   'places/wikidata',                 PlaceController::class,      'applyWikidata',    $E],
     ['POST',   'places/delete-unused',            PlaceController::class,      'destroyUnused',    $E],

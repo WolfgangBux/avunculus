@@ -183,6 +183,58 @@ class PlaceController extends TreeScopedController
     }
 
     // POST /api/places/{id}/merge  –  body: { target_id }; liefert den Zielort
+    /**
+     * POST /places/{id}/names  –  body: { name, language?, citation?: { source_id, page, url, transcription, quality } }
+     * Eine Schreibweise (z. B. aus dem Kirchenbuch) als anderen Namen ergänzen, falls neu, und die Quellenangabe dazu,
+     * falls dieser Stammbaum sie für den Namen noch nicht hat (gleicher Link bzw. gleiche Quelle und Seite).
+     * Gleich dem Hauptnamen: nichts zu tun. Ändert sonst nichts am Ort (anders als PUT, das alle Angaben schreibt).
+     */
+    public function addName(int $id): void
+    {
+        $place = $this->findOrFail($id);
+        $data  = $this->body();
+        $name  = mb_substr(trim((string) ($data['name'] ?? '')), 0, 200);
+        if ($name === '') { $this->json(['errors' => ['name' => 'required']], 422); return; }
+        if (mb_strtolower($name) === mb_strtolower($place['name'])) { $this->show($id); return; }
+
+        $this->db->beginTransaction();
+        try {
+            $stmt = $this->db->prepare('SELECT id FROM place_names WHERE place_id = ? AND LOWER(name) = LOWER(?) ORDER BY sort_order, id LIMIT 1');
+            $stmt->execute([$id, $name]);
+            $nameId = (int) $stmt->fetchColumn();
+            if (!$nameId) {
+                $stmt = $this->db->prepare('SELECT COUNT(*) FROM place_names WHERE place_id = ?');
+                $stmt->execute([$id]);
+                $lang = trim((string) ($data['language'] ?? ''));
+                $this->db->prepare('INSERT INTO place_names (place_id, name, language, sort_order) VALUES (?, ?, ?, ?)')
+                         ->execute([$id, $name, $lang !== '' ? mb_substr($lang, 0, 40) : null, min((int) $stmt->fetchColumn(), 255)]);
+                $nameId = (int) $this->db->lastInsertId();
+            }
+            $c = (array) ($data['citation'] ?? []);
+            $str      = fn(string $k, int $max) => ($v = trim((string) ($c[$k] ?? ''))) !== '' ? mb_substr($v, 0, $max) : null;
+            $sourceId = $this->inTree('sources', (int) ($c['source_id'] ?? 0)) ? (int) $c['source_id'] : null;
+            [$page, $url, $text] = [$str('page', 250), $str('url', 500), $str('transcription', 65000)];
+            if ($sourceId || $page || $url || $text) {
+                $stmt = $this->db->prepare('
+                    SELECT COUNT(*) FROM place_name_citations
+                    WHERE place_name_id = ? AND tree_id = ? AND (url <=> ? AND (? IS NOT NULL OR (source_id <=> ? AND page <=> ?)))
+                ');
+                $stmt->execute([$nameId, $this->treeId, $url, $url, $sourceId, $page]);
+                if (!(int) $stmt->fetchColumn()) {
+                    $max = $this->db->prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 FROM place_name_citations WHERE place_name_id = ?');
+                    $max->execute([$nameId]);
+                    $this->db->prepare('INSERT INTO place_name_citations (place_name_id, tree_id, source_id, page, transcription, url, quality, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+                             ->execute([$nameId, $this->treeId, $sourceId, $page, $text, $url, PersonController::quality($c['quality'] ?? null), min((int) $max->fetchColumn(), 255)]);
+                }
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        $this->show($id);
+    }
+
     public function merge(int $id): void
     {
         $this->findOrFail($id);

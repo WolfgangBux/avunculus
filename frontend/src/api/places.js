@@ -5,6 +5,8 @@ export const fetchPlace   = (id)             => request('GET',    `/places/${id}
 export const createPlace  = (data)           => request('POST',   '/places', data)
 export const updatePlace  = (id, data)       => request('PUT',    `/places/${id}`, data)
 export const mergePlace   = (id, targetId)   => request('POST',   `/places/${id}/merge`, { target_id: targetId })
+/** Schreibweise als anderen Namen ergänzen (falls neu) samt Quellenangabe – { name, language?, citation? } */
+export const addPlaceName = (id, data)       => request('POST',   `/places/${id}/names`, data)
 export const deletePlace  = (id)             => request('DELETE', `/places/${id}`)
 export const deleteUnusedPlaces = ()          => request('POST',   '/places/delete-unused')
 export const applyWikidataMatches = (items) => request('POST', '/places/wikidata', { items })
