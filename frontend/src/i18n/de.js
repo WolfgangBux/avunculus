@@ -722,6 +722,13 @@ export default {
     mergeConfirm:   '„{{name}}“ in „{{target}}“ aufgehen lassen? Alle Angaben wandern zu „{{target}}“, „{{name}}“ entfällt. Das lässt sich nicht rückgängig machen.',
     merged:         'Zusammengeführt in „{{name}}“.',
     mergeUnsaved:   'Die Änderungen an dieser Person lassen sich nicht speichern – bitte erst korrigieren, dann zusammenführen.',
+    mergeCompare: {
+      title: 'Personen vergleichen', loading: 'Lade beide Personen …',
+      gone: 'entfällt', stays: 'bleibt', swap: 'Richtung tauschen',
+      names: 'Namen', sex: 'Geschlecht', parents: 'Eltern', partners: 'Partner', children: 'Kinder', notes: 'Notizen',
+      diffHint: 'Abweichende Angaben', diffNote: '{{n}} Zeile(n) mit abweichenden Angaben – ist es wirklich dieselbe Person?',
+      explain: 'Beim Zusammenführen wandert alles zur bleibenden Person. Geburt, Taufe, Tod … mit verschiedenem Datum bleiben beide stehen und lassen sich danach bereinigen. Das lässt sich nicht rückgängig machen.',
+    },
     discard:   'Verwerfen',
     associationsHint: 'Personen, die nicht über ein Ereignis verbunden sind, z. B. Pate, Vormund, Weggefährte. Beteiligte an Taufe, Heirat usw. stehen beim jeweiligen Ereignis.',
     sourcesHint: 'Quellen, die die Person als Ganzes belegen (z. B. Volkszählung, Adressbuch). Quellen zu Geburt, Tod usw. stehen beim jeweiligen Ereignis.',

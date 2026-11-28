@@ -17,6 +17,7 @@ import PersonPlacesMap    from './PersonPlacesMap.vue'
 import MediaStrip         from './MediaStrip.vue'
 import { createPerson, updatePerson, mergePerson } from '../api/persons.js'
 import PersonPicker from './PersonPicker.vue'
+import PersonMergeDialog from './PersonMergeDialog.vue'
 import { mediaThumbUrl } from '../api/media.js'
 import { isValidGedcomDate, extractYear, toGedcomDate } from '../gedcom.js'
 import { t } from '../i18n/index.js'
@@ -169,19 +170,23 @@ const mergeId   = ref('')
 const mergeName = ref('')
 const merging   = ref(false)
 watch(personId, () => { mergeId.value = ''; mergeName.value = '' })
+// erst beide Personen nebeneinander zeigen (PersonMergeDialog), dort wird bestätigt
+const showCompare = ref(false)
 async function merge() {
   if (!mergeId.value || merging.value) return
   // ungespeicherte Eingaben gingen mit der Person verloren – erst speichern, sonst abbrechen
   let saved = 'error'
   try { saved = await flush() } catch { /* unten gemeldet */ }
   if (saved !== 'saved') { notify.error(t('person.mergeUnsaved')); return }
-  if (!(await ask(t('person.mergeConfirm', { name: headerName.value, target: mergeName.value }),
-                  { acceptLabel: t('person.merge'), danger: true }))) return
+  showCompare.value = true
+}
+async function doMerge({ from, to }) {
   merging.value = true
   try {
-    const target = await mergePerson(personId.value, Number(mergeId.value))
-    notify.success(t('person.merged', { name: mergeName.value }))
-    emit('person-saved', target, true)   // die Zielperson anzeigen, Listen und Stammbaum neu laden
+    const target = await mergePerson(from, to)
+    showCompare.value = false
+    notify.success(t('person.merged', { name: fullName(target.names?.[0] ?? {}) || '#' + to }))
+    emit('person-saved', target, true)   // die bleibende Person anzeigen, Listen und Stammbaum neu laden
   } catch (e) {
     notify.error(e?.error ?? e?.message ?? String(e))
   } finally {
@@ -280,6 +285,8 @@ const relativesTree = () => emit('relatives-tree', { id: personId.value, name: h
           :disabled="!mergeId || merging" :loading="merging" @click="merge" />
       </div>
       <small class="field-hint">{{ t('person.mergeHint') }}</small>
+      <PersonMergeDialog v-model:visible="showCompare" :source-id="personId" :target-id="mergeId ? Number(mergeId) : null"
+        :busy="merging" @confirm="doMerge" />
     </fieldset>
 
     <LastChange type="person" :id="editPerson?.id" :label="headerName" :stamp="editPerson" />

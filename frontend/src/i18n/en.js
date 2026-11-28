@@ -722,6 +722,13 @@ export default {
     mergeConfirm:   'Merge “{{name}}” into “{{target}}”? Everything moves to “{{target}}”, “{{name}}” is removed. This cannot be undone.',
     merged:         'Merged into “{{name}}”.',
     mergeUnsaved:   'The changes to this person cannot be saved – please fix them first, then merge.',
+    mergeCompare: {
+      title: 'Compare people', loading: 'Loading both people …',
+      gone: 'removed', stays: 'stays', swap: 'Swap direction',
+      names: 'Names', sex: 'Sex', parents: 'Parents', partners: 'Partners', children: 'Children', notes: 'Notes',
+      diffHint: 'Different details', diffNote: '{{n}} row(s) with different details – is it really the same person?',
+      explain: 'Merging moves everything to the person who stays. Birth, baptism, death … with different dates both remain and can be cleaned up afterwards. This cannot be undone.',
+    },
     discard:   'Discard',
     associationsHint: 'People not connected through an event, e.g. godparent, guardian, companion. People involved in baptism, marriage etc. belong to the event.',
     sourcesHint: 'Sources documenting the person as a whole (e.g. census, directory). Sources for birth, death etc. belong to the event.',
