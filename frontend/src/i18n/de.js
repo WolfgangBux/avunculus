@@ -163,6 +163,8 @@ export default {
       noResults:         'Nichts gefunden.',
       fits:              'Beschreibung nennt einen übergeordneten Ort',
       namesTaken:        '{{n}} andere Namen',
+      namesCited:        'Wikidata als Quelle bei {{n}} vorhandenen Namen',
+      citationPage:      'Bezeichnung ({{langs}})',
       fetch:   'Von Wikidata übernehmen',
       taken:   'Von „{{label}}“ übernommen: {{what}}.',
       error:   'Wikidata konnte nicht abgefragt werden.',

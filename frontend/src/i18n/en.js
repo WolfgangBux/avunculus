@@ -163,6 +163,8 @@ export default {
       noResults:         'Nothing found.',
       fits:              'Description mentions a parent place',
       namesTaken:        '{{n}} other names',
+      namesCited:        'Wikidata as source for {{n}} existing names',
+      citationPage:      'Label ({{langs}})',
       fetch:   'Take from Wikidata',
       taken:   'Taken from “{{label}}”: {{what}}.',
       error:   'Wikidata could not be queried.',

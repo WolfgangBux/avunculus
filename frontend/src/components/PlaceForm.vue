@@ -11,6 +11,7 @@ import PlacePicker from './PlacePicker.vue'
 import CitationFields from './CitationFields.vue'
 import WikidataSearchDialog from './WikidataSearchDialog.vue'
 import { updatePlace, createPlace, mergePlace, deletePlace, fetchWikidataPlace } from '../api/places.js'
+import { searchSources, sourceLabel } from '../api/sources.js'
 import { useNotify, useAsk } from '../composables/feedback.js'
 import { useRecordAutosave } from '../composables/autosave.js'
 import { displayDate, nameLabel } from '../format.js'
@@ -99,7 +100,17 @@ function normalizeLinks() {
  * Angaben eines Wikidata-Objekts ins Formular übernehmen (wird dann automatisch gespeichert):
  * Kennung, Koordinaten und GOV-Kennung werden ersetzt, die Art nur ergänzt, Bezeichnungen in
  * anderen Sprachen kommen als andere Namen hinzu, soweit sie vom Namen abweichen und neu sind.
+ * Diese und schon vorhandene Namen, die Wikidata ebenso führt, bekommen Wikidata als Quellenangabe (Link, Sprachen;
+ * Sekundärquelle) – mit der Quelle „Wikidata“ des Stammbaums, falls es sie gibt.
  */
+// Quelle „Wikidata“ im Stammbaum (genau dieser Titel bzw. diese Abkürzung), sonst null
+async function wikidataSource() {
+  try {
+    const res = await searchSources('Wikidata', { limit: 10 })
+    return (res.items ?? []).find(s => [s.title, s.abbreviation].some(x => (x ?? '').trim().toLowerCase() === 'wikidata')) ?? null
+  } catch { return null }
+}
+
 async function applyWikidata(qid) {
   if (!qid) return
   fetching.value = true
@@ -119,16 +130,31 @@ async function applyWikidata(qid) {
       f.place_type = wd.type.replace(/\s+(in|im|von|der|des)\s.*$/i, '').slice(0, 60)
       taken.push(t('place.fields.type'))
     }
-    const known = new Set([f.name, ...f.names.map(n => n.name)].map(n => n.trim().toLowerCase()))
-    const added = new Map()   // Name → Sprachen
+    const labels = new Map()   // Name (klein) → { name, langs }
     for (const l of wd.labels) {
       const key = l.name.trim().toLowerCase()
-      if (known.has(key)) continue
-      if (!added.has(key)) added.set(key, { name: l.name.trim(), langs: [] })
-      added.get(key).langs.push(l.language)
+      if (!labels.has(key)) labels.set(key, { name: l.name.trim(), langs: [] })
+      labels.get(key).langs.push(l.language)
     }
-    for (const a of added.values()) f.names.push({ id: null, name: a.name, language: a.langs.join(', ').slice(0, 40), date_period: '', citations: [] })
-    if (added.size) taken.push(t('place.wikidata.namesTaken', { n: added.size }))
+    const url    = `https://www.wikidata.org/wiki/${wd.id}`
+    const source = await wikidataSource()
+    const cite   = langs => ({ id: null, source_id: source?.id ?? null, source_label: source ? sourceLabel(source) : '',
+      page: t('place.wikidata.citationPage', { langs: langs.join(', ') }), url, transcription: '', quality: 2, media: [] })
+    const mainKey = f.name.trim().toLowerCase()
+    let added = 0, cited = 0
+    for (const [key, l] of labels) {
+      if (key === mainKey) continue
+      const have = f.names.find(n => n.name.trim().toLowerCase() === key)
+      if (!have) {
+        f.names.push({ id: null, name: l.name, language: l.langs.join(', ').slice(0, 40), date_period: '', citations: [cite(l.langs)] })
+        added++
+      } else if (!(have.citations ?? []).some(c => c.url === url)) {
+        (have.citations ??= []).push(cite(l.langs))
+        cited++
+      }
+    }
+    if (added) taken.push(t('place.wikidata.namesTaken', { n: added }))
+    if (cited) taken.push(t('place.wikidata.namesCited', { n: cited }))
     notify.success(t('place.wikidata.taken', { what: taken.join(', '), label: wd.label }))
   } catch {
     notify.error(t('place.wikidata.error'))
