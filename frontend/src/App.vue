@@ -655,6 +655,7 @@ export default defineComponent({
       @changed="onFamilyEdited"
       @created="onFamilyCreated"
       @deleted="onFamilyDeleted"
+      @merged="onFamilyCreated"
       @cancel="creatingFamily = false"
       @show-person="m => editFromTree({ id: m.person_id })"
     />

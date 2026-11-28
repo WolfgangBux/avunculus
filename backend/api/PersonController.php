@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 class PersonController extends TreeScopedController
 {
+    use MergeHelpers;
+
     private const VALID_SEX        = ['M', 'F', 'X', 'U'];
     private const VALID_NAME_TYPES = ['BIRTH', 'MARRIED', 'AKA', 'IMMIGRANT', 'FORMAL', 'PROFESSIONAL', 'RELIGIOUS'];
     private const VALID_ROLES      = GedcomTags::ASSO_ROLES;
@@ -130,8 +132,11 @@ class PersonController extends TreeScopedController
         $this->db->beginTransaction();
         try {
             $this->mergeNames($id, $target);
-            $this->mergeEvents($id, $target);
-            $this->moveRows('person_citations', 'person_id', $id, $target, ['source_id', 'page', 'url', 'transcription'], 'person_citation_media', 'citation_id');
+            $this->mergeEventRows(['events' => 'person_events', 'owner' => 'person_id', 'citations' => 'event_citations',
+                                   'citationMedia' => 'event_citation_media', 'media' => 'event_media', 'associations' => 'event_associations'],
+                                  $id, $target, self::SINGLE_EVENTS,
+                                  ['event_date', 'place_id', 'event_value', 'event_descriptor', 'age', 'cause', 'agency', 'religion', 'event_time']);
+            $this->moveCitations('person_citations', 'person_id', $id, $target, 'person_citation_media');
             $this->moveMediaLinks('person_media', 'person_id', $id, $target, true);
 
             // Beziehungen: eigene wandern mit, Verweise auf diese Person zeigen auf die Zielperson; Bezug auf sich selbst entfällt
@@ -170,13 +175,6 @@ class PersonController extends TreeScopedController
         $this->json($this->full($target));
     }
 
-    private static function joinText(?string $a, ?string $b): ?string
-    {
-        $a = trim((string) $a); $b = trim((string) $b);
-        if ($b === '' || $a === $b) return $a !== '' ? $a : null;
-        return $a === '' ? $b : "$a\n\n$b";
-    }
-
     /** Namen anhängen; schon vorhandene (gleiche Schreibweise) entfallen */
     private function mergeNames(int $from, int $to): void
     {
@@ -190,95 +188,6 @@ class PersonController extends TreeScopedController
             if (isset($have[$key($n)])) { $del->execute([$n['id']]); continue; }
             $have[$key($n)] = true;
             $upd->execute([$to, min($order++, 255), $n['id']]);
-        }
-    }
-
-    /** Ereignisse übernehmen; Doppeltes zusammenlegen (siehe SINGLE_EVENTS) */
-    private function mergeEvents(int $from, int $to): void
-    {
-        $load = function (int $pid): array {
-            $s = $this->db->prepare('SELECT * FROM person_events WHERE person_id = ? ORDER BY sort_order, id');
-            $s->execute([$pid]);
-            return $s->fetchAll();
-        };
-        $norm   = fn($v) => mb_strtoupper(preg_replace('/\s+/', ' ', trim((string) $v)));
-        $mine   = $load($to);
-        $order  = count($mine);
-        foreach ($load($from) as $e) {
-            $match = null;
-            foreach ($mine as $m) {
-                if ($m['event_type'] !== $e['event_type']) continue;
-                $dateOk = $norm($m['event_date']) === $norm($e['event_date']);
-                if (in_array($e['event_type'], self::SINGLE_EVENTS, true)) {
-                    // gleiches oder fehlendes Datum, kein widersprechender Ort
-                    if (($dateOk || $norm($m['event_date']) === '' || $norm($e['event_date']) === '')
-                        && (!$m['place_id'] || !$e['place_id'] || (int) $m['place_id'] === (int) $e['place_id'])) { $match = $m; break; }
-                } elseif ($dateOk && $norm($m['event_value']) === $norm($e['event_value']) && (int) $m['place_id'] === (int) $e['place_id']) {
-                    $match = $m; break;   // andere Ereignisse nur bei völliger Gleichheit
-                }
-            }
-            if (!$match) {
-                $this->db->prepare('UPDATE person_events SET person_id = ?, sort_order = ? WHERE id = ?')->execute([$to, min($order++, 255), $e['id']]);
-                $mine[] = [...$e, 'person_id' => $to];
-                continue;
-            }
-            // leere Felder ergänzen, Notizen anhängen, Quellenangaben/Medien/Verknüpfungen umhängen, Ereignis löschen
-            $fill = [];
-            foreach (['event_date', 'place_id', 'event_value', 'event_descriptor', 'age', 'cause', 'agency', 'religion', 'event_time'] as $f) {
-                if (($match[$f] ?? '') === '' || $match[$f] === null) $fill[$f] = $e[$f];
-            }
-            $fill['notes'] = self::joinText($match['notes'], $e['notes']);
-            $this->db->prepare('UPDATE person_events SET ' . implode(', ', array_map(fn($f) => "$f = ?", array_keys($fill))) . ' WHERE id = ?')
-                     ->execute([...array_values($fill), $match['id']]);
-            $this->moveRows('event_citations', 'event_id', (int) $e['id'], (int) $match['id'], ['source_id', 'page', 'url', 'transcription'], 'event_citation_media', 'citation_id');
-            $this->moveMediaLinks('event_media', 'event_id', (int) $e['id'], (int) $match['id'], false);
-            $this->db->prepare('
-                DELETE a FROM event_associations a JOIN event_associations b ON b.event_id = ? AND b.person_id = a.person_id AND b.role <=> a.role
-                WHERE a.event_id = ?
-            ')->execute([$match['id'], $e['id']]);
-            $this->db->prepare('UPDATE event_associations SET event_id = ? WHERE event_id = ?')->execute([$match['id'], $e['id']]);
-            $this->db->prepare('DELETE FROM person_events WHERE id = ?')->execute([$e['id']]);
-        }
-    }
-
-    /**
-     * Quellenangaben von einem Besitzer zum anderen; eine gleiche (Quelle, Seite, Link, Abschrift) ohne eigene Medien
-     * entfällt, sonst angehängt
-     */
-    private function moveRows(string $table, string $col, int $from, int $to, array $same, string $mediaTable, string $mediaCol): void
-    {
-        $load = $this->db->prepare("SELECT * FROM $table WHERE $col = ? ORDER BY sort_order, id");
-        $load->execute([$to]);
-        $sig   = fn(array $r) => implode('|', array_map(fn($f) => trim((string) ($r[$f] ?? '')), $same));
-        $have  = array_flip(array_map($sig, $load->fetchAll()));
-        $order = count($have);
-        $load->execute([$from]);
-        $media = $this->db->prepare("SELECT COUNT(*) FROM $mediaTable WHERE $mediaCol = ?");
-        foreach ($load->fetchAll() as $r) {
-            $media->execute([$r['id']]);
-            if (isset($have[$sig($r)]) && !(int) $media->fetchColumn()) {
-                $this->db->prepare("DELETE FROM $table WHERE id = ?")->execute([$r['id']]);
-                continue;
-            }
-            $have[$sig($r)] = true;
-            $this->db->prepare("UPDATE $table SET $col = ?, sort_order = ? WHERE id = ?")->execute([$to, min($order++, 255), $r['id']]);
-        }
-    }
-
-    /** Medienverknüpfungen umhängen; schon verknüpfte entfallen; Hauptbild bleibt das der Zielperson */
-    private function moveMediaLinks(string $table, string $col, int $from, int $to, bool $primary): void
-    {
-        $have = $this->db->prepare("SELECT media_id FROM $table WHERE $col = ?");
-        $have->execute([$to]);
-        $ids   = array_flip(array_map('intval', $have->fetchAll(PDO::FETCH_COLUMN)));
-        $order = count($ids);
-        if ($primary && $ids) $this->db->prepare("UPDATE $table SET is_primary = 0 WHERE $col = ?")->execute([$from]);
-        $rows = $this->db->prepare("SELECT id, media_id FROM $table WHERE $col = ? ORDER BY sort_order, id");
-        $rows->execute([$from]);
-        foreach ($rows->fetchAll() as $r) {
-            if (isset($ids[(int) $r['media_id']])) { $this->db->prepare("DELETE FROM $table WHERE id = ?")->execute([$r['id']]); continue; }
-            $ids[(int) $r['media_id']] = true;
-            $this->db->prepare("UPDATE $table SET $col = ?, sort_order = ? WHERE id = ?")->execute([$to, min($order++, 255), $r['id']]);
         }
     }
 

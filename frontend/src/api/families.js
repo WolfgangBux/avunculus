@@ -9,6 +9,7 @@ export const fetchFamily         = (familyId)           => request('GET',    `/f
 export const updateFamilyMember  = (familyId, personId, data) => request('PUT', `/families/${familyId}/members/${personId}`, data)
 export const updateFamily        = (familyId, data)     => request('PUT',    `/families/${familyId}`, data)
 export const deleteFamily        = (familyId)           => request('DELETE', `/families/${familyId}`)
+export const mergeFamily         = (familyId, targetId) => request('POST',   `/families/${familyId}/merge`, { target_id: targetId })
 export const addFamilyEvent      = (familyId, data)          => request('POST',   `/families/${familyId}/events`, data)
 export const updateFamilyEvent   = (familyId, eventId, data) => request('PUT',    `/families/${familyId}/events/${eventId}`, data)
 export const deleteFamilyEvent   = (familyId, eventId)       => request('DELETE', `/families/${familyId}/events/${eventId}`)

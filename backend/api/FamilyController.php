@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 class FamilyController extends TreeScopedController
 {
+    use MergeHelpers;
+
     private const VALID_ROLES  = ['HUSB', 'WIFE', 'CHIL'];
     public  const EVENT_TYPES  = ['MARR', 'MARB', 'MARC', 'MARL', 'ENGA', 'DIV', 'DIVF', 'ANUL', 'CENS', 'RESI', 'EVEN'];
 
@@ -407,6 +409,73 @@ class FamilyController extends TreeScopedController
         $this->findFamilyOrFail($id);
         $this->db->prepare('DELETE FROM families WHERE id = ?')->execute([$id]);
         http_response_code(204);
+    }
+
+    /** Familienereignisse, die es nur einmal gibt: bei gleichem oder fehlendem Datum zusammenlegen */
+    private const SINGLE_EVENTS = ['MARR', 'DIV', 'ANUL'];
+
+    /**
+     * POST /families/{id}/merge  –  body: { target_id }
+     * Doppelt erfasste Familie: diese geht in der Zielfamilie auf und entfällt. Partner und Kinder, Ereignisse,
+     * Quellenangaben und Medien wandern zur Zielfamilie; Doppeltes entfällt, leere Angaben werden ergänzt, Notizen
+     * angehängt. Hat jede Familie einen anderen Ehemann (bzw. eine andere Ehefrau) oder steht eine Person in beiden in
+     * verschiedenen Rollen, wird abgelehnt – dann sind erst die Personen zusammenzuführen.
+     */
+    public function merge(int $id): void
+    {
+        $src    = $this->findFamilyOrFail($id);
+        $target = (int) ($this->body()['target_id'] ?? 0);
+        if ($target === $id) { $this->json(['error' => 'Eine Familie kann nicht mit sich selbst zusammengeführt werden.'], 422); return; }
+        $dst = $this->findFamilyOrFail($target);
+
+        $members = function (int $fid): array {
+            $s = $this->db->prepare('SELECT person_id, role FROM family_members WHERE family_id = ?');
+            $s->execute([$fid]);
+            return $s->fetchAll();
+        };
+        $a = $members($id); $b = $members($target);
+        foreach (['HUSB', 'WIFE'] as $role) {
+            $pa = array_column(array_filter($a, fn($m) => $m['role'] === $role), 'person_id');
+            $pb = array_column(array_filter($b, fn($m) => $m['role'] === $role), 'person_id');
+            if ($pa && $pb && !array_intersect($pa, $pb)) {
+                $this->json(['error' => 'Die Familien haben verschiedene Partner. Sind es dieselben Menschen, bitte erst die Personen zusammenführen.'], 422);
+                return;
+            }
+        }
+        foreach ($a as $ma) foreach ($b as $mb) {
+            if ((int) $ma['person_id'] === (int) $mb['person_id'] && $ma['role'] !== $mb['role']) {
+                $this->json(['error' => 'Eine Person gehört beiden Familien in verschiedenen Rollen an (z. B. Elternteil und Kind).'], 422);
+                return;
+            }
+        }
+
+        $this->db->beginTransaction();
+        try {
+            // Mitglieder: gleiche Person mit gleicher Rolle entfällt, sonst wandert sie mit
+            $this->db->prepare('
+                DELETE a FROM family_members a JOIN family_members b ON b.person_id = a.person_id AND b.role = a.role
+                WHERE a.family_id = ? AND b.family_id = ?
+            ')->execute([$id, $target]);
+            $this->db->prepare('UPDATE family_members SET family_id = ? WHERE family_id = ?')->execute([$target, $id]);
+
+            $this->mergeEventRows(['events' => 'family_events', 'owner' => 'family_id', 'citations' => 'family_event_citations',
+                                   'citationMedia' => 'family_event_citation_media', 'media' => 'family_event_media',
+                                   'associations' => 'family_event_associations'],
+                                  $id, $target, self::SINGLE_EVENTS,
+                                  ['event_date', 'place_id', 'event_value', 'event_descriptor', 'husb_age', 'wife_age', 'cause', 'agency', 'religion', 'event_time']);
+            $this->moveCitations('family_citations', 'family_id', $id, $target, 'family_citation_media');
+            $this->moveMediaLinks('family_media', 'family_id', $id, $target);
+            foreach (Modules::references('families') as [$table, $col]) {
+                $this->db->prepare("UPDATE $table SET $col = ? WHERE $col = ?")->execute([$target, $id]);
+            }
+            $this->db->prepare('UPDATE families SET notes = ? WHERE id = ?')->execute([self::joinText($dst['notes'], $src['notes']), $target]);
+            $this->db->prepare('DELETE FROM families WHERE id = ?')->execute([$id]);
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        $this->show($target);
     }
 
     // -------------------------------------------------------------------------

@@ -45,7 +45,7 @@ return [
 
 Controllers extend `TreeScopedController` (data of the current tree, `$this->treeId`) or `BaseController`, exactly like the built-in ones. Use table names with a prefix of your own (for example `ex_things`). Write migrations so they can run again (`CREATE TABLE IF NOT EXISTS …`). The database keeps the number of each module's last migration in `settings` as `module.<name>.schema_version`.
 
-If a module table points to a source, repository or place, name the column under `references` (keys `sources`, `repositories`, `places`; values `table.column`). When a user merges two such records, Avunculus moves these columns to the record that is kept instead of letting `ON DELETE SET NULL` clear them.
+If a module table points to a source, repository, place, person or family, name the column under `references` (keys `sources`, `repositories`, `places`, `persons`, `families`; values `table.column`, a column holding a single ID). When a user merges two such records, Avunculus moves these columns to the record that is kept instead of letting `ON DELETE SET NULL` clear them.
 
 ## User interface
 

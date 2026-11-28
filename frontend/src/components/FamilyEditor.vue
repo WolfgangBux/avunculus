@@ -9,8 +9,10 @@ import PersonSearch from './PersonSearch.vue'
 import FamilyEvents from './FamilyEvents.vue'
 import MediaStrip from './MediaStrip.vue'
 import CitationFields from './CitationFields.vue'
+import FamilyPicker from './FamilyPicker.vue'
+import FamilyMergeDialog from './FamilyMergeDialog.vue'
 import {
-  fetchFamily, createFamily, updateFamily, deleteFamily,
+  fetchFamily, createFamily, updateFamily, deleteFamily, mergeFamily,
   addFamilyMember, removeFamilyMember, updateFamilyMember,
 } from '../api/families.js'
 import { useAsk, useNotify } from '../composables/feedback.js'
@@ -25,7 +27,7 @@ const props = defineProps({
   familyId: { type: Number, default: null },
   creating: { type: Boolean, default: false },
 })
-const emit = defineEmits(['changed', 'created', 'deleted', 'cancel', 'show-person'])
+const emit = defineEmits(['changed', 'created', 'deleted', 'cancel', 'show-person', 'merged'])
 
 const ask    = useAsk()
 const notify = useNotify()
@@ -144,6 +146,33 @@ async function createWith(person) {
     notify.error(t('action.saveError'))
   }
 }
+
+// ── Zusammenführen: doppelt erfasste Familie geht in der gewählten auf – erst beide nebeneinander zeigen ──
+const mergeId     = ref('')
+const mergeName   = ref('')
+const merging     = ref(false)
+const showCompare = ref(false)
+watch(() => props.familyId, () => { mergeId.value = ''; mergeName.value = '' })
+async function merge() {
+  if (!mergeId.value || merging.value) return
+  let saved = 'error'
+  try { saved = await flush() } catch { /* unten gemeldet */ }
+  if (saved !== 'saved') { notify.error(t('family.mergeUnsaved')); return }
+  showCompare.value = true
+}
+async function doMerge({ from, to }) {
+  merging.value = true
+  try {
+    await mergeFamily(from, to)
+    showCompare.value = false
+    notify.success(t('family.merged'))
+    emit('merged', to)   // die bleibende Familie anzeigen, Listen neu laden
+  } catch (e) {
+    notify.error(e?.error ?? e?.message ?? String(e))
+  } finally {
+    merging.value = false
+  }
+}
 </script>
 
 <template>
@@ -234,6 +263,19 @@ async function createWith(person) {
           <Textarea v-model="form.notes" rows="3" auto-resize :placeholder="t('families.notesPlaceholder')"
             :aria-label="t('person.notes.label')" fluid />
         </div>
+      </fieldset>
+
+      <!-- Zusammenführen: doppelt erfasste Familie -->
+      <fieldset v-if="canEdit" class="place-section">
+        <legend>{{ t('family.mergeTitle') }}</legend>
+        <div class="place-add-row">
+          <FamilyPicker v-model="mergeId" v-model:label="mergeName" :exclude-ids="[familyId]" :placeholder="t('family.mergePlaceholder')" />
+          <Button type="button" :label="t('family.merge')" icon="pi pi-arrow-right-arrow-left" size="small" outlined
+            :disabled="!mergeId || merging" :loading="merging" @click="merge" />
+        </div>
+        <small class="field-hint">{{ t('family.mergeHint') }}</small>
+        <FamilyMergeDialog v-model:visible="showCompare" :source-id="familyId" :target-id="mergeId ? Number(mergeId) : null"
+          :busy="merging" @confirm="doMerge" />
       </fieldset>
 
       <div class="form-actions">

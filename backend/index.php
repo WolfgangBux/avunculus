@@ -24,6 +24,7 @@ require_once __DIR__ . '/lib/MediaLinks.php';
 require_once __DIR__ . '/lib/XmpRegions.php';
 require_once __DIR__ . '/lib/Relatives.php';
 require_once __DIR__ . '/lib/RowSync.php';
+require_once __DIR__ . '/lib/MergeHelpers.php';
 require_once __DIR__ . '/lib/ChangeDiff.php';
 require_once __DIR__ . '/lib/ChangeLog.php';
 require_once __DIR__ . '/lib/Plausibility.php';

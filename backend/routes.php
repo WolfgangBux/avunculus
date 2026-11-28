@@ -61,6 +61,7 @@ return [
     ['POST',   'families',                        FamilyController::class,     'store',            $E],
     ['PUT',    'families/{id}',                   FamilyController::class,     'update',           $E],
     ['DELETE', 'families/{id}',                   FamilyController::class,     'destroy',          $E],
+    ['POST',   'families/{id}/merge',             FamilyController::class,     'merge',            $E],
     ['POST',   'families/{id}/events',            FamilyController::class,     'addEvent',         $E],
     ['PUT',    'families/{id}/events/{event}',    FamilyController::class,     'updateEvent',      $E],
     ['DELETE', 'families/{id}/events/{event}',    FamilyController::class,     'deleteEvent',      $E],
