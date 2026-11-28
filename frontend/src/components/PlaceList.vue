@@ -98,6 +98,24 @@ const treeEl        = ref(null)
 
 function onSelect(node) { emit('select', node.data.id) }
 
+// Suche im Baum: die Wege zu allen Treffern aufklappen (der Filter zeigt sie, klappt aber nicht auf);
+// Suchfeld geleert → wieder die Ansicht von vorher. Erst ab zwei Zeichen, sonst klappt fast alles auf.
+let beforeSearch = null
+function onFilter({ value }) {
+  const q = (value ?? '').trim().toLocaleLowerCase('de')
+  if (q.length < 2) {
+    if (beforeSearch) { expandedKeys.value = beforeSearch; beforeSearch = null }
+    return
+  }
+  beforeSearch ??= { ...expandedKeys.value }
+  const expanded = {}
+  for (const p of places.value) {
+    if (!p.name.toLocaleLowerCase('de').includes(q) && !(p.alt_names ?? '').toLocaleLowerCase('de').includes(q)) continue
+    for (let n = byId.value.get(p.parent_id); n && !expanded[n.id]; n = byId.value.get(n.parent_id)) expanded[n.id] = true
+  }
+  expandedKeys.value = expanded
+}
+
 // Gewählten Ort (auch von außen: Adresse, Pfad im Formular) sichtbar machen
 watch([() => props.selectedId, () => places.value.length], async () => {
   const id = props.selectedId != null ? Number(props.selectedId) : null
@@ -193,7 +211,7 @@ const fmt = n => n.toLocaleString()
     <Tree v-else ref="treeEl" :value="nodes" v-model:selection-keys="selectionKeys" v-model:expanded-keys="expandedKeys"
       selection-mode="single" :meta-key-selection="false"
       filter filter-mode="lenient" filter-by="label,alt" :filter-placeholder="t('place.search')"
-      class="place-tree" @node-select="onSelect">
+      class="place-tree" @node-select="onSelect" @filter="onFilter">
       <template #default="{ node }">
         <span class="place-node">
           <RecordLink type="place" :id="node.data.id" class="place-node-name">{{ node.label }}</RecordLink>
