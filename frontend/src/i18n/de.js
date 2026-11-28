@@ -193,6 +193,7 @@ export default {
     names: {
       none: 'Keine anderen Namen erfasst (z. B. frühere oder anderssprachige Namen).',
       name: 'Name', language: 'Sprache (z. B. de, cs, la)', period: 'Zeitraum (z. B. BEF 1945)', add: 'Namen hinzufügen',
+      citationsHint: 'Quellen, in denen diese Schreibweise vorkommt', citationsNone: 'Noch keine Quelle zu dieser Schreibweise.',
     },
     errors: {
       name:        'Bitte einen Namen angeben',

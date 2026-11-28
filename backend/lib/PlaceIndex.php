@@ -310,19 +310,43 @@ final class PlaceIndex
                                ELSE CONCAT(d.notes, \'\n\n\', s.notes) END
             WHERE d.id = ?
         ')->execute([$src, $dst]);
-        $stmt = $this->db->prepare('SELECT LOWER(name) FROM place_names WHERE place_id = ?');
+        // Namen des Ziels: kleingeschrieben → ID der Namenszeile (0 = Hauptname, hat keine Zeile)
+        $stmt = $this->db->prepare('SELECT LOWER(name), id FROM place_names WHERE place_id = ? ORDER BY sort_order, id');
         $stmt->execute([$dst]);
-        $known = array_flip($stmt->fetchAll(PDO::FETCH_COLUMN));
-        $known[mb_strtolower($this->nodes[$dst]['name'])] = true;
-        $stmt = $this->db->prepare('SELECT name, language, date_period FROM place_names WHERE place_id = ? ORDER BY sort_order, id');
-        $stmt->execute([$src]);
-        $names = [['name' => $this->nodes[$src]['name'], 'language' => null, 'date_period' => null], ...$stmt->fetchAll()];
-        $ins   = $this->db->prepare('INSERT INTO place_names (place_id, name, language, date_period, sort_order) VALUES (?, ?, ?, ?, ?)');
+        $known = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_NUM) as [$lower, $nid]) $known[$lower] ??= (int) $nid;
+        $known[mb_strtolower($this->nodes[$dst]['name'])] ??= 0;
         $order = count($known);
-        foreach ($names as $n) {
-            if (isset($known[mb_strtolower($n['name'])])) continue;
-            $known[mb_strtolower($n['name'])] = true;
-            $ins->execute([$dst, $n['name'], $n['language'], $n['date_period'], min($order++, 255)]);
+        // der Hauptname des alten Orts wird anderer Name des Ziels
+        if (!isset($known[mb_strtolower($this->nodes[$src]['name'])])) {
+            $this->db->prepare('INSERT INTO place_names (place_id, name, sort_order) VALUES (?, ?, ?)')
+                     ->execute([$dst, $this->nodes[$src]['name'], min($order++, 255)]);
+            $known[mb_strtolower($this->nodes[$src]['name'])] = (int) $this->db->lastInsertId();
+        }
+        // andere Namen samt Quellenangaben umziehen; gibt es den Namen beim Ziel schon, wandern nur die Quellenangaben
+        $stmt = $this->db->prepare('SELECT id, name FROM place_names WHERE place_id = ? ORDER BY sort_order, id');
+        $stmt->execute([$src]);
+        $hasCits = $this->db->prepare('SELECT COUNT(*) FROM place_name_citations WHERE place_name_id = ?');
+        foreach ($stmt->fetchAll() as $n) {
+            $lower = mb_strtolower($n['name']);
+            $hit   = $known[$lower] ?? null;
+            if ($hit) {
+                // hinter die Quellenangaben des vorhandenen Namens
+                $max = $this->db->prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 FROM place_name_citations WHERE place_name_id = ?');
+                $max->execute([$hit]);
+                $this->db->prepare('UPDATE place_name_citations SET place_name_id = ?, sort_order = LEAST(255, sort_order + ?) WHERE place_name_id = ?')
+                         ->execute([$hit, (int) $max->fetchColumn(), $n['id']]);
+                $this->db->prepare('DELETE FROM place_names WHERE id = ?')->execute([$n['id']]);
+                continue;
+            }
+            // gleich dem Hauptnamen des Ziels: nur behalten, wenn Quellenangaben daran hängen
+            $hasCits->execute([$n['id']]);
+            if ($hit === 0 && !(int) $hasCits->fetchColumn()) {
+                $this->db->prepare('DELETE FROM place_names WHERE id = ?')->execute([$n['id']]);
+                continue;
+            }
+            $this->db->prepare('UPDATE place_names SET place_id = ?, sort_order = ? WHERE id = ?')->execute([$dst, min($order++, 255), $n['id']]);
+            $known[$lower] = (int) $n['id'];
         }
 
         // Unterorte umhängen bzw. mit gleichnamigen zusammenführen

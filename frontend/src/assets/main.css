@@ -1743,7 +1743,13 @@ html {
 .place-form .card-title { margin-bottom: .2rem; }
 .place-ext { color: var(--color-primary); margin-left: .4rem; white-space: nowrap; }
 
-.place-name-row { display: grid; grid-template-columns: 2fr 1fr 1.3fr auto; gap: .4rem; align-items: center; margin-bottom: .4rem; }
+.place-name-row { display: grid; grid-template-columns: 2fr 1fr 1.3fr auto auto; gap: .4rem; align-items: center; margin-bottom: .4rem; }
+/* Quellen zu einer Schreibweise: Knopf mit Anzahl, darunter die Angaben über die ganze Breite */
+.place-name-cits { display: inline-flex; align-items: center; gap: .25rem; border: none; background: none; cursor: pointer;
+  color: var(--color-muted); font: inherit; font-size: .8rem; padding: .2rem .35rem; border-radius: 6px; }
+.place-name-cits:hover, .place-name-cits[aria-expanded="true"] { background: var(--color-surface-alt); }
+.place-name-cits.active { color: var(--color-primary); }
+.place-name-citations { grid-column: 1 / -1; padding: .2rem 0 .4rem 1rem; border-left: 2px solid var(--color-border); }
 @media (max-width: 600px) { .place-name-row { grid-template-columns: 1fr 1fr; } }
 
 .place-section { margin-top: .5rem; }

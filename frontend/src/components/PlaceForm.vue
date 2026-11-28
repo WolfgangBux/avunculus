@@ -8,6 +8,7 @@ import Button from 'openvue/button'
 import LastChange from './LastChange.vue'
 import SaveStatus from './SaveStatus.vue'
 import PlacePicker from './PlacePicker.vue'
+import CitationFields from './CitationFields.vue'
 import WikidataSearchDialog from './WikidataSearchDialog.vue'
 import { updatePlace, createPlace, mergePlace, deletePlace, fetchWikidataPlace } from '../api/places.js'
 import { useNotify, useAsk } from '../composables/feedback.js'
@@ -37,7 +38,9 @@ function fill(p) {
   const f = Object.fromEntries(FIELDS.map(k => [k, p[k] ?? '']))
   // „48.728300“ → „48.7283“
   for (const k of ['latitude', 'longitude']) if (f[k] !== '') f[k] = String(Number(f[k]))
-  f.names = (p.names ?? []).map(n => ({ name: n.name, language: n.language ?? '', date_period: n.date_period ?? '' }))
+  f.names = (p.names ?? []).map(n => ({ id: n.id ?? null, name: n.name, language: n.language ?? '', date_period: n.date_period ?? '',
+    citations: (n.citations ?? []).map(c => ({ id: c.id ?? null, source_id: c.source_id, source_label: c.source_abbreviation || c.source_title || '',
+      page: c.page ?? '', url: c.url ?? '', transcription: c.transcription ?? '', quality: c.quality ?? null, media: [] })) }))
   const parent  = p.path?.length > 1 ? p.path[p.path.length - 2] : null
   f.parent_id   = parent?.id ?? null
   f.parent_name = p.full_name?.includes(', ') ? p.full_name.slice(p.full_name.indexOf(', ') + 2) : ''
@@ -124,7 +127,7 @@ async function applyWikidata(qid) {
       if (!added.has(key)) added.set(key, { name: l.name.trim(), langs: [] })
       added.get(key).langs.push(l.language)
     }
-    for (const a of added.values()) f.names.push({ name: a.name, language: a.langs.join(', ').slice(0, 40), date_period: '' })
+    for (const a of added.values()) f.names.push({ id: null, name: a.name, language: a.langs.join(', ').slice(0, 40), date_period: '', citations: [] })
     if (added.size) taken.push(t('place.wikidata.namesTaken', { n: added.size }))
     notify.success(t('place.wikidata.taken', { what: taken.join(', '), label: wd.label }))
   } catch {
@@ -135,8 +138,13 @@ async function applyWikidata(qid) {
 }
 
 // ── Alternative Namen ─────────────────────────────────────
-const addName    = () => form.value.names.push({ name: '', language: '', date_period: '' })
+const addName    = () => form.value.names.push({ id: null, name: '', language: '', date_period: '', citations: [] })
 const removeName = i => form.value.names.splice(i, 1)
+// Quellenangaben zu einer Schreibweise: aufgeklappt je Name (Index), neue Angabe
+const citOpen    = ref({})
+const blankCit   = () => ({ id: null, source_id: null, source_label: '', page: '', url: '', transcription: '', quality: null, media: [] })
+function addNameCitation(n, i) { n.citations.push(blankCit()); citOpen.value = { ...citOpen.value, [i]: true } }
+const filledCit  = c => !!(c.source_id || c.page?.trim() || c.transcription?.trim() || c.url?.trim())
 
 // ── Automatisch speichern ─────────────────────────────────
 /** Fehler wie der Server sie meldet: { feld: 'invalid' | 'missing' | 'required' } */
@@ -225,8 +233,25 @@ const { status, flush, discard } = useRecordAutosave({
     gov_id:      govOf(f.gov_id) || f.gov_id,
     wikidata_id: wikidataOf(f.wikidata_id) || f.wikidata_id,
     parent_id:   f.parent_id,
-    names:       f.names.map(n => ({ ...n })),
+    names:       f.names.map(n => ({ id: n.id ?? null, name: n.name, language: n.language, date_period: n.date_period,
+      citations: (n.citations ?? []).filter(filledCit).map(c => ({ id: c.id ?? null, source_id: c.source_id || null, page: c.page,
+        url: c.url, transcription: c.transcription, quality: c.quality ?? null })) })),
   }),
+  // neue Namen und Quellenangaben bekommen ihre IDs aus der Antwort – sonst legte das nächste Speichern sie neu an
+  // (und Quellenangaben an einem neu angelegten Namen gingen verloren)
+  before: f => f.names.filter(n => n.name.trim()).map(n => ({ row: n, cits: (n.citations ?? []).filter(filledCit) })),
+  adopt(rows, data, place) {
+    const saved = place?.names ?? []
+    const sent  = data.names.filter(n => n.name.trim())
+    if (rows.length !== saved.length) return false
+    rows.forEach((r, i) => {
+      r.row.id = sent[i].id = saved[i].id
+      const sc = saved[i].citations ?? []
+      if (r.cits.length !== sc.length) return
+      r.cits.forEach((c, j) => { c.id = sent[i].citations[j].id = sc[j].id })
+    })
+    return true
+  },
   validate(f, { current }) {
     const e = checkPlace(f)
     if (current) errors.value = e
@@ -333,8 +358,21 @@ const { status, flush, discard } = useRecordAutosave({
           <InputText v-model="n.name" size="small" :placeholder="t('place.names.name')" :aria-label="t('place.names.name')" />
           <InputText v-model="n.language" size="small" :placeholder="t('place.names.language')" :aria-label="t('place.names.language')" />
           <InputText v-model="n.date_period" size="small" :placeholder="t('place.names.period')" :aria-label="t('place.names.period')" />
+          <button type="button" :class="['place-name-cits', { active: n.citations.length }]" :aria-expanded="!!citOpen[i]"
+            :title="t('place.names.citationsHint')" @click="citOpen = { ...citOpen, [i]: !citOpen[i] }">
+            <i class="pi pi-book" /> {{ n.citations.length || '' }}
+          </button>
           <button v-if="canEdit" type="button" class="icon-btn danger" :title="t('action.delete')" :aria-label="t('action.delete')"
             @click="removeName(i)"><i class="pi pi-trash" /></button>
+          <!-- Quellenangaben zu dieser Schreibweise (nur die dieses Stammbaums) -->
+          <div v-if="citOpen[i]" class="place-name-citations">
+            <div v-for="(c, ci) in n.citations" :key="ci" class="sub-card">
+              <CitationFields :citation="c" :id-prefix="`pn${i}_${ci}_`" small no-media @remove="n.citations.splice(ci, 1)" />
+            </div>
+            <p v-if="!n.citations.length" class="field-hint">{{ t('place.names.citationsNone') }}</p>
+            <Button v-if="canEdit" type="button" :label="t('person.citations.add')" icon="pi pi-book" text size="small"
+              @click="addNameCitation(n, i)" />
+          </div>
         </div>
       </fieldset>
 

@@ -16,7 +16,7 @@ CREATE TABLE settings (
     name  VARCHAR(64) NOT NULL PRIMARY KEY,
     value TEXT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-INSERT INTO settings (name, value) VALUES ('schema_version', '5');
+INSERT INTO settings (name, value) VALUES ('schema_version', '6');
 
 -- Benutzer; ohne Anmeldung ist man Besucher (sieht nur öffentliche Bäume, Lebende anonymisiert)
 CREATE TABLE users (
@@ -295,6 +295,24 @@ CREATE TABLE person_citations (
     FOREIGN KEY (person_id) REFERENCES persons(id) ON DELETE CASCADE,
     FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE SET NULL,
     INDEX idx_person (person_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Quellenangaben zu anderen Namen eines Orts. Orte gelten für alle Stammbäume, Quellen gehören zu einem:
+-- jede Angabe hält ihren Stammbaum fest und ist nur dort zu sehen.
+CREATE TABLE place_name_citations (
+    id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    place_name_id INT UNSIGNED NOT NULL,
+    tree_id       INT UNSIGNED NOT NULL COMMENT 'Stammbaum, zu dem die Quelle gehört',
+    source_id     INT UNSIGNED NULL,
+    page          VARCHAR(250) NULL,
+    transcription TEXT         NULL,
+    url           VARCHAR(500) NULL,
+    quality       TINYINT UNSIGNED NULL COMMENT 'GEDCOM QUAY 0–3',
+    sort_order    TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    FOREIGN KEY (place_name_id) REFERENCES place_names(id) ON DELETE CASCADE,
+    FOREIGN KEY (tree_id)       REFERENCES trees(id)       ON DELETE CASCADE,
+    FOREIGN KEY (source_id)     REFERENCES sources(id)     ON DELETE SET NULL,
+    INDEX idx_name_tree (place_name_id, tree_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Mediathek (GEDCOM OBJE): Dateien liegen im Dateisystem (MEDIA_DIR, Standard data/media/<Baum>/)

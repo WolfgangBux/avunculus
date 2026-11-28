@@ -193,6 +193,7 @@ export default {
     names: {
       none: 'No other names recorded (e.g. former names or names in other languages).',
       name: 'Name', language: 'Language (e.g. de, cs, la)', period: 'Period (e.g. BEF 1945)', add: 'Add name',
+      citationsHint: 'Sources in which this spelling occurs', citationsNone: 'No source for this spelling yet.',
     },
     errors: {
       name:        'Please enter a name',

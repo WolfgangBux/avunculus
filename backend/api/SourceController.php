@@ -180,7 +180,7 @@ class SourceController extends TreeScopedController
     /** Tabellen mit Verweisen auf eine Quelle (außer source_media, das gesondert umgehängt wird) */
     private const REFERENCES = [
         ['event_citations', 'source_id'], ['family_event_citations', 'source_id'],
-        ['person_citations', 'source_id'], ['family_citations', 'source_id'],
+        ['person_citations', 'source_id'], ['family_citations', 'source_id'], ['place_name_citations', 'source_id'],
     ];
 
     // POST /api/sources/{id}/merge  –  body: { target_id }; liefert die Zielquelle.

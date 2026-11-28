@@ -14,6 +14,7 @@ const props = defineProps({
   citation: { type: Object, required: true },
   idPrefix: { type: String, required: true },   // eindeutige IDs für die Labels
   small:    { type: Boolean, default: false },  // kleine Felder (im Ereignis-Formular der Familie)
+  noMedia:  { type: Boolean, default: false },  // ohne Originale (z. B. Quellenangaben zu Ortsnamen)
 })
 defineEmits(['remove'])
 const size = props.small ? 'small' : undefined
@@ -55,7 +56,7 @@ const lightboxOpts = medium => ({
       <Textarea :id="idPrefix + 'tran'" v-model="citation.transcription" rows="1" auto-resize
         :placeholder="t('person.citations.transcriptionPlaceholder')" fluid />
     </div>
-    <div class="form-group sub-wide">
+    <div v-if="!noMedia" class="form-group sub-wide">
       <label>{{ t('person.citations.mediaLabel') }}</label>
       <MediaStrip v-model="citation.media" :lightbox="lightboxOpts" />
     </div>
