@@ -53,3 +53,12 @@ root.then(component => createApp(component)
   .use(ConfirmationService)
   .directive('tooltip', Tooltip)
   .mount('#app'))
+
+// AutoComplete (OpenVue) setzt bei Pos1/Ende den Cursor selbst und unterdrückt die Browser-Reaktion – dabei rollt
+// ein langer Text im Feld nicht mit: der Cursor steht vorn, sichtbar bleibt das Ende (Ortsfelder, Personen-, Familien-,
+// Quellenauswahl). Nach dem Tastendruck nachrollen.
+document.addEventListener('keydown', e => {
+  if ((e.key !== 'Home' && e.key !== 'End') || !e.target?.closest?.('.p-autocomplete')) return
+  const el = e.target
+  requestAnimationFrame(() => { el.scrollLeft = e.key === 'Home' ? 0 : el.scrollWidth })
+})
