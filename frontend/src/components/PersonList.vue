@@ -25,7 +25,7 @@ const SURNAMES_FROM = 1000
 const MODE_KEY = 'avunculus.personListMode'
 
 export default defineComponent({
-  components: { IconField, InputIcon, InputText, Button, SelectButton, SurnameIndex, SurnameBranches },
+  components: { IconField, InputIcon, InputText, Button, SelectButton, SurnameIndex, SurnameBranches, RecordLink },
   props: {
     refresh:    Number,
     selectedId:     { type: [Number, String], default: null },
