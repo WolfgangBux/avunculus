@@ -6,6 +6,7 @@ import { currentTreeId } from '../trees.js'
 import { showGedcomExport } from './gedcomExport.js'
 import { openChangeLog } from './changeLog.js'
 import { showChecks } from './checks.js'
+import { showDuplicates } from './duplicates.js'
 import { openReports } from './reports.js'
 
 /**
@@ -54,7 +55,7 @@ export function useUserMenu({ on }) {
 
 /**
  * Auswertung (Menü am Ende der Leiste): Statistik, Berichte (Untermenü), Verwandtschaftsrechner;
- * Bearbeiter: + Änderungsprotokoll, Fehlersuche.
+ * Bearbeiter: + Änderungsprotokoll, Fehlersuche, Dublettensuche.
  *   context(): { person, family } – was gerade angezeigt wird (zum Vorbelegen der Berichte)
  *   on:        { statistics, relationship }
  */
@@ -84,6 +85,8 @@ export function useAnalysisMenu({ context, on }) {
       { label: t('changes.menu'),   icon: 'pi pi-history',   visible: canEdit.value, disabled: noTree, command: () => openChangeLog() },
       { label: t('checks.menu'),    icon: 'pi pi-exclamation-triangle', visible: canEdit.value, disabled: noTree,
         command: () => { showChecks.value = true } },
+      { label: t('duplicates.menu'), icon: 'pi pi-clone', visible: canEdit.value, disabled: noTree,
+        command: () => { showDuplicates.value = true } },
     ]
   })
 }

@@ -22,6 +22,18 @@ final class DuplicateMatcher
     public const MIN_SCORE  = 50;   // ab hier: möglicher Treffer
     public const SURE_SCORE = 85;   // ab hier: sicherer Treffer (vorausgewählt)
 
+    /**
+     * $strict: Vergleich innerhalb eines Baums (DuplicateFinder). Dort sind gleichnamige Geschwister und Cousins
+     * häufig, deshalb zusätzlich:
+     *   - verschiedene weitere Vornamen schließen aus („Johann Georg“ ↔ „Johann Thomas“), gleiche in anderer
+     *     Reihenfolge 25 Punkte
+     *   - genaue Tagesdaten (Profilfelder birth_day/death_day, Jahre als Kommazahl) statt Jahren:
+     *     Geburt gleich 40 / ≤ 31 Tage 20 / ≤ 270 Tage 0 / sonst −60; Tod gleich 20 / ≤ 31 Tage 10 / ≤ 270 Tage 0 / sonst −40
+     *     (weiter als 270 Tage auseinander können es gleichnamige Geschwister sein – das erste früh gestorben)
+     *   - gleicher Name allein genügt nicht: Daten, Ort oder Verwandte müssen mindestens 15 Punkte beitragen
+     */
+    public function __construct(private readonly bool $strict = false) {}
+
     private static ?object $translit = null;   // Transliterator (Erweiterung intl), falls vorhanden
 
     /** Ersatz ohne intl: Buchstaben mit Akzenten aus Latin-1 und Latin Extended-A (Kleinbuchstaben genügen) */
@@ -54,6 +66,17 @@ final class DuplicateMatcher
         }
         $s = preg_replace('/[^a-z0-9 ]+/', ' ', $s);
         return trim(preg_replace('/\s+/', ' ', $s));
+    }
+
+    /** Namensvarianten [given, surname] normalisiert – mit und ohne Namenszusatz (von, van …) */
+    public static function nameKeys(?string $given, ?string $prefix, ?string $surname): array
+    {
+        $g    = self::normalize($given);
+        $full = self::normalize(trim(($prefix ?? '') . ' ' . ($surname ?? '')));
+        $bare = self::normalize($surname);
+        $keys = [[$g, $full]];
+        if ($bare !== $full) $keys[] = [$g, $bare];
+        return $keys;
     }
 
     /** Erster Teil einer Ortsangabe („Passau, Bayern“ → „passau“) */
@@ -99,7 +122,8 @@ final class DuplicateMatcher
         return $result;
     }
 
-    private function score(array $f, array $e): int
+    /** Punkte für ein Paar von Profilen (0 = sicher keine Dublette) – auch für die Dublettensuche im Baum */
+    public function score(array $f, array $e): int
     {
         // Geschlecht: Widerspruch schließt aus
         if (in_array($f['sex'], ['M', 'F'], true) && in_array($e['sex'], ['M', 'F'], true) && $f['sex'] !== $e['sex']) {
@@ -117,11 +141,10 @@ final class DuplicateMatcher
         if ($nameScore < 20) return 0;              // kein gemeinsamer Nachname
         if ($nameScore === 20 && $this->bothGiven($f, $e)) return 0;   // Vornamen verschieden
 
-        $score  = $nameScore;
-        $score += $this->yearScore($f['birth'], $e['birth'], [30, 20, 5, -40]);
-        $score += $this->yearScore($f['death'], $e['death'], [15, 10, 0, -30]);
+        $score = 0;   // Punkte aus Daten, Ort und Verwandten
+        $score += $this->dateScore($f, $e, 'birth', [30, 20, 5, -40], [40, 20, 0, -60]);
+        $score += $this->dateScore($f, $e, 'death', [15, 10, 0, -30], [20, 10, 0, -40]);
         if ($f['birth_place'] !== '' && $f['birth_place'] === $e['birth_place']) $score += 10;
-        if ($f['sex'] !== 'U' && $f['sex'] === $e['sex']) $score += 5;
 
         if ($this->sameAnyPerson($f['father'], $e['father'])) $score += 15;
         if ($this->sameAnyPerson($f['mother'], $e['mother'])) $score += 15;
@@ -130,7 +153,21 @@ final class DuplicateMatcher
                 if ($this->sameAnyPerson($fsp, $esp)) { $score += 15; break 2; }
             }
         }
-        return $score;
+        if ($this->strict && $score < 15) return 0;
+        return $nameScore + $score + ($f['sex'] !== 'U' && $f['sex'] === $e['sex'] ? 5 : 0);
+    }
+
+    /**
+     * Geburt bzw. Tod: Jahre vergleichen – im strengen Modus genaue Tagesdaten, wenn beide eines haben.
+     * @param int[] $years [gleich, ±1, ±2–5, weiter]  @param int[] $days [gleich, ≤ 31 Tage, ≤ 270 Tage, weiter]
+     */
+    private function dateScore(array $f, array $e, string $kind, array $years, array $days): int
+    {
+        $a = $f[$kind . '_day'] ?? null;
+        $b = $e[$kind . '_day'] ?? null;
+        if (!$this->strict || $a === null || $b === null) return $this->yearScore($f[$kind], $e[$kind], $years);
+        $d = (int) round(abs($a - $b) * 365);
+        return $d === 0 ? $days[0] : ($d <= 31 ? $days[1] : ($d <= 270 ? $days[2] : $days[3]));
     }
 
     private function givenScore(string $a, string $b): int
@@ -139,6 +176,15 @@ final class DuplicateMatcher
         if ($a === $b) return 30;
         $ta = explode(' ', $a);
         $tb = explode(' ', $b);
+        if ($this->strict) {
+            $sa = array_unique($ta);
+            $sb = array_unique($tb);
+            if (!array_diff($sa, $sb) && !array_diff($sb, $sa)) return 25;            // andere Reihenfolge
+            $short = count($sa) <= count($sb) ? $sa : $sb;
+            $long  = count($sa) <= count($sb) ? $sb : $sa;
+            if (array_diff($short, $long)) return 0;                                  // verschiedene Vornamen
+            return $ta[0] === $tb[0] ? 20 : 15;                                       // ein Name fehlt
+        }
         if ($ta[0] === $tb[0]) return 20;
         // Rufname an anderer Stelle („Johann Georg“ ↔ „Georg“)
         if (array_intersect($ta, $tb) && (count($ta) === 1 || count($tb) === 1)) return 15;

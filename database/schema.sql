@@ -16,7 +16,7 @@ CREATE TABLE settings (
     name  VARCHAR(64) NOT NULL PRIMARY KEY,
     value TEXT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-INSERT INTO settings (name, value) VALUES ('schema_version', '6');
+INSERT INTO settings (name, value) VALUES ('schema_version', '7');
 
 -- Benutzer; ohne Anmeldung ist man Besucher (sieht nur öffentliche Bäume, Lebende anonymisiert)
 CREATE TABLE users (
@@ -512,4 +512,16 @@ CREATE TABLE change_log (
     INDEX idx_tree   (tree_id, id),
     INDEX idx_entity (tree_id, entity_type, entity_id, id),
     INDEX idx_user   (tree_id, user_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Dublettensuche: Paare, die ein Bearbeiter als „keine Dublette“ markiert hat (backend/lib/DuplicateFinder.php).
+-- Ohne Fremdschlüssel auf die Datensätze (vier Arten); Paare gelöschter Datensätze stören nicht.
+CREATE TABLE duplicate_ignores (
+    tree_id    INT UNSIGNED NOT NULL,
+    kind       VARCHAR(20)  NOT NULL COMMENT 'persons, families, sources, repositories',
+    id_a       INT UNSIGNED NOT NULL COMMENT 'kleinere ID des Paars',
+    id_b       INT UNSIGNED NOT NULL,
+    created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (tree_id, kind, id_a, id_b),
+    FOREIGN KEY (tree_id) REFERENCES trees(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -40,6 +40,8 @@ import UserAdminDialog from './components/UserAdminDialog.vue'
 import ChangeLogDialog from './components/ChangeLogDialog.vue'
 import MediaLightbox from './components/MediaLightbox.vue'
 import CheckDialog from './components/CheckDialog.vue'
+import DuplicateDialog from './components/DuplicateDialog.vue'
+import { duplicateMerged } from './composables/duplicates.js'
 import GedcomExportDialog from './components/GedcomExportDialog.vue'
 import RelationshipDialog from './components/RelationshipDialog.vue'
 import ReportDialog from './components/ReportDialog.vue'
@@ -58,7 +60,7 @@ import { moduleViews, loadModules } from './modules.js'
 
 export default defineComponent({
   components: { PersonForm, PersonList, SourceForm, SourceList, FamilyModal, FamilyList, FamilyEditor, RepositoryList, RepositoryForm, PlaceList, PlaceForm, MediaList, MediaForm, StatisticsView, RelativesTreeDialog, TreeView, Toast, ConfirmDialog,
-                Menu, TieredMenu, TreeOpenDialog, TreeNewDialog, GedcomImportDialog, LoginDialog, PasswordDialog, UserAdminDialog, ChangeLogDialog, MediaLightbox, CheckDialog, GedcomExportDialog, RelationshipDialog, ReportDialog, GlobalSearch, UpdateDialog, SettingsDialog },
+                Menu, TieredMenu, TreeOpenDialog, TreeNewDialog, GedcomImportDialog, LoginDialog, PasswordDialog, UserAdminDialog, ChangeLogDialog, MediaLightbox, CheckDialog, DuplicateDialog, GedcomExportDialog, RelationshipDialog, ReportDialog, GlobalSearch, UpdateDialog, SettingsDialog },
 
   setup() {
     const view = ref('tree')
@@ -504,6 +506,27 @@ export default defineComponent({
       if (!BUILTIN_VIEWS.has(view.value) && !list.some(mv => mv.key === view.value)) view.value = 'tree'
     }, { immediate: true, flush: 'sync' })   // sync: parseHash() direkt nach loadModules() kennt die Ansichten schon
 
+    // Zusammengeführt in der Dublettensuche: Listen neu laden; zeigt eine Ansicht einen der beiden Datensätze,
+    // den bleibenden frisch laden (der entfallene ist gelöscht)
+    watch(duplicateMerged, m => {
+      if (!m) return
+      const hit = id => id != null && (Number(id) === m.from || Number(id) === m.to)   // IDs aus der Adresse sind Text
+      if (m.kind === 'persons') {
+        personRefresh.value++; familyRefresh.value++
+        if (hit(editingPerson.value?.id)) startEditPerson({ id: m.to }).catch(() => { editingPerson.value = null })
+        if (Number(treeRootId.value) === m.from) treeRootId.value = m.to
+      } else if (m.kind === 'families') {
+        familyRefresh.value++; personRefresh.value++
+        if (hit(editingFamilyId.value)) selectFamily(m.to)
+      } else if (m.kind === 'sources') {
+        sourceRefresh.value++
+        if (hit(editingSource.value?.id)) startEditSource({ id: m.to }).catch(() => { editingSource.value = null })
+      } else {
+        repoRefresh.value++; sourceRefresh.value++
+        if (hit(editingRepository.value?.id)) startEditRepository({ id: m.to }).catch(() => { editingRepository.value = null })
+      }
+    })
+
     return {
       updateAvailable, moduleViews, moduleIds,
       SOURCE_URL, APP_VERSION, LICENSES_URL,
@@ -759,6 +782,7 @@ export default defineComponent({
 <ChangeLogDialog v-if="canEdit" />
 <MediaLightbox />
 <CheckDialog v-if="canEdit" />
+<DuplicateDialog v-if="canEdit" />
 <GedcomExportDialog v-if="canEdit" :tree="currentTree" />
 <RelationshipDialog />
 <ReportDialog />

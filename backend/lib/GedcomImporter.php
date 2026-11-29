@@ -760,12 +760,7 @@ final class GedcomImporter
     /** Namensvarianten [given, surname] normalisiert – mit und ohne Namenszusatz (von, van …) */
     private static function nameKeys(?string $given, ?string $prefix, ?string $surname): array
     {
-        $g    = DuplicateMatcher::normalize($given);
-        $full = DuplicateMatcher::normalize(trim(($prefix ?? '') . ' ' . ($surname ?? '')));
-        $bare = DuplicateMatcher::normalize($surname);
-        $keys = [[$g, $full]];
-        if ($bare !== $full) $keys[] = [$g, $bare];
-        return $keys;
+        return DuplicateMatcher::nameKeys($given, $prefix, $surname);
     }
 
     private static function displayName(?string $given, ?string $prefix, ?string $surname): string

@@ -122,6 +122,11 @@ return [
     // ── Fehlersuche (unplausible Lebensdaten) ───────────────────────────────────
     ['GET',    'checks',                          CheckController::class,      'index',            $E],
 
+    // ── Dublettensuche ──────────────────────────────────────────────────────────
+    ['GET',    'duplicates',                      DuplicateController::class,  'index',            $E],
+    ['POST',   'duplicates/ignore',               DuplicateController::class,  'ignore',           $E],
+    ['DELETE', 'duplicates/ignore',               DuplicateController::class,  'unignore',         $E],
+
     // ── Verwandtschaftsrechner ──────────────────────────────────────────────────
     ['GET',    'relationship',                    RelationshipController::class, 'show',           $G],
 
