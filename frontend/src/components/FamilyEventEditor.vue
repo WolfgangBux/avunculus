@@ -5,7 +5,7 @@ import Textarea from 'openvue/textarea'
 import Button from 'openvue/button'
 import PlacePicker from './PlacePicker.vue'
 import MediaStrip from './MediaStrip.vue'
-import PersonPicker from './PersonPicker.vue'
+import PersonPickerNew from './PersonPickerNew.vue'
 import CitationFields from './CitationFields.vue'
 import { ref, computed } from 'vue'
 import { t } from '../i18n/index.js'
@@ -123,7 +123,7 @@ const addAssociation = () => props.model.associations.push({ person_id: '', pers
         <div class="sub-grid">
           <div class="form-group">
             <label>{{ t('person.associations.personLabel') }}</label>
-            <PersonPicker v-model="asso.person_id" v-model:label="asso.person_label" :placeholder="t('person.associations.personNone')" />
+            <PersonPickerNew v-model="asso.person_id" v-model:label="asso.person_label" :placeholder="t('person.associations.personNone')" />
           </div>
           <div class="form-group">
             <label>{{ t('person.associations.roleLabel') }}</label>

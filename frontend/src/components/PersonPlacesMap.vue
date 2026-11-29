@@ -7,12 +7,13 @@ import 'leaflet/dist/leaflet.css'
 import { fetchPersonPlaces } from '../api/persons.js'
 import { familyEventLabel } from '../composables/relativeEvents.js'
 import { dateKey } from '../gedcom.js'
-import { displayDate } from '../format.js'
+import { displayDate, assoRole } from '../format.js'
 import { t } from '../i18n/index.js'
 
 /**
- * Karte mit allen Orten einer Person: eigene Ereignisse (orange) und Ereignisse ihrer Familien,
- * z. B. Heirat (blau). Die eigenen datierten Ereignisse sind als Lebensweg verbunden.
+ * Karte mit allen Orten einer Person: eigene Ereignisse und Beteiligungen bei anderen, z. B. als Pate (orange),
+ * und Ereignisse ihrer Familien, z. B. Heirat (blau). Die eigenen datierten Ereignisse und Beteiligungen
+ * sind als Lebensweg verbunden.
  * Hohle Kreise: Lage nur ungefähr (Koordinaten der Gemeinde).
  * Auf Wunsch kommen Eltern (grün) und Großeltern (violett) dazu, je mit eigenen Ereignissen und Heirat.
  */
@@ -50,11 +51,18 @@ const without = computed(() => data.value?.without_coords ?? [])
 const hasFamily = computed(() => places.value.some(p => p.events.some(e => e.scope === 'family' && !e.generation)))
 const hasGen    = g => places.value.some(p => p.events.some(e => e.generation === g))
 const hasApprox = computed(() => places.value.some(p => p.approx))
+const hasInvolved = computed(() => places.value.some(p => p.events.some(e => e.scope === 'asso')))
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback
 
+const personEventLabel = e => (DESCRIPTOR_TYPES.includes(e.event_type) && e.event_descriptor) || t('person.eventTypes.' + e.event_type)
+
 function eventLabel(e) {
+  if (e.scope === 'asso') {
+    const event = e.asso.of === 'family' ? familyEventLabel(e) : personEventLabel(e)
+    return `${assoRole(e.asso) ?? t('relations.involved')}: ${t('relEvents.involvedAt', { event, name: e.asso.name })}`
+  }
   if (e.generation) {
     const label = e.scope === 'family' ? familyEventLabel(e) : (DESCRIPTOR_TYPES.includes(e.event_type) && e.event_descriptor) || t('person.eventTypes.' + e.event_type)
     const who   = e.scope === 'family' ? e.partner : e.person
@@ -70,7 +78,7 @@ const byDate = (a, b) => (dateKey(a.event_date) ?? Infinity) - (dateKey(b.event_
 
 function popup(p) {
   const dot  = e => p.events.some(x => x.generation) ? `<span class="map-dot" style="background:${colors[colorKey(e)]}"></span>` : ''
-  const rows = [...p.events].sort(byDate).map(e => `<div>${dot(e)}${esc(SYMBOLS[e.event_type] ?? '•')} ${esc(eventLabel(e))}`
+  const rows = [...p.events].sort(byDate).map(e => `<div>${dot(e)}${esc((e.scope !== 'asso' && SYMBOLS[e.event_type]) || '•')} ${esc(eventLabel(e))}`
     + (e.event_date ? ` <span class="muted">${esc(displayDate(e.event_date))}</span>` : '') + '</div>')
   return `<div class="map-popup"><strong>${esc(p.full_name || p.name)}</strong>
     ${p.approx ? `<div class="muted">${esc(t('stats.map.approx'))}</div>` : ''}
@@ -81,7 +89,7 @@ function popup(p) {
 // Farbe je Ereignis; ein Ort bekommt die Farbe der nächsten Generation (eigene vor Familie vor Eltern vor Großeltern)
 let colors = {}
 const RANK = ['own', 'family', 'gen1', 'gen2']
-const colorKey = e => e.generation ? 'gen' + e.generation : e.scope === 'person' ? 'own' : 'family'
+const colorKey = e => e.generation ? 'gen' + e.generation : e.scope === 'family' ? 'family' : 'own'
 const placeColorKey = p => RANK[Math.min(...p.events.map(e => RANK.indexOf(colorKey(e))))]
 
 // Richtung des Lebenswegs: Pfeilspitze in der Mitte jedes Abschnitts, gedreht nach dem Winkel
@@ -128,7 +136,7 @@ function draw() {
   const paths = new Map()
   for (const p of places.value) {
     for (const e of p.events) {
-      if (e.scope !== 'person' || dateKey(e.event_date) === null) continue
+      if (e.scope === 'family' || dateKey(e.event_date) === null) continue
       const key = e.generation ? e.person_id : 0
       if (!paths.has(key)) paths.set(key, { color: colors[colorKey(e)], own: !e.generation, steps: [] })
       paths.get(key).steps.push({ ...e, p })
@@ -185,7 +193,7 @@ onBeforeUnmount(() => { map?.remove(); map = null })
       <div ref="el" class="map-canvas person-map-canvas" @click="onClick" />
     </div>
     <p v-if="places.length" class="stats-sub map-legend">
-      <span class="map-legend-item"><span class="map-key map-key-solid" /> {{ t('personMap.own') }}</span>
+      <span class="map-legend-item"><span class="map-key map-key-solid" /> {{ t(hasInvolved ? 'personMap.ownInvolved' : 'personMap.own') }}</span>
       <span v-if="hasFamily" class="map-legend-item"><span class="map-key map-key-family" /> {{ t('personMap.family') }}</span>
       <span v-if="hasGen(1)" class="map-legend-item"><span class="map-key map-key-gen1" /> {{ t('personMap.gen1') }}</span>
       <span v-if="hasGen(2)" class="map-legend-item"><span class="map-key map-key-gen2" /> {{ t('personMap.gen2') }}</span>

@@ -246,7 +246,7 @@ const relativesTree = () => emit('relatives-tree', { id: personId.value, name: h
       :errors="nameErrors" :editing="isEditing" @reordered="clearErrors" />
 
     <PersonEvents :key="'e' + formKey" v-model="form.events" v-model:open="openEvent" v-model:expanded="expanded"
-      :person-id="personId" :errors="eventErrors" :refresh="refresh"
+      :person-id="personId" :errors="eventErrors" :refresh="refresh" :associated-in="editPerson?.associated_in"
       @go-person="goPerson" @go-family="goFamily" />
 
     <PersonCitations :key="'c' + formKey" v-model="form.citations" />

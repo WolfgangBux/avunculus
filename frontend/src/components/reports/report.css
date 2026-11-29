@@ -105,6 +105,7 @@ body.report-body {
 .report-children .report-facts { font-size: 9.5pt; }
 .report-detail { display: block; }
 .report-detail em { font-style: normal; color: #6c757d; }
+.report-assos { font-size: 9.5pt; color: #495057; }
 .nowrap { white-space: nowrap; }
 
 /* Personenblatt */

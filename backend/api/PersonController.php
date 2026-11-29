@@ -285,18 +285,21 @@ class PersonController extends TreeScopedController
     private function fetchAssociatedIn(int $personId): array
     {
         $stmt = $this->db->prepare("
-            SELECT 'event' AS scope, a.role, a.role_phrase, e.event_type, e.event_date, e.person_id AS target_id, p.sex,
+            SELECT 'event' AS scope, a.role, a.role_phrase, e.id AS event_id, e.event_type, e.event_descriptor, e.event_date,
+                   e.place_id, pl.full_name AS event_place, e.person_id AS target_id, p.sex,
                    " . self::nameSql('e.person_id') . " AS display_name
             FROM event_associations a
             JOIN person_events e ON e.id = a.event_id
             JOIN persons p       ON p.id = e.person_id
+            LEFT JOIN places pl  ON pl.id = e.place_id
             WHERE a.person_id = ? AND p.tree_id = ?
             UNION ALL
-            SELECT 'person', a.role, a.role_phrase, NULL, NULL, a.person_id, p.sex, " . self::nameSql('a.person_id') . "
+            SELECT 'person', a.role, a.role_phrase, NULL, NULL, NULL, NULL, NULL, NULL, a.person_id, p.sex, " . self::nameSql('a.person_id') . "
             FROM person_associations a JOIN persons p ON p.id = a.person_id
             WHERE a.associate_id = ? AND p.tree_id = ?
             UNION ALL
-            SELECT 'family', a.role, a.role_phrase, e.event_type, e.event_date, e.family_id, NULL,
+            SELECT 'family', a.role, a.role_phrase, e.id, e.event_type, e.event_descriptor, e.event_date,
+                   e.place_id, pl.full_name, e.family_id, NULL,
                    (SELECT GROUP_CONCAT(CONCAT_WS(' ', n.given_name, n.surname_prefix, n.surname)
                                         ORDER BY FIELD(fm.role, 'HUSB', 'WIFE') SEPARATOR ' & ')
                     FROM family_members fm JOIN person_names n ON n.id = (
@@ -305,6 +308,7 @@ class PersonController extends TreeScopedController
             FROM family_event_associations a
             JOIN family_events e ON e.id = a.event_id
             JOIN families f      ON f.id = e.family_id
+            LEFT JOIN places pl  ON pl.id = e.place_id
             WHERE a.person_id = ? AND f.tree_id = ?" . Privacy::familySql('e.family_id') . "
             ORDER BY event_date IS NULL, event_date
         ");
@@ -316,12 +320,17 @@ class PersonController extends TreeScopedController
                 'family_id'    => $r['scope'] === 'family' ? (int) $r['target_id'] : null,
                 'display_name' => $r['display_name'] ?: '–',
                 'sex'          => $r['sex'],
+                'event_id'     => $r['event_id'] !== null ? (int) $r['event_id'] : null,
                 'event_type'   => $r['event_type'],
+                'event_descriptor' => $r['event_descriptor'],
                 'event_date'   => $r['event_date'],
+                'place_id'     => $r['place_id'] !== null ? (int) $r['place_id'] : null,
+                'event_place'  => $r['event_place'],
                 'role'         => $r['role'],
                 'role_phrase'  => $r['role_phrase'],
             ];
-            return $r['scope'] === 'family' ? $row : Privacy::maskRef($row, 'person_id', ['event_type', 'event_date']);
+            return $r['scope'] === 'family' ? $row
+                : Privacy::maskRef($row, 'person_id', ['event_type', 'event_descriptor', 'event_date', 'place_id', 'event_place']);
         }, $stmt->fetchAll());
     }
 
@@ -599,8 +608,9 @@ class PersonController extends TreeScopedController
     }
 
     /**
-     * GET /api/persons/{id}/places  –  Orte der Person für die Karte: eigene Ereignisse und Ereignisse
-     * der Familien, in denen sie Partner ist (Heirat …). Je Ort die Ereignisse; Orte ohne Koordinaten getrennt.
+     * GET /api/persons/{id}/places  –  Orte der Person für die Karte: eigene Ereignisse, Ereignisse
+     * der Familien, in denen sie Partner ist (Heirat …), und Ereignisse anderer, bei denen sie beteiligt war
+     * (scope asso: Pate, Trauzeuge …). Je Ort die Ereignisse; Orte ohne Koordinaten getrennt.
      */
     public function places(int $id): void
     {
@@ -620,6 +630,16 @@ class PersonController extends TreeScopedController
         ");
         $stmt->execute([$id, $id]);
         $events = array_map(fn($e) => $e + ['generation' => 0, 'person_id' => null], $stmt->fetchAll());
+
+        // Beteiligungen: Pate bei der Taufe von X, Trauzeuge bei der Heirat von X & Y – die Person war dort
+        foreach ($this->fetchAssociatedIn($id) as $a) {
+            if ($a['scope'] === 'person' || !$a['place_id'] || !empty($a['private'])) continue;
+            $events[] = ['scope' => 'asso', 'event_type' => $a['event_type'], 'event_date' => $a['event_date'],
+                         'event_descriptor' => $a['event_descriptor'], 'place_id' => $a['place_id'], 'family_id' => null,
+                         'generation' => 0, 'person_id' => null,
+                         'asso' => ['of' => $a['scope'], 'name' => $a['display_name'], 'role' => $a['role'], 'role_phrase' => $a['role_phrase'],
+                                    'person_id' => $a['person_id'], 'family_id' => $a['family_id']]];
+        }
 
         // Auf Wunsch Vorfahren: Generation 1 = Eltern, 2 = Großeltern – je ihre eigenen Ereignisse
         // und die Ereignisse der Elternfamilie (Heirat der Eltern gehört zu Generation 1)
@@ -713,6 +733,7 @@ class PersonController extends TreeScopedController
                 'person'     => $e['person_id'] !== null ? ($ancestorNames[(int) $e['person_id']] ?? '') : null,
                 'person_id'  => $e['person_id'] !== null ? (int) $e['person_id'] : null,
             ];
+            if (isset($e['asso'])) $ev['asso'] = $e['asso'];
             if (isset($coords[$pid])) {
                 [$lat, $lon, $approx] = $coords[$pid];
                 $places[$pid] ??= ['id' => $pid, 'name' => $names[$pid]['name'] ?? '', 'full_name' => $names[$pid]['full_name'] ?? '',

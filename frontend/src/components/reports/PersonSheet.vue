@@ -4,7 +4,10 @@ import { fetchPerson } from '../../api/persons.js'
 import { fetchPersonFamilies } from '../../api/families.js'
 import { mediaFileUrl, isImage } from '../../api/media.js'
 import { eventTitle, viewFields, fullName } from '../../personModel.js'
-import { useReportData, datePlace, lifeSpan } from './reportFormat.js'
+import { useReportData, datePlace, lifeSpan, assoText } from './reportFormat.js'
+import { assoRole } from '../../format.js'
+import { dateKey } from '../../gedcom.js'
+import { familyEventLabel } from '../../composables/relativeEvents.js'
 import { t } from '../../i18n/index.js'
 
 /** Personenblatt: Namen, alle Ereignisse und Merkmale, Eltern, Geschwister, Ehen mit Kindern, Notizen, Quellen */
@@ -42,6 +45,19 @@ const unions = computed(() => (data.value?.families ?? []).filter(f => f.person_
   events:   f.events ?? [],
 })))
 const familyEvent = ev => (ev.event_type === 'EVEN' && ev.event_descriptor) || t('family.eventTypes.' + ev.event_type)
+
+/** Ereignisse anderer, bei denen die Person beteiligt war (Pate bei der Taufe von X), nach Datum */
+const involved = computed(() => (person.value?.associated_in ?? [])
+  .filter(a => a.scope !== 'person' && !a.private)
+  .map(a => ({
+    ...a,
+    role:  assoRole(a) ?? t('relations.involved'),
+    event: t('relEvents.involvedAt', {
+      event: a.scope === 'family' ? familyEventLabel(a)
+           : (['EVEN', 'FACT'].includes(a.event_type) && a.event_descriptor) || t('person.eventTypes.' + a.event_type),
+      name: a.display_name }),
+  }))
+  .sort((x, y) => (dateKey(x.event_date) ?? Infinity) - (dateKey(y.event_date) ?? Infinity)))
 
 /** Quellen der Person und ihrer Ereignisse, je Quelle + Fundstelle einmal, durchnummeriert */
 const sources = computed(() => {
@@ -86,7 +102,25 @@ const sources = computed(() => {
             <th>{{ eventTitle(ev) }}</th>
             <td class="nowrap">{{ ev.event_date ? datePlace(ev.event_date, null) : '' }}</td>
             <td>{{ ev.event_place }}</td>
-            <td><span v-for="f in details(ev)" :key="f.key" class="report-detail"><em v-if="f.key !== 'value'">{{ f.label + ': ' }}</em>{{ f.value }}</span></td>
+            <td>
+              <span v-for="f in details(ev)" :key="f.key" class="report-detail"><em v-if="f.key !== 'value'">{{ f.label + ': ' }}</em>{{ f.value }}</span>
+              <span v-if="ev.associations?.length" class="report-detail">{{ assoText(ev.associations) }}</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section v-if="involved.length" class="report-section">
+      <h2>{{ t('reports.involvedIn') }}</h2>
+      <table class="report-table report-events">
+        <thead><tr><th>{{ t('reports.cols.role') }}</th><th>{{ t('reports.cols.date') }}</th><th>{{ t('reports.cols.event') }}</th><th>{{ t('reports.cols.place') }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(a, i) in involved" :key="i">
+            <th>{{ a.role }}</th>
+            <td class="nowrap">{{ a.event_date ? datePlace(a.event_date, null) : '' }}</td>
+            <td>{{ a.event }}</td>
+            <td>{{ a.event_place }}</td>
           </tr>
         </tbody>
       </table>

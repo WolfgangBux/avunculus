@@ -1,7 +1,7 @@
 <script setup>
 import { computed, watch } from 'vue'
 import { fetchFamilyBook } from '../../api/reports.js'
-import { useReportData, nameLabel, nameWithSpan, datePlace, factLines, filterText, SYMBOLS } from './reportFormat.js'
+import { useReportData, nameLabel, nameWithSpan, datePlace, factLines, filterText, withAssos, SYMBOLS } from './reportFormat.js'
 import SymbolLegend from './SymbolLegend.vue'
 import { t } from '../../i18n/index.js'
 
@@ -39,10 +39,10 @@ const groups = computed(() => {
   return out
 })
 
-const inline = p => factLines(p)
+const inline = p => factLines(p, { associations: true })
 const eventLabel = ev => (ev.event_type === 'EVEN' && ev.event_descriptor) || t('family.eventTypes.' + ev.event_type)
-const eventText  = ev => [datePlace(ev.event_date, ev.place), ev.event_value].filter(Boolean).join(' – ')
-/** Ereignisse mit Angaben (eine Heirat ohne Datum und Ort sagt im Buch nichts) */
+const eventText  = ev => withAssos([datePlace(ev.event_date, ev.place), ev.event_value].filter(Boolean).join(' – '), ev.associations)
+/** Ereignisse mit Angaben (eine Heirat ohne Datum, Ort und Trauzeugen sagt im Buch nichts) */
 const shownEvents = f => f.events.filter(ev => eventText(ev) || ev.event_type !== 'MARR')
 
 /** „30.12.1965 in Nöham mit“ – der Name des Partners folgt fett */

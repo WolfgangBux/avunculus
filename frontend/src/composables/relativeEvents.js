@@ -2,9 +2,14 @@ import { ref, computed, watch } from 'vue'
 import { fetchPersonFamilies } from '../api/families.js'
 import { dateKey, extractYear } from '../gedcom.js'
 import { t } from '../i18n/index.js'
+import { assoRole } from '../format.js'
 
-const STORAGE_KEY = 'avunculus.showRelativeEvents'
-const readPref = () => { try { return localStorage.getItem(STORAGE_KEY) === '1' } catch { return false } }
+const STORAGE_KEY  = 'avunculus.showRelativeEvents'
+const INVOLVED_KEY = 'avunculus.showInvolvedEvents'
+const readPref = (key, fallback) => {
+  try { const v = localStorage.getItem(key); return v === null ? fallback : v === '1' } catch { return fallback }
+}
+const writePref = (key, v) => { try { localStorage.setItem(key, v ? '1' : '0') } catch { /* egal */ } }
 
 // Genealogische Zeichen; sonst Herz (Familie) bzw. Kalender
 const SYMBOLS = { BIRT: '*', DEAT: '†', MARR: '⚭', DIV: '⚮' }
@@ -22,16 +27,22 @@ export function familyEventLabel(e) {
 
 const bySex = (sex, m, f, x) => sex === 'M' ? m : sex === 'F' ? f : x
 
+/** „Taufe“ bzw. bei allgemeinen Ereignissen die Art („Firmung“) */
+const personEventLabel = e => (['EVEN', 'FACT'].includes(e.event_type) && e.event_descriptor?.trim()) || t('person.eventTypes.' + e.event_type)
+
 /**
  * Ereignisse aus der Familie einer Person, die in ihren Lebenszeitraum fallen:
  * Familienereignisse (Heirat, Scheidung …), Geburt und Tod der Kinder, Tod der Partner und Eltern.
  * Geladen wird erst, wenn der Schalter an ist.
+ * Dazu, mit eigenem Schalter, Ereignisse anderer, bei denen die Person beteiligt war (Pate bei der Taufe von X).
  *
  * personId: Getter der Personen-ID (null = neue Person), events: Ref der eigenen Ereignisse,
- * refresh: Getter, der sich ändert, wenn Beziehungen anderswo geändert wurden
+ * refresh: Getter, der sich ändert, wenn Beziehungen anderswo geändert wurden,
+ * associatedIn: Getter der Rückverweise der geladenen Person (associated_in)
  */
-export function useRelativeEvents(personId, events, refresh) {
-  const show     = ref(readPref())
+export function useRelativeEvents(personId, events, refresh, associatedIn = () => []) {
+  const show         = ref(readPref(STORAGE_KEY, false))
+  const showInvolved = ref(readPref(INVOLVED_KEY, true))
   const families = ref([])
   let loadedFor  = null
 
@@ -45,7 +56,8 @@ export function useRelativeEvents(personId, events, refresh) {
     catch { families.value = [] }
   }
   watch([show, personId, refresh], load, { immediate: true })
-  watch(show, v => { try { localStorage.setItem(STORAGE_KEY, v ? '1' : '0') } catch { /* egal */ } })
+  watch(show, v => writePref(STORAGE_KEY, v))
+  watch(showInvolved, v => writePref(INVOLVED_KEY, v))
 
   // Lebenszeitraum aus den aktuellen Eingaben (Taufe/Begräbnis als Ersatz)
   const ownDate = (...types) => types.map(ty => events.value.find(e => e.event_type === ty && e.event_date)?.event_date)
@@ -61,10 +73,20 @@ export function useRelativeEvents(personId, events, refresh) {
     return (from === null || hi >= from) && (to === null || lo <= to)
   }
 
+  // Beteiligungen (ohne Verknüpfungen direkt an der Person); ohne Datumsfilter – wer Pate war, lebte damals
+  const involved = computed(() => (associatedIn() ?? []).filter(a => a.scope !== 'person' && !a.private))
+  const involvedItems = computed(() => involved.value.map(a => ({
+    type: a.event_type, involved: true, date: a.event_date ?? '', place: a.event_place,
+    label: assoRole(a) ?? t('relations.involved'),
+    name: t('relEvents.involvedAt', { event: a.scope === 'family' ? familyEventLabel(a) : personEventLabel(a), name: a.display_name }),
+    ...(a.scope === 'family' ? { familyId: a.family_id, family: true } : { personId: a.person_id }),
+  })))
+
   const list = computed(() => {
     const id = Number(personId())
-    if (!show.value || !id) return []
-    const out = []
+    if (!id) return []
+    const out = showInvolved.value ? involvedItems.value.map(item => ({ ...item })) : []
+    if (!show.value) return finish(out)
     const add = (date, item) => { if (date ? inLife(date) : !item.personId) out.push({ ...item, date: date ?? '' }) }
 
     for (const f of families.value) {
@@ -92,14 +114,17 @@ export function useRelativeEvents(personId, events, refresh) {
         if (c.death_date) add(c.death_date, { type: 'DEAT', label: t('relEvents.death' + kind), name: c.display_name, personId: c.person_id })
       }
     }
+    return finish(out)
+  })
+  function finish(out) {
     for (const item of out) {
       const y = extractYear(item.date)
       item.key = dateKey(item.date)
-      item.symbol = SYMBOLS[item.type] ?? ''
+      item.symbol = item.involved ? '' : SYMBOLS[item.type] ?? ''
       item.age = y && life.value.birthYear && y >= life.value.birthYear ? y - life.value.birthYear : null
     }
     return out.sort((a, b) => (a.key ?? Infinity) - (b.key ?? Infinity))
-  })
+  }
 
   /**
    * Eigene Ereignisse in ihrer Reihenfolge, dazwischen die Familienereignisse nach Datum:
@@ -119,5 +144,9 @@ export function useRelativeEvents(personId, events, refresh) {
     return out
   })
 
-  return { showRelativeEvents: show, relativeEventCount: computed(() => list.value.length), eventRows: rows }
+  return {
+    showRelativeEvents: show, relativeEventCount: computed(() => list.value.filter(r => !r.involved).length),
+    showInvolvedEvents: showInvolved, involvedEventCount: computed(() => involved.value.length),
+    eventRows: rows,
+  }
 }

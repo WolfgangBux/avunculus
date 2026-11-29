@@ -21,6 +21,7 @@ const props = defineProps({
   personId: { type: Number, default: null },   // null = neue Person
   errors:   { type: Array, default: () => [] }, // je Ereignis { event_date? }
   refresh:  Number,                             // Beziehungen anderswo geändert
+  associatedIn: { type: Array, default: () => [] },   // Rückverweise: wo die Person bei anderen beteiligt ist
 })
 const emit = defineEmits(['go-person', 'go-family'])
 
@@ -28,8 +29,8 @@ const emit = defineEmits(['go-person', 'go-family'])
 const detailsOpen = ref({})
 const mediaOpen   = ref({})
 
-const { showRelativeEvents, relativeEventCount, eventRows } =
-  useRelativeEvents(() => props.personId, events, () => props.refresh)
+const { showRelativeEvents, relativeEventCount, showInvolvedEvents, involvedEventCount, eventRows } =
+  useRelativeEvents(() => props.personId, events, () => props.refresh, () => props.associatedIn)
 
 const excludeIds  = computed(() => props.personId ? [props.personId] : [])
 const assoLabel   = a => assoRole(a) ?? t('person.associations.roleNone')
@@ -49,26 +50,33 @@ const goRel = rel => rel.family ? emit('go-family', rel.familyId) : emit('go-per
   <fieldset>
     <legend>{{ t('person.sections.events') }}</legend>
 
-    <label v-if="personId" class="rel-events-toggle" v-tooltip.left="t('relEvents.toggleHint')">
-      <ToggleSwitch v-model="showRelativeEvents" />
-      {{ t('relEvents.toggle') }}
-      <span v-if="showRelativeEvents && relativeEventCount" class="muted">({{ relativeEventCount }})</span>
-    </label>
+    <div v-if="personId" class="rel-events-toggles">
+      <label v-if="involvedEventCount" class="rel-events-toggle" v-tooltip.left="t('relEvents.involvedHint')">
+        <ToggleSwitch v-model="showInvolvedEvents" />
+        {{ t('relEvents.involved') }}
+        <span class="muted">({{ involvedEventCount }})</span>
+      </label>
+      <label class="rel-events-toggle" v-tooltip.left="t('relEvents.toggleHint')">
+        <ToggleSwitch v-model="showRelativeEvents" />
+        {{ t('relEvents.toggle') }}
+        <span v-if="showRelativeEvents && relativeEventCount" class="muted">({{ relativeEventCount }})</span>
+      </label>
+    </div>
 
     <ul class="event-list">
-      <template v-for="{ evt, ei, rel } in eventRows" :key="rel ? 'rel' + rel.type + rel.date + (rel.personId ?? rel.familyId) : ei">
-      <!-- Ereignis aus der Familie (nur lesen; Klick öffnet Person bzw. Familie) -->
-      <li v-if="rel" class="event-item event-rel">
+      <template v-for="{ evt, ei, rel } in eventRows" :key="rel ? 'rel' + (rel.involved ? 'i' : '') + rel.type + rel.date + (rel.personId ?? rel.familyId) : ei">
+      <!-- Ereignis aus der Familie bzw. Beteiligung bei anderen (nur lesen; Klick öffnet Person bzw. Familie) -->
+      <li v-if="rel" :class="['event-item', 'event-rel', { 'event-involved': rel.involved }]">
         <div class="event-line" role="button" tabindex="0" @click="goRel(rel)" @keydown.enter="goRel(rel)">
           <RecordLink :type="rel.family ? 'family' : 'person'" :id="rel.family ? rel.familyId : rel.personId" wrap>
           <span class="event-icon">
             <template v-if="rel.symbol">{{ rel.symbol }}</template>
-            <i v-else :class="['pi', rel.family ? 'pi-heart' : 'pi-calendar']" />
+            <i v-else :class="['pi', rel.involved ? 'pi-users' : rel.family ? 'pi-heart' : 'pi-calendar']" />
           </span>
           <span class="event-type-label" :title="rel.label">{{ rel.label }}</span>
           <span :class="['event-date', 'gedcom-date', { muted: !rel.date }]">{{ rel.date ? displayDate(rel.date) : t('person.eventFields.noDate') }}</span>
           <span class="event-place">
-            <strong v-if="rel.name" class="event-value">{{ rel.family ? t('relEvents.with', { name: rel.name }) : rel.name }}</strong>
+            <strong v-if="rel.name" class="event-value">{{ rel.family && !rel.involved ? t('relEvents.with', { name: rel.name }) : rel.name }}</strong>
             <template v-if="rel.name && rel.place"> · </template>{{ rel.place }}
           </span>
           <span class="event-badges">

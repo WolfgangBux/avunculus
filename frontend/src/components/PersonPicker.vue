@@ -16,7 +16,7 @@ const props = defineProps({
   placeholder: { type: String, default: '' },
   appendTo:    { type: String, default: 'body' },   // 'self': Vorschläge im Element (z. B. über der Großansicht)
 })
-const emit = defineEmits(['update:modelValue', 'update:label'])
+const emit = defineEmits(['update:modelValue', 'update:label', 'query'])   // query: zuletzt gesuchter Text
 
 const selected    = ref(null)
 const suggestions = ref([])
@@ -33,6 +33,7 @@ const labelOf = p => p?._label ?? nameLabel(p)
 
 async function search(event) {
   const my = ++seq
+  emit('query', event.query.trim())
   try {
     const res = await searchPersons(event.query.trim(), { limit: 15, exclude: props.excludeIds })
     if (my === seq) suggestions.value = res.items

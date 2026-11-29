@@ -16,7 +16,8 @@ declare(strict_types=1);
  *     ALIVE_YEARS Jahren geboren wurde.
  * Dafür wird je Person ein spätestmögliches Geburtsjahr geschätzt – nur aus eigenen Daten und
  * denen der direkten Verwandten (wie webtrees): frühestes eigenes Ereignis, Heirat − 15,
- * Kind − 15, Enkel − 30, Elternteil + 60, Großelternteil + 120, Partner + 40.
+ * Kind − 15, Enkel − 30, Elternteil + 60, Großelternteil + 120, Partner + 40, außerdem das Jahr eines
+ * Ereignisses, bei dem sie beteiligt war (Pate, Trauzeuge …).
  * Geschätzte Jahre werden bewusst nicht weitergereicht: über Schwager und Schwiegereltern
  * würde sonst ein einziges falsches Datum halbe Bäume für „verstorben“ erklären.
  * Jahre unter 1000 gelten als Tippfehler und werden übergangen.
@@ -244,6 +245,19 @@ final class Privacy
                 foreach ($parentsOf[$p] ?? [] as $g) if (isset($own[$g])) $bound($c, $own[$g] + 120);
             }
         }
+
+        // Beteiligt an einem datierten Ereignis (Pate, Trauzeuge …): damals schon geboren
+        $stmt = $db->prepare('
+            SELECT a.person_id, e.event_date FROM event_associations a
+            JOIN person_events e ON e.id = a.event_id JOIN persons p ON p.id = e.person_id
+            WHERE p.tree_id = ? AND e.event_date IS NOT NULL
+            UNION ALL
+            SELECT a.person_id, e.event_date FROM family_event_associations a
+            JOIN family_events e ON e.id = a.event_id JOIN families f ON f.id = e.family_id
+            WHERE f.tree_id = ? AND e.event_date IS NOT NULL
+        ');
+        $stmt->execute([$treeId, $treeId]);
+        while ($r = $stmt->fetch(PDO::FETCH_NUM)) $bound((int) $r[0], $year($r[1]));
 
         $limit  = (int) date('Y') - self::ALIVE_YEARS;
         $hidden = [];

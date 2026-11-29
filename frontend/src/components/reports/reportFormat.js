@@ -1,6 +1,6 @@
 // Gemeinsame Bausteine der Druckansichten
 import { ref, onMounted } from 'vue'
-import { displayDate, nameLabel, lifeSpan } from '../../format.js'
+import { displayDate, nameLabel, lifeSpan, assoRole } from '../../format.js'
 import { t } from '../../i18n/index.js'
 
 /** Genealogische Zeichen der Kurzdaten */
@@ -14,18 +14,34 @@ function datePlaceFull(date, place) {
   return d || place || ''
 }
 
+/** Beteiligte eines Ereignisses nach Rolle: „Pate: Huber, Maria / Raab, Josef; Hebamme: Lang, Anna“ – '' ohne */
+export function assoText(list) {
+  const groups = new Map()
+  for (const a of list ?? []) {
+    const role = assoRole(a) ?? t('relations.involved')
+    if (!groups.has(role)) groups.set(role, [])
+    groups.get(role).push(a.display_name)
+  }
+  return [...groups].map(([role, names]) => `${role}: ${names.join(' / ')}`).join('; ')
+}
+
+/** „8.3.1960 in Ingolstadt – Pate: Huber, Maria“ */
+export const withAssos = (text, list) => [text, assoText(list)].filter(Boolean).join(' – ')
+
 /**
  * Kurzdaten einer Person aus dem Bericht (Fakten aus ReportController::facts):
  * [{ key, symbol, label, text }] – nur Ausgefülltes, Berufe zusammengefasst.
+ * associations: Paten hinter der Taufe (Familienbuch, Familienblatt)
  */
-export function factLines(p, { marriage = null, shortPlaces = false } = {}) {
+export function factLines(p, { marriage = null, shortPlaces = false, associations = false } = {}) {
   if (!p || p.private) return []
   const out = []
   // kurz: nur der Ort selbst („Wiesent“ statt „Wiesent, Wiesent, Regensburg, Oberpfalz …“)
   const datePlace = shortPlaces ? (d, pl) => datePlaceFull(d, pl?.split(',')[0].trim()) : datePlaceFull
   const add = (key, text, symbol = SYMBOLS[key] ?? '') => { if (text) out.push({ key, symbol, label: t('reports.facts.' + key), text }) }
   add('birth',    datePlace(p.birth_date, p.birth_place))
-  add('baptism',  p.baptism && datePlace(p.baptism.date, p.baptism.place))
+  add('baptism',  p.baptism && (associations ? withAssos(datePlace(p.baptism.date, p.baptism.place), p.baptism.associations)
+                                              : datePlace(p.baptism.date, p.baptism.place)))
   add('marriage', marriage && datePlace(marriage.date, marriage.place))
   add('death',    datePlace(p.death_date, p.death_place))
   if (p.burial) add(p.burial.type === 'CREM' ? 'cremation' : 'burial', datePlace(p.burial.date, p.burial.place), SYMBOLS.burial)

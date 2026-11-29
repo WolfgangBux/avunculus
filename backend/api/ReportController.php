@@ -7,7 +7,7 @@ declare(strict_types=1);
  * Das Frontend setzt daraus eine druckfertige HTML-Seite zusammen; als PDF speichert der Browser.
  *
  * Personen kommen als „Fakten“: schlanke Person (PersonQuery::slim, für Besucher anonymisiert)
- * plus Taufe, Begräbnis und Berufe. Listen filtern private Personen/Familien für Besucher heraus.
+ * plus Taufe (mit Paten), Begräbnis und Berufe. Listen filtern private Personen/Familien für Besucher heraus.
  */
 class ReportController extends TreeScopedController
 {
@@ -127,12 +127,12 @@ class ReportController extends TreeScopedController
         $m = $this->members([$id])[$id] ?? ['partners' => [], 'children' => [], 'pedigree' => []];
 
         $stmt = $this->db->prepare("
-            SELECT e.event_type, e.event_date, pl.full_name AS place, e.event_value, e.event_descriptor
+            SELECT e.id, e.event_type, e.event_date, pl.full_name AS place, e.event_value, e.event_descriptor
             FROM family_events e LEFT JOIN places pl ON pl.id = e.place_id
             WHERE e.family_id = ?" . Privacy::familySql('e.family_id') . " ORDER BY e.sort_order, e.id
         ");
         $stmt->execute([$id]);
-        $events = GedcomDate::sortEvents($stmt->fetchAll());
+        $events = GedcomDate::sortEvents($this->withAssociations('family_event_associations', $stmt->fetchAll()));
 
         $ids     = [...$m['partners'], ...$m['children']];
         $parents = [];
@@ -294,12 +294,12 @@ class ReportController extends TreeScopedController
         if ($ids) {
             $in   = implode(',', array_fill(0, count($ids), '?'));
             $stmt = $this->db->prepare("
-                SELECT e.family_id, e.event_type, e.event_date, pl.full_name AS place, e.event_value, e.event_descriptor
+                SELECT e.id, e.family_id, e.event_type, e.event_date, pl.full_name AS place, e.event_value, e.event_descriptor
                 FROM family_events e LEFT JOIN places pl ON pl.id = e.place_id
                 WHERE e.family_id IN ($in) ORDER BY e.family_id, e.sort_order, e.id
             ");
             $stmt->execute($ids);
-            foreach ($stmt->fetchAll() as $r) {
+            foreach ($this->withAssociations('family_event_associations', $stmt->fetchAll()) as $r) {
                 $fid = (int) $r['family_id'];
                 unset($r['family_id']);
                 $events[$fid][] = $r;
@@ -524,6 +524,48 @@ class ReportController extends TreeScopedController
         return $out;
     }
 
+    /** Ereignisse mit ihren Beteiligten (associations), ohne interne ID */
+    private function withAssociations(string $table, array $events): array
+    {
+        $assos = $this->associations($table, array_map(fn($e) => (int) $e['id'], $events));
+        return array_map(function (array $e) use ($assos): array {
+            $e['associations'] = $assos[(int) $e['id']] ?? [];
+            unset($e['id']);
+            return $e;
+        }, $events);
+    }
+
+    /**
+     * Beteiligte Personen je Ereignis (Pate, Trauzeuge …) mit Namen „Nachname, Vorname“ – für Besucher anonymisiert.
+     * @return array<int, list<array{person_id: int, display_name: string, role: ?string, role_phrase: ?string}>>
+     */
+    private function associations(string $table, array $eventIds): array
+    {
+        $eventIds = array_values(array_unique(array_filter($eventIds)));
+        $out = [];
+        foreach (array_chunk($eventIds, 1000) as $chunk) {
+            $in   = implode(',', array_fill(0, count($chunk), '?'));
+            $stmt = $this->db->prepare("
+                SELECT a.event_id, a.person_id, a.role, a.role_phrase,
+                       (SELECT CONCAT_WS(', ', NULLIF(TRIM(CONCAT_WS(' ', n.surname_prefix, n.surname)), ''), NULLIF(n.given_name, ''))
+                        FROM person_names n WHERE n.person_id = a.person_id ORDER BY n.sort_order, n.id LIMIT 1) AS display_name
+                FROM $table a JOIN persons p ON p.id = a.person_id
+                WHERE p.tree_id = ? AND a.event_id IN ($in)
+                ORDER BY a.event_id, a.sort_order, a.id
+            ");
+            $stmt->execute([$this->treeId, ...$chunk]);
+            foreach ($stmt->fetchAll() as $r) {
+                $out[(int) $r['event_id']][] = Privacy::maskRef([
+                    'person_id'    => (int) $r['person_id'],
+                    'display_name' => $r['display_name'] ?: '–',
+                    'role'         => $r['role'],
+                    'role_phrase'  => $r['role_phrase'],
+                ]);
+            }
+        }
+        return $out;
+    }
+
     /**
      * Personen für Berichte: schlanke Daten + Taufe, Begräbnis/Einäscherung, Berufe.
      * @return object  Personen-ID → Fakten (als Objekt, damit JSON auch bei Lücken ein Objekt bleibt)
@@ -541,15 +583,21 @@ class ReportController extends TreeScopedController
             if (!$visible) continue;
             $in   = implode(',', array_fill(0, count($visible), '?'));
             $stmt = $this->db->prepare("
-                SELECT e.person_id, e.event_type, e.event_date, pl.full_name AS place, e.event_value
+                SELECT e.id, e.person_id, e.event_type, e.event_date, pl.full_name AS place, e.event_value
                 FROM person_events e LEFT JOIN places pl ON pl.id = e.place_id
                 WHERE e.person_id IN ($in) AND e.event_type IN ('CHR', 'BAPM', 'BURI', 'CREM', 'OCCU')
                 ORDER BY e.person_id, e.sort_order, e.id
             ");
             $stmt->execute($visible);
-            foreach ($stmt->fetchAll() as $r) {
+            $rows = $stmt->fetchAll();
+            // Beteiligte (Paten …) nur bei der Taufe, die im Bericht steht – sie kommt als erste
+            $baptisms = [];
+            foreach ($rows as $r) if (in_array($r['event_type'], ['CHR', 'BAPM'], true)) $baptisms[(int) $r['person_id']] ??= $r;
+            $assos = $this->associations('event_associations', array_map(fn($r) => (int) $r['id'], $baptisms));
+            foreach ($rows as $r) {
                 $p = &$out[(int) $r['person_id']];
                 $ev = ['type' => $r['event_type'], 'date' => $r['event_date'], 'place' => $r['place']];
+                if (in_array($r['event_type'], ['CHR', 'BAPM'], true)) $ev['associations'] = $assos[(int) $r['id']] ?? [];
                 if ($r['event_type'] === 'OCCU') {
                     $value = trim((string) $r['event_value']);
                     if ($value !== '' && !in_array($value, $p['occupations'], true)) $p['occupations'][] = $value;

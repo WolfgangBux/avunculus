@@ -663,11 +663,12 @@ export default {
     familyWith:    'Family with {{name}}',
     parentsAndSiblings: 'Parents and siblings',
     events:        'Events and facts',
+    involvedIn:    'Involved in',
     notes:         'Notes',
     sources:       'Sources',
     cols: {
       name: 'Name', data: 'Vital data', lifespan: 'Lifespan', spouses: 'Marriages', event: 'Event',
-      date: 'Date', place: 'Place', details: 'Details', husband: 'Husband', wife: 'Wife', kind: 'Type',
+      date: 'Date', place: 'Place', details: 'Details', husband: 'Husband', wife: 'Wife', kind: 'Type', role: 'Role',
     },
   },
   sex: {
@@ -682,6 +683,7 @@ export default {
   personMap: {
     title:         'Places',
     own:           'own events',
+    ownInvolved:   'own events and involvements',
     family:        'family events',
     hint:          'Dashed lines: course of life in chronological order, arrows show the direction. Click a circle to see the events.',
     withoutCoords: 'No coordinates, therefore not on the map:',
@@ -695,6 +697,9 @@ export default {
     descriptors: { religious: 'religious', civil: 'civil' },
     toggle:     'Family events',
     toggleHint: 'Show family events during this person\'s lifetime: marriage, birth and death of children, death of partner and parents',
+    involved:     'Involvements',
+    involvedHint: 'Show events of other people in which this person took part: godparent, witness, midwife …',
+    involvedAt:   '{{event}} of {{name}}',
     with:       'with {{name}}',
     age:        'age {{age}}',
     ageHint:    'Age of the person (approximate)',
@@ -714,6 +719,14 @@ export default {
     retry:      'Try again',
   },
   person: {
+    quickNew: {
+      button:  'Create new person',
+      given:   'Given name',
+      surname: 'Surname',
+      create:  'Create',
+      created: '“{{name}}” created',
+      hint:    'The person is created right away. Add further details later on the person itself.',
+    },
     expandAll:   'Expand all',
     collapseAll: 'Collapse all',
     selectHint: 'Select a person on the left.',

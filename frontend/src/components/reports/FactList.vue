@@ -7,8 +7,9 @@ import { t } from '../../i18n/index.js'
 const props = defineProps({
   person:   { type: Object, default: null },
   marriage: { type: Object, default: null },   // { date, place } – z. B. Heirat der Eltern in der Ahnentafel
+  associations: { type: Boolean, default: false },   // Paten hinter der Taufe
 })
-const lines = computed(() => factLines(props.person, { marriage: props.marriage }))
+const lines = computed(() => factLines(props.person, { marriage: props.marriage, associations: props.associations }))
 </script>
 
 <template>

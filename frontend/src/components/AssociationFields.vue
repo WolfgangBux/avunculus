@@ -6,7 +6,7 @@ import InputText from 'openvue/inputtext'
 import Select from 'openvue/select'
 import Textarea from 'openvue/textarea'
 import Button from 'openvue/button'
-import PersonPicker from './PersonPicker.vue'
+import PersonPickerNew from './PersonPickerNew.vue'
 import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
 import { ROLE_VALUES } from '../personModel.js'
@@ -24,7 +24,7 @@ const roleOptions = computed(() => ROLE_VALUES.map(v => ({ value: v, label: t('p
   <div class="sub-grid">
     <div class="form-group">
       <label>{{ t('person.associations.personLabel') }}</label>
-      <PersonPicker v-model="association.person_id" v-model:label="association.person_label"
+      <PersonPickerNew v-model="association.person_id" v-model:label="association.person_label"
         :exclude-ids="excludeIds" :placeholder="t('person.associations.personNone')" />
     </div>
     <div class="form-group">

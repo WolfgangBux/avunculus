@@ -663,11 +663,12 @@ export default {
     familyWith:    'Familie mit {{name}}',
     parentsAndSiblings: 'Eltern und Geschwister',
     events:        'Ereignisse und Merkmale',
+    involvedIn:    'Beteiligt bei',
     notes:         'Notizen',
     sources:       'Quellen',
     cols: {
       name: 'Name', data: 'Lebensdaten', lifespan: 'Lebenszeit', spouses: 'Ehen', event: 'Ereignis',
-      date: 'Datum', place: 'Ort', details: 'Angaben', husband: 'Ehemann', wife: 'Ehefrau', kind: 'Art',
+      date: 'Datum', place: 'Ort', details: 'Angaben', husband: 'Ehemann', wife: 'Ehefrau', kind: 'Art', role: 'Rolle',
     },
   },
   sex: {
@@ -682,6 +683,7 @@ export default {
   personMap: {
     title:         'Orte',
     own:           'eigene Ereignisse',
+    ownInvolved:   'eigene Ereignisse und Beteiligungen',
     family:        'Familienereignisse',
     hint:          'Gestrichelte Linien: Lebenswege in zeitlicher Folge, Pfeile zeigen die Richtung. Klick auf einen Kreis zeigt die Ereignisse.',
     withoutCoords: 'Ohne Koordinaten, daher nicht auf der Karte:',
@@ -695,6 +697,9 @@ export default {
     descriptors: { religious: 'kirchlich', civil: 'standesamtlich' },
     toggle:     'Familienereignisse',
     toggleHint: 'Ereignisse aus der Familie im Lebenszeitraum einblenden: Heirat, Geburt und Tod der Kinder, Tod von Partner und Eltern',
+    involved:     'Beteiligungen',
+    involvedHint: 'Ereignisse anderer Personen einblenden, bei denen diese Person beteiligt war: Pate, Trauzeuge, Hebamme …',
+    involvedAt:   '{{event}} von {{name}}',
     with:       'mit {{name}}',
     age:        '{{age}} J.',
     ageHint:    'Alter der Person (ungefähr)',
@@ -714,6 +719,14 @@ export default {
     retry:      'Erneut versuchen',
   },
   person: {
+    quickNew: {
+      button:  'Neue Person anlegen',
+      given:   'Vorname',
+      surname: 'Nachname',
+      create:  'Anlegen',
+      created: '„{{name}}“ angelegt',
+      hint:    'Die Person wird sofort angelegt. Weitere Angaben später bei der Person selbst.',
+    },
     expandAll:   'Alles aufklappen',
     collapseAll: 'Alles zuklappen',
     selectHint: 'Wählen Sie links eine Person aus.',

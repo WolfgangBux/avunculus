@@ -1,7 +1,7 @@
 <script setup>
 import { computed, watch } from 'vue'
 import { fetchFamilyReport } from '../../api/reports.js'
-import { useReportData, nameLabel, nameWithSpan, datePlace } from './reportFormat.js'
+import { useReportData, nameLabel, nameWithSpan, datePlace, assoText } from './reportFormat.js'
 import FactList from './FactList.vue'
 import SymbolLegend from './SymbolLegend.vue'
 import { t } from '../../i18n/index.js'
@@ -29,7 +29,7 @@ const childSex  = id => t('reports.childRole.' + (person(id)?.sex ?? 'U'))
       <section v-for="id in data.partners" :key="id" class="report-box">
         <h2>{{ roleLabel(id) }}</h2>
         <div class="report-name">{{ nameLabel(person(id)) }}</div>
-        <FactList :person="person(id)" />
+        <FactList :person="person(id)" associations />
         <dl v-if="data.parents[id]" class="report-parents">
           <template v-for="(pid, i) in data.parents[id]" :key="i">
             <template v-if="pid">
@@ -47,7 +47,10 @@ const childSex  = id => t('reports.childRole.' + (person(id)?.sex ?? 'U'))
         <tbody>
           <tr v-for="(ev, i) in data.events" :key="i">
             <th>{{ eventLabel(ev) }}</th>
-            <td>{{ datePlace(ev.event_date, ev.place) }}<template v-if="ev.event_value"> – {{ ev.event_value }}</template></td>
+            <td>
+              {{ datePlace(ev.event_date, ev.place) }}<template v-if="ev.event_value"> – {{ ev.event_value }}</template>
+              <div v-if="ev.associations?.length" class="report-assos">{{ assoText(ev.associations) }}</div>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -67,7 +70,7 @@ const childSex  = id => t('reports.childRole.' + (person(id)?.sex ?? 'U'))
               <strong>{{ nameLabel(person(c.person_id)) }}</strong>
               <div class="muted">{{ childSex(c.person_id) }}<template v-if="c.pedigree && c.pedigree !== 'BIRTH'"> · {{ t('reports.pedigree.' + c.pedigree) }}</template></div>
             </td>
-            <td><FactList :person="person(c.person_id)" /></td>
+            <td><FactList :person="person(c.person_id)" associations /></td>
             <td>
               <div v-for="(s, j) in data.spouses[c.person_id] ?? []" :key="j">
                 ⚭ <template v-if="s.marriage && datePlace(s.marriage.date, s.marriage.place)">{{ datePlace(s.marriage.date, s.marriage.place) }}, </template>
