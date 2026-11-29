@@ -369,12 +369,13 @@ export default {
   duplicates: {
     menu:          'Find duplicates',
     title:         'Find duplicates',
-    kinds:         { persons: 'Persons', families: 'Families', sources: 'Sources', repositories: 'Repositories' },
+    kinds:         { persons: 'Persons', families: 'Families', sources: 'Sources', repositories: 'Repositories', places: 'Places' },
     intro: {
       persons:      'Looks for persons who may have been entered twice: same surname, matching given names and, in addition, matching dates, birthplace, parents or partners. Siblings with the same name but different birth dates are not reported.',
       families:     'Looks for families with the same partners – or with one partner in common when the other is missing in one of them. Tip: search again after merging persons.',
       sources:      'Looks for sources with the same title, the same words in a different order or a typo. Different authors, repositories or call numbers count against a match.',
       repositories: 'Looks for repositories with the same or almost the same name. A different city counts against a match, the same email or website in favour.',
+      places:       'Looks for places with the same name (including other names) or a spelling variant under the same parent – or with an incomplete place name (“Grub” next to “Grub, Nürnberger Land, …”). The same GOV ID or nearby coordinates count in favour, parent and sub-place or different IDs against. Places are shared by all trees; the number of events counts this tree only.',
     },
     running:       'Searching the tree… (up to half a minute for large trees)',
     none:          'No possible duplicates found.',
@@ -385,6 +386,7 @@ export default {
     possible:      'possible',
     score:         '{{n}} points',
     children:      '{{n}} children',
+    events:        '{{n}} events',
     compareButton: 'Compare…',
     ignore:        'Not a duplicate',
     ignoreHint:    'Not a duplicate – do not report this pair again',
@@ -397,6 +399,10 @@ export default {
     compare: {
       sources:      'Compare sources',
       repositories: 'Compare repositories',
+      places:       'Compare places',
+      children:     'Sub-places',
+      otherTrees:   '{{n}} in other trees',
+      placesAllTrees: 'Places are shared by all trees – merging affects them too.',
       loading:      'Loading both …',
     },
   },

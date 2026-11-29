@@ -4,16 +4,17 @@ import Dialog from 'openvue/dialog'
 import Button from 'openvue/button'
 import { fetchSource } from '../api/sources.js'
 import { fetchRepository } from '../api/repositories.js'
+import { fetchPlace } from '../api/places.js'
 import { t } from '../i18n/index.js'
 
 /**
- * Vor dem Zusammenführen zweier Quellen bzw. Archive (aus der Dublettensuche): beide nebeneinander, Feld für Feld.
+ * Vor dem Zusammenführen zweier Quellen, Archive bzw. Orte (aus der Dublettensuche): beide nebeneinander, Feld für Feld.
  * Abweichende Angaben sind markiert; leere Felder der bleibenden werden beim Zusammenführen ergänzt, Notizen angehängt.
  * emit('confirm', { from, to }) – from geht in to auf
  */
 const props = defineProps({
   visible:  Boolean,
-  kind:     { type: String, default: 'sources' },   // 'sources' | 'repositories'
+  kind:     { type: String, default: 'sources' },   // 'sources' | 'repositories' | 'places'
   sourceId: { type: Number, default: null },
   targetId: { type: Number, default: null },
   busy:     Boolean,
@@ -32,7 +33,14 @@ const FIELDS = {
     ['city', 'repository.fields.city'], ['country', 'repository.fields.country'], ['phone', 'repository.fields.phone'],
     ['email', 'repository.fields.email'], ['website', 'repository.fields.website'], ['notes', 'person.notes.label'],
   ],
+  places: [
+    ['full_name', 'place.fullName'], ['place_type', 'place.fields.type'], ['coordinates', 'place.fields.coordinates'],
+    ['gov_id', 'place.fields.gov'], ['wikidata_id', 'place.fields.wikidata'], ['alt_names', 'place.sections.names'],
+    ['children', 'duplicates.compare.children'], ['notes', 'person.notes.label'],
+  ],
 }
+
+const NO_DIFF = ['full_name', 'children']
 
 const swapped = ref(false)
 const data    = ref({})
@@ -47,7 +55,7 @@ watch(() => [props.visible, props.sourceId, props.targetId], async ([v]) => {
   loading.value = true
   error.value = ''
   try {
-    const load = props.kind === 'sources' ? fetchSource : fetchRepository
+    const load = { sources: fetchSource, repositories: fetchRepository, places: fetchPlace }[props.kind]
     const [a, b] = await Promise.all([load(props.sourceId), load(props.targetId)])
     data.value = { [props.sourceId]: a, [props.targetId]: b }
   } catch (e) {
@@ -60,25 +68,32 @@ watch(() => [props.visible, props.sourceId, props.targetId], async ([v]) => {
 const norm = s => (s ?? '').toString().trim().replace(/\s+/g, ' ').toUpperCase()
 const value = (rec, f) => {
   if (f === 'repository_name') return rec.repository_name ?? rec.repository?.name ?? ''
+  if (f === 'coordinates') return rec.latitude != null && rec.longitude != null ? `${rec.latitude}, ${rec.longitude}` : ''
+  if (f === 'alt_names')   return (rec.names ?? []).map(n => n.name).join(' · ')
+  if (f === 'children')    return (rec.children ?? []).map(c => c.name).join(' · ')
   return (rec[f] ?? '').toString().trim()
 }
-/** Nutzungen: Ereignisse mit dieser Quelle bzw. Quellen des Archivs */
-const usage = rec => props.kind === 'sources'
-  ? t('source.events', { n: rec.event_total ?? 0 })
-  : t('repository.sources', { n: rec.sources?.length ?? 0 })
+/** Nutzungen: Ereignisse mit dieser Quelle bzw. an diesem Ort (dieser Baum, mit Unterorten), Quellen des Archivs */
+const usage = rec => ({
+  sources:      () => t('source.events', { n: rec.event_total ?? 0 }),
+  repositories: () => t('repository.sources', { n: rec.sources?.length ?? 0 }),
+  places:       () => t('place.eventCount', { n: rec.event_total ?? 0 })
+                      + (rec.other_total ? ' · ' + t('duplicates.compare.otherTrees', { n: rec.other_total }) : ''),
+})[props.kind]()
 
 const rows = computed(() => {
   const a = data.value[fromId.value], b = data.value[toId.value]
   if (!a || !b) return []
   return FIELDS[props.kind]
-    .map(([f, label]) => ({ label: t(label), a: value(a, f), b: value(b, f) }))
+    .map(([f, label]) => ({ f, label: t(label), a: value(a, f), b: value(b, f) }))
     .filter(r => r.a || r.b)
-    .map(r => ({ ...r, diff: !!r.a && !!r.b && norm(r.a) !== norm(r.b) }))
+    // Ortsangabe und Unterorte: Unterschiede sind bei Orts-Dubletten der Normalfall (unvollständige Angabe)
+    .map(r => ({ ...r, diff: !NO_DIFF.includes(r.f) && !!r.a && !!r.b && norm(r.a) !== norm(r.b) }))
 })
 const ready = computed(() => !!data.value[fromId.value] && !!data.value[toId.value])
 const head  = id => {
   const r = data.value[id]
-  return r ? `${r.title ?? r.name} · #${id}` : '#' + id
+  return r ? `${r.title ?? r.full_name ?? r.name} · #${id}` : '#' + id
 }
 const close = () => emit('update:visible', false)
 </script>
@@ -115,7 +130,8 @@ const close = () => emit('update:visible', false)
           </tbody>
         </table>
       </div>
-      <p class="field-hint">{{ t(kind === 'sources' ? 'source.mergeHint' : 'repository.mergeHint') }}</p>
+      <p class="field-hint">{{ t({ sources: 'source.mergeHint', repositories: 'repository.mergeHint', places: 'place.mergeHint' }[kind]) }}</p>
+      <p v-if="kind === 'places'" class="field-hint">{{ t('duplicates.compare.placesAllTrees') }}</p>
     </template>
     <template #footer>
       <Button :label="t('person.mergeCompare.swap')" icon="pi pi-arrow-right-arrow-left" severity="secondary" text

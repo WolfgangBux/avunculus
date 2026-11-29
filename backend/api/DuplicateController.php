@@ -8,12 +8,13 @@ class DuplicateController extends TreeScopedController
     /** höchstens so viele Paare in der Antwort (die besten) */
     private const LIMIT = 500;
 
-    private const TABLES = ['persons' => 'persons', 'families' => 'families', 'sources' => 'sources', 'repositories' => 'repositories'];
+    private const TABLES = ['persons' => 'persons', 'families' => 'families', 'sources' => 'sources', 'repositories' => 'repositories'];   // Orte: placesExist()
 
-    // GET /api/duplicates?kind=persons|families|sources|repositories
+    // GET /api/duplicates?kind=persons|families|sources|repositories|places
     //   { kind, items: [{ a, b, score, sure }], total, ignored, records: { id: Anzeige }, persons?: { id: schlanke Personendaten } }
     //   records: families → { husb, wife, children, marriage }; sources → { title, abbreviation, author, repository, call_number };
-    //            repositories → { name, city, sources }; persons → leer (Anzeige über persons)
+    //            repositories → { name, city, sources }; places → { full_name, place_type, gov_id, has_coords, events, depth }
+    //            (events = Ereignisse dieses Baums hier und in Unterorten); persons → leer (Anzeige über persons)
     public function index(): void
     {
         $kind  = $this->kind((string) ($_GET['kind'] ?? 'persons'));
@@ -38,6 +39,8 @@ class DuplicateController extends TreeScopedController
                 SELECT s.id, s.title, s.abbreviation, s.author, r.name AS repository, s.call_number
                 FROM sources s LEFT JOIN repositories r ON r.id = s.repository_id
                 WHERE s.tree_id = ? AND s.id IN', $ids);
+        } elseif ($kind === 'places') {
+            $records = $this->places($ids);
         } else {
             $records = $this->records('
                 SELECT r.id, r.name, r.city, (SELECT COUNT(*) FROM sources s WHERE s.repository_id = r.id) AS sources
@@ -64,7 +67,8 @@ class DuplicateController extends TreeScopedController
         $kind = $this->kind((string) ($body['kind'] ?? ''));
         $a = (int) ($body['a'] ?? 0);
         $b = (int) ($body['b'] ?? 0);
-        if ($a === $b || count($this->idsInTree(self::TABLES[$kind], [$a, $b])) !== 2) {
+        $valid = $kind === 'places' ? $this->placesExist([$a, $b]) : count($this->idsInTree(self::TABLES[$kind], [$a, $b])) === 2;
+        if ($a === $b || !$valid) {
             throw new HttpError(422, 'Ungültiges Paar');
         }
         $this->db->prepare('REPLACE INTO duplicate_ignores (tree_id, kind, id_a, id_b) VALUES (?, ?, ?, ?)')
@@ -84,6 +88,35 @@ class DuplicateController extends TreeScopedController
     {
         if (!in_array($kind, DuplicateFinder::KINDS, true)) throw new HttpError(422, 'Unbekannte Art');
         return $kind;
+    }
+
+    /** Orte gelten für alle Stammbäume (keine Spalte tree_id) */
+    private function placesExist(array $ids): bool
+    {
+        $stmt = $this->db->prepare('SELECT COUNT(*) FROM places WHERE id IN (?, ?)');
+        $stmt->execute($ids);
+        return (int) $stmt->fetchColumn() === 2;
+    }
+
+    /** Orte: ganze Ortsangabe, Art, GOV, Koordinaten, Ereignisse dieses Baums (mit Unterorten), Tiefe in der Hierarchie */
+    private function places(array $ids): array
+    {
+        if (!$ids) return [];
+        $counts = (new PlaceIndex($this->db))->counts($this->treeId)['total'];
+        $out = [];
+        foreach (array_chunk($ids, 1000) as $chunk) {
+            $stmt = $this->db->prepare('
+                SELECT id, full_name, place_type, gov_id, latitude IS NOT NULL AS has_coords FROM places
+                WHERE id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')
+            ');
+            $stmt->execute($chunk);
+            foreach ($stmt->fetchAll() as $r) {
+                $id = (int) $r['id'];
+                $out[$id] = [...$r, 'id' => $id, 'has_coords' => (bool) $r['has_coords'], 'events' => $counts[$id] ?? 0,
+                             'depth' => substr_count($r['full_name'], ',')];
+            }
+        }
+        return $out;
     }
 
     private function slim(array $ids): array

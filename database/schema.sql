@@ -515,10 +515,11 @@ CREATE TABLE change_log (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Dublettensuche: Paare, die ein Bearbeiter als „keine Dublette“ markiert hat (backend/lib/DuplicateFinder.php).
--- Ohne Fremdschlüssel auf die Datensätze (vier Arten); Paare gelöschter Datensätze stören nicht.
+-- Ohne Fremdschlüssel auf die Datensätze (fünf Arten); Paare gelöschter Datensätze stören nicht.
+-- Orte gelten für alle Stammbäume, ihre Markierung trotzdem nur für den Baum, in dem sie gesetzt wurde.
 CREATE TABLE duplicate_ignores (
     tree_id    INT UNSIGNED NOT NULL,
-    kind       VARCHAR(20)  NOT NULL COMMENT 'persons, families, sources, repositories',
+    kind       VARCHAR(20)  NOT NULL COMMENT 'persons, families, sources, repositories, places',
     id_a       INT UNSIGNED NOT NULL COMMENT 'kleinere ID des Paars',
     id_b       INT UNSIGNED NOT NULL,
     created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,

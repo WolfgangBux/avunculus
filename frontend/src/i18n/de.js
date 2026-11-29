@@ -369,12 +369,13 @@ export default {
   duplicates: {
     menu:          'Dubletten suchen',
     title:         'Dublettensuche',
-    kinds:         { persons: 'Personen', families: 'Familien', sources: 'Quellen', repositories: 'Archive' },
+    kinds:         { persons: 'Personen', families: 'Familien', sources: 'Quellen', repositories: 'Archive', places: 'Orte' },
     intro: {
       persons:      'Sucht Personen, die doppelt erfasst sein könnten: gleicher Nachname, passende Vornamen und dazu übereinstimmende Lebensdaten, Geburtsort, Eltern oder Partner. Gleichnamige Geschwister mit verschiedenen Geburtsdaten werden nicht gemeldet.',
       families:     'Sucht Familien mit denselben Partnern – oder mit einem gemeinsamen Partner, wenn der andere in einer der beiden fehlt. Tipp: Nach dem Zusammenführen von Personen hier noch einmal suchen.',
       sources:      'Sucht Quellen mit gleichem Titel, gleichen Wörtern in anderer Reihenfolge oder einem Tippfehler. Verschiedene Autoren, Archive oder Signaturen sprechen dagegen.',
       repositories: 'Sucht Archive mit gleichem oder fast gleichem Namen. Ein anderer Ort spricht dagegen, gleiche E-Mail oder Website dafür.',
+      places:       'Sucht Orte mit gleichem Namen (auch über andere Namen) oder einer Schreibvariante unter demselben Oberort – oder mit unvollständiger Ortsangabe („Grub“ neben „Grub, Nürnberger Land, …“). Gleiche GOV-Kennung oder nahe Koordinaten sprechen dafür, Ober- und Unterort sowie verschiedene Kennungen dagegen. Orte gelten für alle Stammbäume; die Zahl der Ereignisse zählt nur diesen.',
     },
     running:       'Der Stammbaum wird durchsucht… (bei großen Bäumen bis zu einer halben Minute)',
     none:          'Keine möglichen Dubletten gefunden.',
@@ -385,6 +386,7 @@ export default {
     possible:      'möglich',
     score:         '{{n}} Punkte',
     children:      '{{n}} Kinder',
+    events:        '{{n}} Ereignisse',
     compareButton: 'Vergleichen…',
     ignore:        'Keine Dublette',
     ignoreHint:    'Keine Dublette – dieses Paar künftig nicht mehr melden',
@@ -397,6 +399,10 @@ export default {
     compare: {
       sources:      'Quellen vergleichen',
       repositories: 'Archive vergleichen',
+      places:       'Orte vergleichen',
+      children:     'Unterorte',
+      otherTrees:   '{{n}} in anderen Stammbäumen',
+      placesAllTrees: 'Orte gelten für alle Stammbäume – das Zusammenführen wirkt auch dort.',
       loading:      'Lade beide …',
     },
   },

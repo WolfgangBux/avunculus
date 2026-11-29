@@ -6,7 +6,7 @@ declare(strict_types=1);
 return function (PDO $db): void {
     $db->exec("CREATE TABLE IF NOT EXISTS duplicate_ignores (
         tree_id    INT UNSIGNED NOT NULL,
-        kind       VARCHAR(20)  NOT NULL COMMENT 'persons, families, sources, repositories',
+        kind       VARCHAR(20)  NOT NULL COMMENT 'persons, families, sources, repositories, places',
         id_a       INT UNSIGNED NOT NULL COMMENT 'kleinere ID des Paars',
         id_b       INT UNSIGNED NOT NULL,
         created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,

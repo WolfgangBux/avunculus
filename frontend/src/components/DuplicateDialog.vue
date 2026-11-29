@@ -11,6 +11,7 @@ import { mergePerson } from '../api/persons.js'
 import { mergeFamily } from '../api/families.js'
 import { mergeSource } from '../api/sources.js'
 import { mergeRepository } from '../api/repositories.js'
+import { mergePlace } from '../api/places.js'
 import { showDuplicates, duplicateMerged } from '../composables/duplicates.js'
 import { useAsk, useNotify } from '../composables/feedback.js'
 import { currentTreeId } from '../trees.js'
@@ -19,7 +20,8 @@ import { nameLabel, lifeSpan, displayDate } from '../format.js'
 import { t } from '../i18n/index.js'
 
 /**
- * Dublettensuche im aktuellen Baum: Personen, Familien, Quellen, Archive (Bewertung im Backend, DuplicateFinder).
+ * Dublettensuche im aktuellen Baum: Personen, Familien, Quellen, Archive, Orte (Bewertung im Backend, DuplicateFinder).
+ * Orte gelten für alle Stammbäume – gesucht wird in der ganzen Ortsbasis, Zusammenführen wirkt in allen Bäumen.
  * Je Paar: beide Datensätze (Klick öffnet), Vergleichen & Zusammenführen, „Keine Dublette“ (blendet das Paar dauerhaft aus).
  * Ergebnisse bleiben bis zum Baumwechsel erhalten – die Suche dauert bei großen Bäumen einige Sekunden.
  */
@@ -28,8 +30,8 @@ const ask     = useAsk()
 const notify  = useNotify()
 
 const PAGE   = 100
-const TYPE   = { persons: 'person', families: 'family', sources: 'source', repositories: 'repository' }
-const MERGE  = { persons: mergePerson, families: mergeFamily, sources: mergeSource, repositories: mergeRepository }
+const TYPE   = { persons: 'person', families: 'family', sources: 'source', repositories: 'repository', places: 'place' }
+const MERGE  = { persons: mergePerson, families: mergeFamily, sources: mergeSource, repositories: mergeRepository, places: mergePlace }
 
 const kind    = ref('persons')
 const results = reactive({})     // Art → Antwort von /duplicates
@@ -82,6 +84,11 @@ function display(id) {
     case 'sources':
       return r ? { title: r.title, sub: [r.abbreviation, r.author, r.repository, r.call_number].filter(Boolean).join(' · ') }
                : { title: '#' + id, sub: '' }
+    case 'places':
+      return r ? { title: r.full_name,
+                   sub: [r.place_type, r.gov_id && 'GOV', r.has_coords && t('place.fields.coordinates'),
+                         t('duplicates.events', { n: r.events })].filter(Boolean).join(' · ') }
+               : { title: '#' + id, sub: '' }
     default:
       return r ? { title: r.name, sub: [r.city, t('repository.sources', { n: r.sources })].filter(Boolean).join(' · ') }
                : { title: '#' + id, sub: '' }
@@ -95,16 +102,23 @@ const pair   = ref(null)      // Paar im Vergleichsdialog: { from, to } – Vors
 const busy   = ref(false)
 /**
  * Vorgeschlagene Richtung: der ältere Datensatz (kleinere ID) bleibt – bei Familien die mit mehr Kindern,
- * damit eine leere Hülle in der vollständigen aufgeht.
+ * damit eine leere Hülle in der vollständigen aufgeht; bei Orten der besser erfasste (GOV, Koordinaten,
+ * vollständige Ortsangabe, dann mehr Ereignisse).
  */
+const placeRank = r => r ? [(r.gov_id ? 4 : 0) + (r.has_coords ? 2 : 0) + (r.depth > 0 ? 1 : 0), r.depth, r.events] : [-1]
+function better(x, y) {   // x besser als y? (lexikografisch)
+  for (let k = 0; k < Math.max(x.length, y.length); k++) if ((x[k] ?? 0) !== (y[k] ?? 0)) return (x[k] ?? 0) > (y[k] ?? 0)
+  return false
+}
 function compare(i) {
   let [from, to] = [i.b, i.a]
   if (kind.value === 'families' && (record(i.b)?.children ?? 0) > (record(i.a)?.children ?? 0)) [from, to] = [i.a, i.b]
+  if (kind.value === 'places' && better(placeRank(record(i.b)), placeRank(record(i.a)))) [from, to] = [i.a, i.b]
   pair.value = { from, to }
 }
 const showPersonMerge = computed({ get: () => !!pair.value && kind.value === 'persons',  set: v => { if (!v) pair.value = null } })
 const showFamilyMerge = computed({ get: () => !!pair.value && kind.value === 'families', set: v => { if (!v) pair.value = null } })
-const showRecordMerge = computed({ get: () => !!pair.value && (kind.value === 'sources' || kind.value === 'repositories'),
+const showRecordMerge = computed({ get: () => !!pair.value && ['sources', 'repositories', 'places'].includes(kind.value),
                                    set: v => { if (!v) pair.value = null } })
 
 /** Paare mit diesen Datensätzen aus der Liste nehmen */

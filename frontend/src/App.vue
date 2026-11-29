@@ -521,6 +521,9 @@ export default defineComponent({
       } else if (m.kind === 'sources') {
         sourceRefresh.value++
         if (hit(editingSource.value?.id)) startEditSource({ id: m.to }).catch(() => { editingSource.value = null })
+      } else if (m.kind === 'places') {
+        placeRefresh.value++; personRefresh.value++   // Personenlisten zeigen Geburtsorte
+        if (hit(editingPlace.value?.id)) selectPlace(m.to).catch(() => { editingPlace.value = null })
       } else {
         repoRefresh.value++; sourceRefresh.value++
         if (hit(editingRepository.value?.id)) startEditRepository({ id: m.to }).catch(() => { editingRepository.value = null })

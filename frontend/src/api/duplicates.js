@@ -1,7 +1,7 @@
 import { request } from './http.js'
 
 /** Arten der Dublettensuche (Reihenfolge der Auswahl) */
-export const DUPLICATE_KINDS = ['persons', 'families', 'sources', 'repositories']
+export const DUPLICATE_KINDS = ['persons', 'families', 'sources', 'repositories', 'places']
 
 /**
  * Mögliche Dubletten im aktuellen Baum (nur Bearbeiter):
