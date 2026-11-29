@@ -38,6 +38,8 @@ return [
     ['DELETE', 'trees/{id}',                      TreeController::class,       'destroy',          $A],
     ['POST',   'trees/import',                    TreeController::class,       'import',           $A],
     ['POST',   'trees/import/commit',             TreeController::class,       'commitImport',     $A],
+    ['GET',    'trees/import/server',             TreeController::class,       'serverFiles',      $A],   // Dateien in data/import/
+    ['POST',   'trees/import/server',             TreeController::class,       'importServerFile', $A],
     ['GET',    'trees/{id}/export',               TreeController::class,       'export',           $E],
     ['GET',    'trees/{id}/relatives',            TreeController::class,       'relativesPreview', $A],
     ['POST',   'trees/{id}/relatives',            TreeController::class,       'relativesTree',    $A],

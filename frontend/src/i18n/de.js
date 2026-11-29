@@ -1108,6 +1108,13 @@ export default {
     loadError:     'Stammbäume konnten nicht geladen werden.',
   },
   gedcom: {
+    sourceUpload: 'Vom Computer hochladen',
+    sourceServer: 'Vom Webspace',
+    serverHint:   'Große Dateien lassen sich per FTP oder im Dateimanager Ihres Hosters in den Ordner „{{dir}}“ der Installation laden (neben „backend“ und „public“). GEDCOM-Dateien (.ged) und ZIP-Archive mit Medien (.zip, .gdz) erscheinen dann hier. Die Datei bleibt dort liegen, bis Sie sie löschen.',
+    serverLoading: 'Suche Dateien …',
+    serverEmpty:  'Im Ordner „{{dir}}“ liegt noch keine GEDCOM-Datei.',
+    serverError:  'Der Ordner konnte nicht gelesen werden.',
+    serverRefresh: 'Neu einlesen',
     cancelUpload: 'Hochladen abbrechen',
     cancelled:    'Hochladen abgebrochen.',
     noCancel:     'Die Daten werden jetzt auf dem Server übernommen – das lässt sich nicht mehr abbrechen.',

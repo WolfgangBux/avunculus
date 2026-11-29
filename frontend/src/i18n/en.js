@@ -1107,6 +1107,13 @@ export default {
     loadError:     'Could not load family trees.',
   },
   gedcom: {
+    sourceUpload: 'Upload from computer',
+    sourceServer: 'From web space',
+    serverHint:   'Large files can be copied by FTP or your host\'s file manager into the folder “{{dir}}” of the installation (next to “backend” and “public”). GEDCOM files (.ged) and ZIP archives with media (.zip, .gdz) then appear here. The file stays there until you delete it.',
+    serverLoading: 'Looking for files …',
+    serverEmpty:  'There is no GEDCOM file in the folder “{{dir}}” yet.',
+    serverError:  'The folder could not be read.',
+    serverRefresh: 'Refresh',
     cancelUpload: 'Cancel upload',
     cancelled:    'Upload cancelled.',
     noCancel:     'The data is now being saved on the server – this can no longer be cancelled.',

@@ -246,22 +246,37 @@ class TreeController extends BaseController
         }
         file_put_contents($file, $body, $chunk === 0 ? 0 : FILE_APPEND);
 
+        if (!$this->checkSize($file)) return;
+
+        if (empty($_GET['final'])) {
+            $this->json(['received' => filesize($file)]); return;
+        }
+        $this->processUpload($token, $file, isset($_GET['target']) ? (int) $_GET['target'] : null, (string) ($_GET['name'] ?? ''));
+    }
+
+    /** Größengrenzen (GEDCOM-Datei bzw. ZIP-Archiv); zu große Dateien werden gelöscht und mit 413 gemeldet */
+    private function checkSize(string $file): bool
+    {
         clearstatcache(true, $file);
         $isZip = $this->zipPath($file) !== null;
         if (filesize($file) > ($isZip ? self::MAX_ZIP_BYTES : self::MAX_IMPORT_BYTES)) {
             @unlink($file);
             $this->json(['error' => $isZip ? 'Das ZIP-Archiv ist zu groß (max. 4 GB).' : 'Die Datei ist zu groß (max. 200 MB).'], 413);
-            return;
+            return false;
         }
+        return true;
+    }
 
-        if (empty($_GET['final'])) {
-            $this->json(['received' => filesize($file)]); return;
-        }
+    /**
+     * Vollständig vorliegende Datei (uploadPath) importieren: mit $targetId erst die Dublettenprüfung
+     * (die Datei bleibt bis commitImport liegen), sonst sofort in einen neuen Baum namens $name.
+     */
+    private function processUpload(string $token, string $file, ?int $targetId, string $name): void
+    {
         self::longRunning();   // viele Mediendateien zu übernehmen kann dauern
 
         // Import in bestehenden Baum: erst Dubletten suchen
-        if (isset($_GET['target'])) {
-            $targetId = (int) $_GET['target'];
+        if ($targetId !== null) {
             $this->findOrFail($targetId);
             try {
                 $analysis = (new GedcomImporter($this->db))->analyze($this->readGedcom($file), $targetId);
@@ -280,7 +295,7 @@ class TreeController extends BaseController
             $this->json(['error' => $e->getMessage()], 422); return;
         }
 
-        $name = trim((string) ($_GET['name'] ?? '')) ?: 'Importierter Stammbaum';
+        $name = trim($name) ?: 'Importierter Stammbaum';
         $name = mb_substr($name, 0, 200);
 
         $this->db->beginTransaction();
@@ -357,6 +372,57 @@ class TreeController extends BaseController
         @unlink($file);
 
         $this->json(['tree' => $this->fetchTrees($targetId)[0], ...$result]);
+    }
+
+    /** Ordner für GEDCOM-Dateien, die per FTP o. Ä. auf den Webspace geladen wurden (wird nie ausgeliefert, siehe router.php) */
+    public static function importDir(): string
+    {
+        return dirname(__DIR__, 2) . '/data/import';
+    }
+
+    private const SERVER_FILE_PATTERN = '/^[^\/\\\\]+\.(ged|gedcom|zip|gdz)$/i';
+
+    /**
+     * GET /api/trees/import/server  –  GEDCOM-Dateien und ZIP-Archive im Ordner data/import/ der Installation.
+     * Legt den Ordner an, falls er fehlt – dann sieht man ihn im FTP-Programm.
+     */
+    public function serverFiles(): void
+    {
+        $dir = self::importDir();
+        if (!is_dir($dir)) @mkdir($dir, 0775, true);
+        $files = [];
+        foreach (is_dir($dir) ? (scandir($dir) ?: []) : [] as $f) {
+            $path = "$dir/$f";
+            if ($f[0] === '.' || !preg_match(self::SERVER_FILE_PATTERN, $f) || !is_file($path)) continue;
+            $files[] = ['name' => $f, 'size' => filesize($path), 'modified' => date('c', filemtime($path))];
+        }
+        usort($files, fn($a, $b) => strcmp($b['modified'], $a['modified']));
+        $this->json(['dir' => 'data/import', 'exists' => is_dir($dir), 'files' => $files]);
+    }
+
+    /**
+     * POST /api/trees/import/server  –  body: { file, name | target }
+     * Wie der letzte Teil eines Uploads, nur liegt die Datei schon in data/import/. Sie wird für den Import
+     * kopiert (bzw. verlinkt) und bleibt selbst liegen.
+     */
+    public function importServerFile(): void
+    {
+        $this->collectGarbage();
+        $data = $this->body();
+        $name = (string) ($data['file'] ?? '');
+        $src  = self::importDir() . '/' . $name;
+        // nur ein Dateiname aus dem Ordner selbst, kein Pfad
+        if (!preg_match(self::SERVER_FILE_PATTERN, $name) || $name[0] === '.' || !is_file($src)) {
+            $this->json(['error' => 'Die Datei wurde im Ordner data/import nicht gefunden.'], 404); return;
+        }
+        $token = bin2hex(random_bytes(16));
+        $file  = $this->uploadPath($token);
+        if (!@link($src, $file) && !@copy($src, $file)) {
+            $this->json(['error' => 'Die Datei konnte nicht gelesen werden – bitte die Zugriffsrechte prüfen.'], 500); return;
+        }
+        if (!$this->checkSize($file)) return;
+        $this->processUpload($token, $file, isset($data['target']) ? (int) $data['target'] : null,
+                             (string) ($data['name'] ?? '') ?: preg_replace('/\.(ged|gedcom|zip|gdz)$/i', '', $name));
     }
 
     /** Pfad der hochgeladenen Datei, wenn sie ein ZIP-Archiv ist (Quelle für Mediendateien), sonst null */

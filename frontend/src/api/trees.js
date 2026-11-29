@@ -60,6 +60,13 @@ export async function uploadGedcom(file, target, onProgress = () => {}, signal =
   }
 }
 
+/** GEDCOM-Dateien, die schon auf dem Webspace liegen (Ordner data/import): { dir, files: [{ name, size, modified }] } */
+export const fetchServerFiles = () => request('GET', '/trees/import/server')
+
+/** Datei aus data/import importieren – target wie bei uploadGedcom: { treeId } oder { name } */
+export const importServerFile = (file, target) =>
+  request('POST', '/trees/import/server', target.treeId ? { file, target: target.treeId } : { file, name: target.name ?? '' })
+
 /** Analysierte Datei mit den Dubletten-Entscheidungen ({ xref: personId | null }) importieren */
 export const commitGedcom = (upload, treeId, decisions) =>
   request('POST', '/trees/import/commit', { upload, target: treeId, decisions })

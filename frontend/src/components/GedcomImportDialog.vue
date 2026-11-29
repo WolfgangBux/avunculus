@@ -7,9 +7,9 @@ import Select from 'openvue/select'
 import SelectButton from 'openvue/selectbutton'
 import ProgressBar from 'openvue/progressbar'
 import Message from 'openvue/message'
-import { fetchTrees, uploadGedcom, commitGedcom } from '../api/trees.js'
+import { fetchTrees, uploadGedcom, commitGedcom, fetchServerFiles, importServerFile } from '../api/trees.js'
 import { sexClass, displayDate } from '../format.js'
-import { t } from '../i18n/index.js'
+import { t, locale } from '../i18n/index.js'
 import { useNotify } from '../composables/feedback.js'
 
 const visible = defineModel('visible', { type: Boolean, default: false })
@@ -33,6 +33,12 @@ const decisions = reactive({})      // xref → Personen-ID, 0 = neu anlegen
 const page      = ref(0)
 const result    = ref(null)
 const fileInput = ref(null)
+// Quelle: hochladen oder eine Datei, die schon auf dem Webspace liegt (per FTP nach data/import geladen)
+const source      = ref('upload')     // upload | server
+const serverDir   = ref('data/import')
+const serverFiles = ref(null)         // null = noch nicht geladen
+const serverFile  = ref(null)         // gewählter Dateiname
+const serverError = ref(false)
 
 const busy = computed(() => ['upload', 'analyze', 'import'].includes(phase.value))
 
@@ -45,9 +51,39 @@ watch(visible, async v => {
 
 function reset() {
   file.value = null; name.value = ''; mode.value = 'new'; phase.value = 'select'
+  source.value = 'upload'; serverFiles.value = null; serverFile.value = null; serverError.value = false
   uploaded.value = 0; error.value = ''; analysis.value = null; result.value = null; page.value = 0
   for (const k of Object.keys(decisions)) delete decisions[k]
 }
+
+const sourceOptions = computed(() => [
+  { value: 'upload', label: t('gedcom.sourceUpload') },
+  { value: 'server', label: t('gedcom.sourceServer') },
+])
+
+async function loadServerFiles() {
+  serverError.value = false
+  try {
+    const res = await fetchServerFiles()
+    serverDir.value   = res.dir
+    serverFiles.value = res.files
+    if (!res.files.some(f => f.name === serverFile.value)) serverFile.value = null
+  } catch {
+    serverFiles.value = []
+    serverError.value = true
+  }
+}
+watch(source, v => { error.value = ''; if (v === 'server') loadServerFiles() })
+
+const baseName = n => n.replace(/\.zip$/i, '').replace(/\.(ged|gedcom|gdz)$/i, '').replace(/[_]+/g, ' ').trim()
+function pickServer(f) {
+  // Baumname folgt der Datei, solange er nicht von Hand geändert wurde
+  if (!name.value || name.value === baseName(serverFile.value ?? '')) name.value = baseName(f.name)
+  serverFile.value = f.name
+  error.value = ''
+}
+const fileDate = iso => new Date(iso).toLocaleString(locale.value, { dateStyle: 'medium', timeStyle: 'short' })
+const hasFile  = computed(() => source.value === 'server' ? !!serverFile.value : !!file.value)
 
 const modeOptions = computed(() => [
   { value: 'new',      label: t('gedcom.modeNew') },
@@ -61,7 +97,7 @@ function pick(f) {
   if (!f) return
   file.value  = f
   error.value = ''
-  if (!name.value) name.value = f.name.replace(/\.zip$/i, '').replace(/\.(ged|gedcom|gdz)$/i, '').replace(/[_]+/g, ' ').trim()
+  if (!name.value) name.value = baseName(f.name)
 }
 
 function onDrop(e) {
@@ -81,21 +117,26 @@ const onProgress = next => p => {
 // Abbrechen geht beim Hochladen und während der Dublettenprüfung (die schreibt nichts).
 // Der Import selbst läuft auf dem Server in einem Rutsch – ein Abbruch im Browser hielte ihn nicht auf.
 let controller = null
-const canCancel = computed(() => phase.value === 'upload' || phase.value === 'analyze')
+const canCancel = computed(() => source.value === 'upload' && (phase.value === 'upload' || phase.value === 'analyze'))
 function cancelUpload() { controller?.abort() }
 
 async function start() {
-  if (!file.value) { error.value = t('gedcom.noFile'); return }
+  if (!hasFile.value) { error.value = t('gedcom.noFile'); return }
   if (mode.value === 'existing' && !targetId.value) { error.value = t('gedcom.noTarget'); return }
   error.value = ''
-  phase.value = 'upload'
+  const fromServer = source.value === 'server'
+  phase.value = fromServer ? (mode.value === 'new' ? 'import' : 'analyze') : 'upload'
   controller  = new AbortController()
+  // vom Webspace: nichts hochzuladen, der Server liest die Datei direkt
+  const load = target => fromServer
+    ? importServerFile(serverFile.value, target)
+    : uploadGedcom(file.value, target, onProgress(target.treeId ? 'analyze' : 'import'), controller.signal)
   try {
     if (mode.value === 'new') {
-      result.value = await uploadGedcom(file.value, { name: name.value.trim() || file.value.name }, onProgress('import'), controller.signal)
+      result.value = await load({ name: name.value.trim() || (fromServer ? baseName(serverFile.value) : file.value.name) })
       finish()
     } else {
-      analysis.value = await uploadGedcom(file.value, { treeId: targetId.value }, onProgress('analyze'), controller.signal)
+      analysis.value = await load({ treeId: targetId.value })
       for (const c of analysis.value.candidates) decisions[c.xref] = c.preselect ?? 0
       page.value  = 0
       phase.value = 'review'
@@ -192,7 +233,27 @@ function openTree() {
 
     <!-- 1. Datei und Ziel wählen -->
     <template v-if="phase === 'select'">
-      <div
+      <SelectButton v-model="source" :options="sourceOptions" option-label="label" option-value="value" :allow-empty="false"
+        class="import-source" />
+
+      <!-- Datei, die schon auf dem Webspace liegt -->
+      <div v-if="source === 'server'" class="server-files">
+        <p class="field-hint">{{ t('gedcom.serverHint', { dir: serverDir }) }}</p>
+        <p v-if="serverFiles === null" class="muted"><i class="pi pi-spin pi-spinner" /> {{ t('gedcom.serverLoading') }}</p>
+        <Message v-else-if="serverError" severity="error" class="import-msg">{{ t('gedcom.serverError') }}</Message>
+        <p v-else-if="!serverFiles.length" class="muted server-empty">{{ t('gedcom.serverEmpty', { dir: serverDir }) }}</p>
+        <div v-else class="server-file-list" role="radiogroup" :aria-label="t('gedcom.sourceServer')">
+          <label v-for="f in serverFiles" :key="f.name" :class="['server-file', { checked: serverFile === f.name }]">
+            <input type="radio" name="server-file" :value="f.name" :checked="serverFile === f.name" @change="pickServer(f)" />
+            <i :class="['pi', /\.(zip|gdz)$/i.test(f.name) ? 'pi-box' : 'pi-file']" />
+            <span class="server-file-name">{{ f.name }}</span>
+            <span class="muted server-file-meta">{{ formatSize(f.size) }} · {{ fileDate(f.modified) }}</span>
+          </label>
+        </div>
+        <Button :label="t('gedcom.serverRefresh')" icon="pi pi-refresh" text size="small" @click="serverFiles = null; loadServerFiles()" />
+      </div>
+
+      <div v-else
         :class="['drop-zone', { dragging, filled: file }]"
         role="button" tabindex="0"
         @click="fileInput.click()" @keydown.enter="fileInput.click()"
@@ -342,7 +403,7 @@ function openTree() {
       <template v-if="phase === 'select'">
         <Button :label="t('action.cancel')" severity="secondary" outlined @click="visible = false" />
         <Button :label="mode === 'new' ? t('gedcom.start') : t('gedcom.analyze')" :icon="mode === 'new' ? 'pi pi-upload' : 'pi pi-search'"
-          :disabled="!file" @click="start" />
+          :disabled="!hasFile" @click="start" />
       </template>
       <template v-else-if="phase === 'review'">
         <Button :label="t('action.cancel')" severity="secondary" outlined @click="visible = false" />
@@ -358,3 +419,19 @@ function openTree() {
     </template>
   </Dialog>
 </template>
+
+<style scoped>
+.import-source { margin-bottom: .9rem; }
+.server-files { display: flex; flex-direction: column; gap: .5rem; align-items: flex-start; }
+.server-files .field-hint, .server-empty { margin: 0; }
+.server-file-list { display: flex; flex-direction: column; gap: .3rem; width: 100%; max-height: 15rem; overflow-y: auto; }
+.server-file {
+  display: flex; align-items: center; gap: .55rem; cursor: pointer;
+  padding: .45rem .65rem; border: 1px solid var(--color-border); border-radius: 8px;
+}
+.server-file.checked { border-color: var(--color-primary); background: var(--color-surface-alt); }
+.server-file input { accent-color: var(--color-primary); margin: 0; }
+.server-file-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
+.server-file-meta { font-size: .8rem; white-space: nowrap; }
+@media (max-width: 600px) { .server-file { flex-wrap: wrap; } .server-file-meta { flex-basis: 100%; padding-left: 1.6rem; } }
+</style>
