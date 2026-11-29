@@ -36,7 +36,7 @@ final class GedcomImporter
 
     private const NAME_TYPE_MAP = [
         'BIRTH' => 'BIRTH', 'MAIDEN' => 'BIRTH', 'MARRIED' => 'MARRIED', 'AKA' => 'AKA',
-        'IMMIGRANT' => 'IMMIGRANT', 'PROFESSIONAL' => 'PROFESSIONAL',
+        'IMMIGRANT' => 'IMMIGRANT', 'PROFESSIONAL' => 'PROFESSIONAL', 'FORMAL' => 'FORMAL', 'RELIGIOUS' => 'RELIGIOUS',
     ];
 
     /** Familienereignisse, die übernommen werden (siehe FamilyController::EVENT_TYPES) */
@@ -1493,7 +1493,7 @@ final class GedcomImporter
         if ($value === '' || strtoupper($value) === 'Y') $value = null;   // „1 BIRT Y“ = Ereignis fand statt
         return [
             self::cut($value, 65000),
-            self::cut($this->value($this->child($c, 'TYPE')), 120),
+            self::cut($this->eventType($c, $value), 120),
             self::cut($this->value($this->child($c, 'AGE')), 30),
             self::cut($this->value($this->child($c, 'CAUS')), 250),
             self::cut($this->value($this->child($c, 'AGNC')), 250),
@@ -1542,7 +1542,7 @@ final class GedcomImporter
         if ($value === '' || strtoupper($value) === 'Y') $value = null;
         return [
             self::cut($value, 65000),
-            self::cut($this->value($this->child($c, 'TYPE')), 120),
+            self::cut($this->eventType($c, $value), 120),
             self::cut($this->value($this->child($this->child($c, 'HUSB'), 'AGE')), 30),
             self::cut($this->value($this->child($this->child($c, 'WIFE'), 'AGE')), 30),
             self::cut($this->value($this->child($c, 'CAUS')), 250),
@@ -1553,10 +1553,26 @@ final class GedcomImporter
         ];
     }
 
+    /** Art (TYPE) eines Ereignisses – entfällt, wenn sie nur den Wert wiederholt (GEDCOM 7 verlangt TYPE bei EVEN, FACT, IDNO) */
+    private function eventType(array $c, ?string $value): string
+    {
+        $type = $this->value($this->child($c, 'TYPE'));
+        return $value !== null && $type === trim(strtok($value, "\n")) ? '' : $type;
+    }
+
     /** Datum eines Ereignisknotens, normalisiert; ungültige Angaben werden gezählt */
     private function eventDate(array $event): ?string
     {
         $date = $this->value($this->child($event, 'DATE'));
+        // GEDCOM 7: Wortlaut zum Datum (PHRASE) – wie in 5.5.1 als „INT … (…)“ bzw. Freitext in Klammern
+        $phrase = $this->value($this->child($this->child($event, 'DATE'), 'PHRASE'));
+        if ($phrase !== '') {
+            $date = match (true) {
+                $date === ''                                                   => "($phrase)",
+                (bool) preg_match('/^(ABT|EST|CAL|BEF|AFT|BET|FROM|TO)\b/i', $date) => "$date ($phrase)",
+                default                                                        => "INT $date ($phrase)",
+            };
+        }
         if ($date === '') return null;
         $date = GedcomDate::repair($date);   // „20 6 1879“ → „20 JUN 1879“
         if (!GedcomDate::isValid($date)) $this->stats['invalid_dates']++;
@@ -1687,6 +1703,8 @@ final class GedcomImporter
 
         $sub  = fn(string $tag) => ($x = $this->value($this->child($n, $tag))) !== '' ? $x : null;
         $type = strtoupper($this->value($this->child($n, 'TYPE')));
+        // GEDCOM 7: „TYPE OTHER / PHRASE Formal“ (so schreibt der Export FORMAL und RELIGIOUS)
+        if ($type === 'OTHER') $type = strtoupper($this->value($this->child($this->child($n, 'TYPE'), 'PHRASE')));
 
         return [
             'type' => self::EXTRA_NAME_TAGS[$n['tag']] ?? self::NAME_TYPE_MAP[$type] ?? 'BIRTH',

@@ -2,8 +2,12 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/GedcomDate.php';
+require_once __DIR__ . '/GedcomTags.php';
+require_once __DIR__ . '/MediaStore.php';
+
 /**
- * Stammbaum als GEDCOM 5.5.1 (UTF-8) ausgeben.
+ * Stammbaum als GEDCOM 5.5.1 oder 7.0 (UTF-8) ausgeben.
  *
  * Personen und Familien werden in Blöcken gelesen, damit auch sehr große Bäume
  * (> 50 000 Personen) mit wenig Speicher auskommen. Die Ausgabe geht Zeile für
@@ -18,6 +22,11 @@ declare(strict_types=1);
  *   *_citations                         → SOUR-Verweise mit PAGE, DATA.TEXT, WWW, OBJE
  *   places (Koordinaten, GOV)           → PLAC.MAP.LATI/LONG, PLAC._GOV (GEDCOM-L)
  *   media + *_media                     → OBJE-Datensätze (FILE media/…) und OBJE-Verweise (_PRIM Y = Hauptbild)
+ *
+ * GEDCOM 7.0 (version('7.0')): Beteiligte als ASSO + ROLE (+ PHRASE) auch unter Ereignissen, Aufzählungen
+ * groß (PEDI, RESN, MEDI, NAME.TYPE), keine CONC-Zeilen, FILE als URI mit Medientyp (FORM image/jpeg),
+ * Ausschnitte als CROP, Quellenangaben ohne Quelle an @VOID@, Datumsangaben außerhalb der 7er-Grammatik
+ * als PHRASE, EVEN/FACT/IDNO immer mit TYPE.
  */
 final class GedcomExporter
 {
@@ -29,6 +38,11 @@ final class GedcomExporter
 
     /** @var callable(string): void */
     private $out;
+
+    /** GEDCOM 7.0 statt 5.5.1 */
+    private bool $v7 = false;
+    /** @var array<int, ?array{0: int, 1: int}> Bildgröße (gedreht wie angezeigt) je Medium, für CROP */
+    private array $mediaSize = [];
 
     private array $stats = ['persons' => 0, 'families' => 0, 'sources' => 0, 'repositories' => 0, 'media' => 0];
 
@@ -44,6 +58,13 @@ final class GedcomExporter
     public function __construct(private readonly PDO $db, private readonly int $treeId, callable $out)
     {
         $this->out = $out;
+    }
+
+    /** '5.5.1' (Standard) oder '7.0' */
+    public function version(string $version): static
+    {
+        $this->v7 = $version === '7.0';
+        return $this;
     }
 
     /** Nur einen Teil des Baums ausgeben (siehe Relatives) */
@@ -80,16 +101,23 @@ final class GedcomExporter
     private function header(string $treeName): void
     {
         $this->line(0, 'HEAD');
+        if ($this->v7) {
+            // 7.0: GEDC zuerst, ohne FORM, CHAR (immer UTF-8) und FILE
+            $this->line(1, 'GEDC');
+            $this->line(2, 'VERS', '7.0');
+        }
         $this->line(1, 'SOUR', 'AVUNCULUS');
         $this->line(2, 'NAME', 'Avunculus');
         $this->line(1, 'DATE', strtoupper(date('j M Y')));
         $this->line(2, 'TIME', date('H:i:s'));
         $this->line(1, 'SUBM', '@U1@');
-        $this->line(1, 'FILE', self::fileName($treeName));
-        $this->line(1, 'GEDC');
-        $this->line(2, 'VERS', '5.5.1');
-        $this->line(2, 'FORM', 'LINEAGE-LINKED');
-        $this->line(1, 'CHAR', 'UTF-8');
+        if (!$this->v7) {
+            $this->line(1, 'FILE', self::fileName($treeName));
+            $this->line(1, 'GEDC');
+            $this->line(2, 'VERS', '5.5.1');
+            $this->line(2, 'FORM', 'LINEAGE-LINKED');
+            $this->line(1, 'CHAR', 'UTF-8');
+        }
         $this->line(0, 'SUBM', null, '@U1@');
         $this->line(1, 'NAME', 'Avunculus');
     }
@@ -134,7 +162,7 @@ final class GedcomExporter
             $members = $this->group("SELECT person_id, family_id, role, pedigree FROM family_members
                                      WHERE person_id IN ($in) ORDER BY person_id, id", 'person_id');
             $pAssos  = $this->group("SELECT * FROM person_associations WHERE person_id IN ($in) ORDER BY person_id, sort_order, id", 'person_id');
-            $pMedia  = $this->group("SELECT person_id, media_id, is_primary FROM person_media
+            $pMedia  = $this->group("SELECT person_id, media_id, is_primary, crop_left, crop_top, crop_width, crop_height FROM person_media
                                      WHERE person_id IN ($in) ORDER BY person_id, sort_order, id", 'person_id');
             $evMedia = $this->group("SELECT event_id, media_id FROM event_media WHERE event_id IN ($evIds) ORDER BY event_id, sort_order, id", 'event_id');
             $this->loadCitationMedia('event_citation_media', $evCits);
@@ -146,14 +174,14 @@ final class GedcomExporter
                 $this->line(0, 'INDI', null, "@I$id@");
                 foreach ($names[$id] ?? [] as $n) $this->name($n);
                 if ($p['sex'] !== 'U') $this->line(1, 'SEX', $p['sex']);
-                if ($p['restriction']) $this->line(1, 'RESN', strtolower($p['restriction']));
+                if ($p['restriction']) $this->line(1, 'RESN', $this->v7 ? strtoupper($p['restriction']) : strtolower($p['restriction']));
 
                 foreach ($events[$id] ?? [] as $e) {
                     $this->event(1, $e, [
-                        'AGE' => $e['age'],
+                        'AGE' => $this->age($e['age']),
                     ]);
                     foreach ($assos[$e['id']] ?? [] as $a) {
-                        if ($this->hasPerson($a['person_id'])) $this->association(2, '_ASSO', $a['person_id'], $a);
+                        if ($this->hasPerson($a['person_id'])) $this->association(2, $this->v7 ? 'ASSO' : '_ASSO', $a['person_id'], $a);
                     }
                     foreach ($evCits[$e['id']] ?? [] as $c) $this->citation(2, $c, 'event_citation_media');
                     $this->mediaRefs(2, $evMedia[$e['id']] ?? []);
@@ -162,7 +190,7 @@ final class GedcomExporter
                 foreach ($members[$id] ?? [] as $m) {
                     if ($m['role'] === 'CHIL' && $this->hasFamily($m['family_id'])) {
                         $this->line(1, 'FAMC', "@F{$m['family_id']}@");
-                        if ($m['pedigree']) $this->line(2, 'PEDI', strtolower($m['pedigree']));
+                        if ($m['pedigree']) $this->line(2, 'PEDI', $this->v7 ? strtoupper($m['pedigree']) : strtolower($m['pedigree']));
                     }
                 }
                 foreach ($members[$id] ?? [] as $m) {
@@ -190,7 +218,17 @@ final class GedcomExporter
         ], fn($v) => $v !== null && $v !== '')));
 
         $this->line(1, 'NAME', $value !== '' ? $value : '//');
-        if ($n['name_type'] && $n['name_type'] !== 'BIRTH') $this->line(2, 'TYPE', strtolower($n['name_type']));
+        if ($n['name_type'] && $n['name_type'] !== 'BIRTH') {
+            if (!$this->v7) {
+                $this->line(2, 'TYPE', strtolower($n['name_type']));
+            } elseif (in_array($n['name_type'], ['AKA', 'IMMIGRANT', 'MAIDEN', 'MARRIED', 'PROFESSIONAL'], true)) {
+                $this->line(2, 'TYPE', $n['name_type']);
+            } else {
+                // FORMAL, RELIGIOUS gibt es in 7.0 nicht als Aufzählung
+                $this->line(2, 'TYPE', 'OTHER');
+                $this->line(3, 'PHRASE', ucfirst(strtolower($n['name_type'])));
+            }
+        }
         foreach (['NPFX' => 'name_prefix', 'GIVN' => 'given_name', 'NICK' => 'nickname',
                   'SPFX' => 'surname_prefix', 'SURN' => 'surname', 'NSFX' => 'name_suffix'] as $tag => $col) {
             if (($n[$col] ?? '') !== '') $this->line(2, $tag, $n[$col]);
@@ -248,11 +286,11 @@ final class GedcomExporter
                     foreach (['HUSB' => 'husb_age', 'WIFE' => 'wife_age'] as $tag => $col) {
                         if (($e[$col] ?? '') !== '') {
                             $this->line(2, $tag);
-                            $this->line(3, 'AGE', $e[$col]);
+                            $this->line(3, 'AGE', $this->age($e[$col]));
                         }
                     }
                     foreach ($evAssos[$e['id']] ?? [] as $a) {
-                        if ($this->hasPerson($a['person_id'])) $this->association(2, '_ASSO', $a['person_id'], $a);
+                        if ($this->hasPerson($a['person_id'])) $this->association(2, $this->v7 ? 'ASSO' : '_ASSO', $a['person_id'], $a);
                     }
                     foreach ($evCits[$e['id']] ?? [] as $c) $this->citation(2, $c, 'family_event_citation_media');
                     $this->mediaRefs(2, $evMedia[$e['id']] ?? []);
@@ -285,12 +323,13 @@ final class GedcomExporter
             $this->text(1, 'TEXT', $s['source_text']);
             if ($s['repository_id'] || $s['call_number']) {
                 // ohne Archiv: leerer REPO-Verweis, damit die Signatur nicht verloren geht
-                $this->line(1, 'REPO', $s['repository_id'] ? "@R{$s['repository_id']}@" : null);
+                $this->line(1, 'REPO', $s['repository_id'] ? "@R{$s['repository_id']}@" : ($this->v7 ? '@VOID@' : null));
+                $medi = $this->v7 ? strtoupper((string) $s['media_type']) : strtolower((string) $s['media_type']);
                 if ($s['call_number']) {
                     $this->line(2, 'CALN', $s['call_number']);
-                    if ($s['media_type']) $this->line(3, 'MEDI', strtolower($s['media_type']));
-                } elseif ($s['media_type']) {
-                    $this->line(2, 'MEDI', strtolower($s['media_type']));
+                    if ($s['media_type']) $this->line(3, 'MEDI', $medi);
+                } elseif ($s['media_type'] && !$this->v7) {
+                    $this->line(2, 'MEDI', $medi);   // 7.0: MEDI nur unter CALN
                 }
             }
             $this->mediaRefs(1, $sMedia[$s['id']] ?? []);
@@ -331,12 +370,18 @@ final class GedcomExporter
         }
     }
 
-    /** Verknüpfte Person: ROLE-Kennung bzw. Freitext als RELA, ggf. mit Notiz */
+    /** Verknüpfte Person: 5.5.1 ROLE-Kennung bzw. Freitext als RELA, 7.0 ROLE (+ PHRASE); ggf. mit Notiz */
     private function association(int $level, string $tag, int|string $personId, array $a): void
     {
         $this->line($level, $tag, "@I$personId@");
-        $rela = $a['role'] && $a['role'] !== 'OTHER' ? $a['role'] : ($a['role_phrase'] ?: $a['role']);
-        if ($rela) $this->line($level + 1, 'RELA', $rela);
+        if ($this->v7) {
+            $role = in_array($a['role'], GedcomTags::ASSO_ROLES, true) ? $a['role'] : 'OTHER';
+            $this->line($level + 1, 'ROLE', $role);
+            if ($role === 'OTHER' && ($a['role_phrase'] ?? '') !== '') $this->line($level + 2, 'PHRASE', $a['role_phrase']);
+        } else {
+            $rela = $a['role'] && $a['role'] !== 'OTHER' ? $a['role'] : ($a['role_phrase'] ?: $a['role']);
+            if ($rela) $this->line($level + 1, 'RELA', $rela);
+        }
         $this->text($level + 1, 'NOTE', $a['notes'] ?? null);
     }
 
@@ -351,8 +396,14 @@ final class GedcomExporter
             if ($this->onlyPersons !== null && !isset($this->usedMedia[(int) $m['id']])) continue;
             $this->usedMedia[(int) $m['id']] = true;
             $this->line(0, 'OBJE', null, "@M{$m['id']}@");
-            $this->line(1, 'FILE', self::mediaPath($m));
-            $this->line(2, 'FORM', pathinfo($m['file_name'], PATHINFO_EXTENSION));
+            if ($this->v7) {
+                // FILE ist in 7.0 eine URI (Leerzeichen, Umlaute kodiert), FORM der Medientyp
+                $this->line(1, 'FILE', implode('/', array_map('rawurlencode', explode('/', self::mediaPath($m)))));
+                $this->line(2, 'FORM', $m['mime_type'] ?: 'application/octet-stream');
+            } else {
+                $this->line(1, 'FILE', self::mediaPath($m));
+                $this->line(2, 'FORM', pathinfo($m['file_name'], PATHINFO_EXTENSION));
+            }
             if ($m['title']) $this->line(2, 'TITL', $m['title']);
             if ($m['media_date']) $this->line(1, '_DATE', $m['media_date']);
             $this->text(1, 'NOTE', $m['notes']);
@@ -360,14 +411,43 @@ final class GedcomExporter
         }
     }
 
-    /** Verweise auf Medien; das Hauptbild einer Person mit _PRIM Y (verbreitete Erweiterung) */
+    /** Verweise auf Medien; das Hauptbild einer Person mit _PRIM Y (verbreitete Erweiterung), in 7.0 mit CROP */
     private function mediaRefs(int $level, array $links): void
     {
         foreach ($links as $l) {
             $this->usedMedia[(int) $l['media_id']] = true;
             $this->line($level, 'OBJE', "@M{$l['media_id']}@");
+            if ($this->v7) $this->crop($level + 1, $l);
             if (!empty($l['is_primary'])) $this->line($level + 1, '_PRIM', 'Y');
         }
+    }
+
+    /** GEDCOM 7 CROP: Ausschnitt in Pixeln des Bilds (gespeichert als Anteile, siehe person_media) */
+    private function crop(int $level, array $l): void
+    {
+        if (!isset($l['crop_width']) || $l['crop_width'] === null) return;
+        $id = (int) $l['media_id'];
+        if (!array_key_exists($id, $this->mediaSize)) {
+            $stmt = $this->db->prepare('SELECT file_name, mime_type, width, height FROM media WHERE id = ?');
+            $stmt->execute([$id]);
+            $m = $stmt->fetch();
+            $this->mediaSize[$id] = $m && $m['width'] && $m['height']
+                ? MediaStore::orientedSize(MediaStore::path($this->treeId, $m['file_name']), $m['mime_type'], (int) $m['width'], (int) $m['height'])
+                : null;
+        }
+        if (!($size = $this->mediaSize[$id])) return;
+        [$w, $h] = $size;
+        $this->line($level, 'CROP');
+        $this->line($level + 1, 'TOP',    (string) (int) round((float) $l['crop_top'] * $h));
+        $this->line($level + 1, 'LEFT',   (string) (int) round((float) $l['crop_left'] * $w));
+        $this->line($level + 1, 'HEIGHT', (string) max(1, (int) round((float) $l['crop_height'] * $h)));
+        $this->line($level + 1, 'WIDTH',  (string) max(1, (int) round((float) $l['crop_width'] * $w)));
+    }
+
+    /** Alter: 7.0 verlangt Einheiten („42y“), eine bloße Zahl gilt als Jahre */
+    private function age(?string $age): ?string
+    {
+        return $this->v7 && $age !== null && preg_match('/^\s*\d+\s*$/', $age) ? trim($age) . 'y' : $age;
     }
 
     // ── Bausteine ─────────────────────────────────────────
@@ -384,9 +464,14 @@ final class GedcomExporter
 
         $this->text($level, $e['event_type'], $value);
         $sub = $level + 1;
-        if ($e['event_descriptor']) $this->line($sub, 'TYPE', $e['event_descriptor']);
+        if ($e['event_descriptor']) {
+            $this->line($sub, 'TYPE', $e['event_descriptor']);
+        } elseif ($this->v7 && in_array($e['event_type'], ['EVEN', 'FACT', 'IDNO'], true)) {
+            // 7.0: TYPE ist hier Pflicht
+            $this->line($sub, 'TYPE', trim(strtok((string) $value, "\n")) ?: 'Other');
+        }
         if ($e['event_date']) {
-            $this->line($sub, 'DATE', $e['event_date']);
+            $this->date($sub, $e['event_date']);
             if ($e['event_time'] ?? null) $this->line($sub + 1, 'TIME', $e['event_time']);
         }
         if ($e['event_place'])      $this->place($sub, $e);
@@ -395,6 +480,28 @@ final class GedcomExporter
         if ($e['agency'])           $this->line($sub, 'AGNC', $e['agency']);
         if ($e['religion'] ?? null) $this->line($sub, 'RELI', $e['religion']);
         $this->text($sub, 'NOTE', $e['notes']);
+    }
+
+    /**
+     * Datum; in 7.0 gibt es kein INT, keinen Freitext in Klammern und keine Kalender-Kennung @#D…@ mehr:
+     * „INT 1800 (um Ostern)“ → DATE 1800 + PHRASE, sonst Ungültiges als leeres DATE mit PHRASE.
+     */
+    private function date(int $level, string $date): void
+    {
+        // Kalender in der Schreibweise von 7.0 („JULIAN 1 JAN 1700“, so übernimmt sie der Import) bzw. 5.5.1 (@#DJULIAN@)
+        $cal7 = '/^(JULIAN|HEBREW|FRENCH_R|GREGORIAN)\s+/i';
+        if (!$this->v7 && preg_match($cal7, $date, $m)) {
+            $esc  = ['JULIAN' => '@#DJULIAN@ ', 'HEBREW' => '@#DHEBREW@ ', 'FRENCH_R' => '@#DFRENCH R@ ', 'GREGORIAN' => ''][strtoupper($m[1])];
+            $date = $esc . substr($date, strlen($m[0]));
+        }
+        if (!$this->v7 || GedcomDate::isValid($date) || preg_match($cal7, $date)) { $this->line($level, 'DATE', $date); return; }
+        $d = preg_replace('/@#D(JULIAN|HEBREW|FRENCH R)@\s*/i', '', trim($date), -1, $calendar);
+        $d = preg_replace('/@#D[A-Z ]+@\s*/', '', $d);
+        $phrase = null;
+        if (preg_match('/^INT (.+?)\s*\((.*)\)$/i', $d, $m)) { $d = $m[1]; $phrase = $m[2]; }
+        if ($calendar || !GedcomDate::isValid($d)) { $this->line($level, 'DATE'); $phrase = $date; }
+        else $this->line($level, 'DATE', $d);
+        if ($phrase !== null && trim($phrase) !== '') $this->line($level + 1, 'PHRASE', $phrase);
     }
 
     /** Ort mit Koordinaten (MAP) und GOV-Kennung (_GOV, GEDCOM-L), soweit unter „Orte“ erfasst */
@@ -437,13 +544,22 @@ final class GedcomExporter
                 $this->line($sub, 'DATA');
                 $this->text($sub + 1, 'TEXT', $c['transcription']);
             }
+        } elseif ($this->v7) {
+            // 7.0: SOUR muss auf eine Quelle zeigen – ohne Quelle @VOID@ mit Fundstelle und Abschrift
+            $this->line($level, 'SOUR', '@VOID@');
+            if ($c['page']) $this->line($sub, 'PAGE', $c['page']);
+            if ($c['transcription']) {
+                $this->line($sub, 'DATA');
+                $this->text($sub + 1, 'TEXT', $c['transcription']);
+            }
         } elseif ($c['transcription'] || $c['page'] || $c['url']) {
             $this->text($level, 'SOUR', $c['transcription'] ?: ($c['page'] ?: $c['url']));
             if ($c['page'] && $c['transcription']) $this->line($sub, 'PAGE', $c['page']);
         } else {
             $this->line($level, 'SOUR');   // nur Medien
         }
-        if ($c['url']) $this->line($sub, 'WWW', $c['url']);
+        // 7.0 kennt WWW an Quellenangaben nicht; _LINK ist eine verbreitete Erweiterung (liest auch der Import)
+        if ($c['url']) $this->line($sub, $this->v7 ? '_LINK' : 'WWW', $c['url']);
         if (isset($c['quality']) && $c['quality'] !== null) $this->line($sub, 'QUAY', (string) $c['quality']);
         $this->mediaRefs($sub, $media);
     }
@@ -480,10 +596,11 @@ final class GedcomExporter
     private function line(int $level, string $tag, ?string $value = null, ?string $xref = null): void
     {
         $value = $value === null ? '' : str_replace(["\r", "\n"], ' ', $value);
-        // nur ein führendes „@“ verdoppeln (wie GEDCOM 7); Verweise (@I1@) bleiben unverändert –
-        // „@“ mitten im Text (E-Mail) lesen fast alle Programme wörtlich
-        if (str_starts_with($value, '@') && !preg_match('/^@[A-Z]\d+@$/', $value)) $value = '@' . $value;
-        $chunks = self::split($value);
+        // nur ein führendes „@“ verdoppeln (wie GEDCOM 7); Verweise (@I1@, @VOID@) und Kalender-Kennungen (@#DJULIAN@)
+        // bleiben unverändert – „@“ mitten im Text (E-Mail) lesen fast alle Programme wörtlich
+        if (str_starts_with($value, '@') && !str_starts_with($value, '@#') && !preg_match('/^@([A-Z]\d+|VOID)@$/', $value)) $value = '@' . $value;
+        // 7.0 kennt kein CONC: Zeilen beliebig lang
+        $chunks = $this->v7 ? [$value] : self::split($value);
         ($this->out)($level . ($xref ? " $xref" : '') . " $tag" . ($chunks[0] !== '' ? " $chunks[0]" : '') . "\r\n");
         // CONC gehört zum Element selbst – bei einer CONT-Zeile also auf deren Ebene
         $concLevel = $tag === 'CONT' ? $level : $level + 1;

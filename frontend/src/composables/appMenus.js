@@ -3,7 +3,7 @@ import { t, locale, setLocale, availableLocales } from '../i18n/index.js'
 import { isAdmin, canEdit, appVersion } from '../auth.js'
 import { updateStatus, updateAvailable, showUpdate } from './updates.js'
 import { currentTreeId } from '../trees.js'
-import { gedcomExportUrl } from '../api/trees.js'
+import { showGedcomExport } from './gedcomExport.js'
 import { openChangeLog } from './changeLog.js'
 import { showChecks } from './checks.js'
 import { openReports } from './reports.js'
@@ -11,7 +11,7 @@ import { openReports } from './reports.js'
 /**
  * Baum-Menü (Knopf mit dem Namen des geöffneten Baums). Alle: Öffnen; Bearbeiter: + Export;
  * Admin: + Neu, Import, Verwandten-Baum, öffentliche Freigabe des geöffneten Baums.
- *   currentTree:   Ref des geöffneten Baums (Medienanzahl für „Export mit Medien“)
+ *   currentTree:   Ref des geöffneten Baums
  *   relativesFrom: Getter der Person, aus deren Verwandten ein neuer Baum werden kann (oder null)
  *   on:            { open, new, import, relativesTree(person), togglePublic }
  */
@@ -22,9 +22,7 @@ export function useTreeMenu({ currentTree, relativesFrom, on }) {
     { separator: true, visible: canEdit.value },
     { label: t('file.importGedcom'), icon: 'pi pi-upload',      visible: isAdmin.value, command: on.import },
     { label: t('file.exportGedcom'), icon: 'pi pi-download',    visible: canEdit.value, disabled: !currentTreeId.value,
-      command: () => exportGedcom() },
-    { label: t('file.exportGedcomMedia'), icon: 'pi pi-images', visible: canEdit.value, disabled: !currentTree.value?.media_count,
-      command: () => exportGedcom({ media: true }) },
+      command: () => { showGedcomExport.value = true } },
     { separator: true, visible: isAdmin.value },
     { label: t(currentTree.value?.is_public ? 'privacy.makePrivate' : 'privacy.makePublic'),
       icon: currentTree.value?.is_public ? 'pi pi-lock' : 'pi pi-globe',
@@ -32,16 +30,6 @@ export function useTreeMenu({ currentTree, relativesFrom, on }) {
     { label: t('relativesTree.menu'), icon: 'pi pi-sitemap', visible: isAdmin.value,
       disabled: !relativesFrom()?.id, command: () => on.relativesTree(relativesFrom()) },
   ])
-}
-
-// Der Server liefert die Datei als Anhang – der Browser lädt sie herunter, ohne die Seite zu verlassen
-function exportGedcom({ media = false } = {}) {
-  const a = document.createElement('a')
-  a.href = gedcomExportUrl(currentTreeId.value) + (media ? '?media=1' : '')
-  a.download = ''
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
 }
 
 /** Benutzermenü (angemeldet) mit der Sprachwahl.  on: { password, users, settings, logout } */

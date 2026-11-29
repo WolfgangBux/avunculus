@@ -63,13 +63,15 @@ class TreeController extends BaseController
         http_response_code(204);
     }
 
-    // GET /api/trees/{id}/export[?media=1]  –  GEDCOM 5.5.1 (UTF-8) als Download, mit media=1 als ZIP samt Mediendateien
+    // GET /api/trees/{id}/export[?version=7.0][&media=1]  –  GEDCOM 5.5.1 bzw. 7.0 (UTF-8) als Download,
+    // mit media=1 als ZIP samt Mediendateien (bei 7.0 als GEDZIP, .gdz)
     public function export(int $id): void
     {
         $this->findOrFail($id);
-        $tree = $this->fetchTrees($id)[0];
+        $tree    = $this->fetchTrees($id)[0];
+        $version = ($_GET['version'] ?? '') === '7.0' ? '7.0' : '5.5.1';
         self::longRunning();
-        if (!empty($_GET['media'])) { $this->exportZip($id, $tree['name']); return; }
+        if (!empty($_GET['media'])) { $this->exportZip($id, $tree['name'], $version); return; }
 
         $file = GedcomExporter::fileName($tree['name']);
         $ascii = preg_replace('/[^A-Za-z0-9 ._-]/', '_', $file);
@@ -83,7 +85,7 @@ class TreeController extends BaseController
             $buffer .= $line;
             if (strlen($buffer) > 65536) { echo $buffer; $buffer = ''; }
         };
-        (new GedcomExporter($this->db, $id, $out))->run($tree['name']);
+        (new GedcomExporter($this->db, $id, $out))->version($version)->run($tree['name']);
         echo $buffer;
     }
 
@@ -172,15 +174,15 @@ class TreeController extends BaseController
         return (bool) $stmt->fetchColumn();
     }
 
-    /** GEDZIP-ähnliches Archiv: gedcom.ged und die Mediendateien unter media/ (wie FILE in der GEDCOM-Datei) */
-    private function exportZip(int $id, string $treeName): void
+    /** GEDZIP-Archiv (bei 5.5.1 ein ZIP gleichen Aufbaus): gedcom.ged und die Mediendateien unter media/ (wie FILE in der GEDCOM-Datei) */
+    private function exportZip(int $id, string $treeName, string $version): void
     {
         $ged = tempnam(sys_get_temp_dir(), 'avunculus-export-');
         $zipFile = $ged . '.zip';
         try {
             $fh = fopen($ged, 'wb');
             fwrite($fh, "\u{FEFF}");
-            (new GedcomExporter($this->db, $id, fn(string $line) => fwrite($fh, $line)))->run($treeName);
+            (new GedcomExporter($this->db, $id, fn(string $line) => fwrite($fh, $line)))->version($version)->run($treeName);
             fclose($fh);
 
             $zip = new ZipArchive();
@@ -202,7 +204,7 @@ class TreeController extends BaseController
             }
             $zip->close();
 
-            $file  = GedcomExporter::fileName($treeName, 'zip');
+            $file  = GedcomExporter::fileName($treeName, $version === '7.0' ? 'gdz' : 'zip');
             $ascii = preg_replace('/[^A-Za-z0-9 ._-]/', '_', $file);
             header('Content-Type: application/zip');
             header('Content-Length: ' . filesize($zipFile));

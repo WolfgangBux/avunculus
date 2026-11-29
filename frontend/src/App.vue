@@ -40,6 +40,7 @@ import UserAdminDialog from './components/UserAdminDialog.vue'
 import ChangeLogDialog from './components/ChangeLogDialog.vue'
 import MediaLightbox from './components/MediaLightbox.vue'
 import CheckDialog from './components/CheckDialog.vue'
+import GedcomExportDialog from './components/GedcomExportDialog.vue'
 import RelationshipDialog from './components/RelationshipDialog.vue'
 import ReportDialog from './components/ReportDialog.vue'
 import GlobalSearch from './components/GlobalSearch.vue'
@@ -57,7 +58,7 @@ import { moduleViews, loadModules } from './modules.js'
 
 export default defineComponent({
   components: { PersonForm, PersonList, SourceForm, SourceList, FamilyModal, FamilyList, FamilyEditor, RepositoryList, RepositoryForm, PlaceList, PlaceForm, MediaList, MediaForm, StatisticsView, RelativesTreeDialog, TreeView, Toast, ConfirmDialog,
-                Menu, TieredMenu, TreeOpenDialog, TreeNewDialog, GedcomImportDialog, LoginDialog, PasswordDialog, UserAdminDialog, ChangeLogDialog, MediaLightbox, CheckDialog, RelationshipDialog, ReportDialog, GlobalSearch, UpdateDialog, SettingsDialog },
+                Menu, TieredMenu, TreeOpenDialog, TreeNewDialog, GedcomImportDialog, LoginDialog, PasswordDialog, UserAdminDialog, ChangeLogDialog, MediaLightbox, CheckDialog, GedcomExportDialog, RelationshipDialog, ReportDialog, GlobalSearch, UpdateDialog, SettingsDialog },
 
   setup() {
     const view = ref('tree')
@@ -758,6 +759,7 @@ export default defineComponent({
 <ChangeLogDialog v-if="canEdit" />
 <MediaLightbox />
 <CheckDialog v-if="canEdit" />
+<GedcomExportDialog v-if="canEdit" :tree="currentTree" />
 <RelationshipDialog />
 <ReportDialog />
 <UpdateDialog v-if="isAdmin" />
