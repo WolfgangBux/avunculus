@@ -6,6 +6,15 @@ class SourceController extends TreeScopedController
 {
     private const MAX_EVENTS = 300;
 
+    /** Pfarrei: ein vorhandener Ort (Orte gelten für alle Stammbäume) */
+    private function placeOrNull(int $id): ?int
+    {
+        if ($id <= 0) return null;
+        $stmt = $this->db->prepare('SELECT 1 FROM places WHERE id = ?');
+        $stmt->execute([$id]);
+        return $stmt->fetchColumn() ? $id : null;
+    }
+
     /** Archiv-ID nur übernehmen, wenn das Archiv zu diesem Baum gehört */
     private function repositoryInTree(int $id): ?int
     {
@@ -136,8 +145,8 @@ class SourceController extends TreeScopedController
         if ($errors) { $this->json(['errors' => $errors], 422); return; }
 
         $stmt = $this->db->prepare('
-            INSERT INTO sources (tree_id, title, abbreviation, author, publication, repository_id, call_number, media_type, source_text, notes)
-            VALUES (:tree_id, :title, :abbreviation, :author, :publication, :repository_id, :call_number, :media_type, :source_text, :notes)
+            INSERT INTO sources (tree_id, title, abbreviation, author, publication, repository_id, parish_id, call_number, media_type, source_text, notes)
+            VALUES (:tree_id, :title, :abbreviation, :author, :publication, :repository_id, :parish_id, :call_number, :media_type, :source_text, :notes)
         ');
         $stmt->execute([...$this->params($data), 'tree_id' => $this->treeId]);
         $id = (int) $this->db->lastInsertId();
@@ -159,6 +168,7 @@ class SourceController extends TreeScopedController
                 author       = :author,
                 publication  = :publication,
                 repository_id = :repository_id,
+                parish_id    = :parish_id,
                 call_number  = :call_number,
                 media_type   = :media_type,
                 source_text  = :source_text,
@@ -207,10 +217,10 @@ class SourceController extends TreeScopedController
                 default                                          => $dst[$f] . "\n\n" . $src[$f],
             };
             $this->db->prepare('
-                UPDATE sources SET abbreviation = ?, author = ?, publication = ?, repository_id = ?, call_number = ?,
+                UPDATE sources SET abbreviation = ?, author = ?, publication = ?, repository_id = ?, parish_id = ?, call_number = ?,
                        media_type = ?, source_text = ?, notes = ?
                 WHERE id = ?
-            ')->execute([$fill('abbreviation'), $fill('author'), $fill('publication'), $fill('repository_id'),
+            ')->execute([$fill('abbreviation'), $fill('author'), $fill('publication'), $fill('repository_id'), $fill('parish_id'),
                          $fill('call_number'), $fill('media_type'), $join('source_text'), $join('notes'), $target]);
             $this->db->prepare('DELETE FROM sources WHERE id = ?')->execute([$id]);
             $this->db->commit();
@@ -243,8 +253,8 @@ class SourceController extends TreeScopedController
     private function findOrFail(int $id): array
     {
         return $this->rowOrFail('
-            SELECT s.*, r.name AS repository_name
-            FROM sources s LEFT JOIN repositories r ON r.id = s.repository_id
+            SELECT s.*, r.name AS repository_name, pa.full_name AS parish_name
+            FROM sources s LEFT JOIN repositories r ON r.id = s.repository_id LEFT JOIN places pa ON pa.id = s.parish_id
             WHERE s.id = ? AND s.tree_id = ?
         ', [$id, $this->treeId], 'Quelle nicht gefunden');
     }
@@ -259,6 +269,7 @@ class SourceController extends TreeScopedController
             'author'       => $str('author'),
             'publication'  => $str('publication'),
             'repository_id' => $this->repositoryInTree((int) ($data['repository_id'] ?? 0)),
+            'parish_id'     => $this->placeOrNull((int) ($data['parish_id'] ?? 0)),
             'call_number'   => ($v = $str('call_number')) !== null ? mb_substr($v, 0, 250) : null,
             'media_type'    => in_array($data['media_type'] ?? '', GedcomTags::MEDIA_TYPES, true) ? $data['media_type'] : null,
             'source_text'  => $str('source_text'),

@@ -37,15 +37,16 @@ final class ChangeDiff
             'family'     => $this->family($id),
             'fevent'     => $this->familyEvent($id),
             'source'     => $this->row('SELECT s.title, s.abbreviation, s.author, s.publication, r.name AS repository,
-                                               s.call_number, s.media_type, s.source_text, s.notes
-                                        FROM sources s LEFT JOIN repositories r ON r.id = s.repository_id WHERE s.id = ?', $id,
+                                               pa.full_name AS parish, s.call_number, s.media_type, s.source_text, s.notes
+                                        FROM sources s LEFT JOIN repositories r ON r.id = s.repository_id
+                                             LEFT JOIN places pa ON pa.id = s.parish_id WHERE s.id = ?', $id,
                                        fn() => $this->mediaItems('source_media', 'source_id', $id)),
             'repository' => $this->row('SELECT name, address, postal_code, city, country, phone, email, website, notes
                                         FROM repositories WHERE id = ?', $id),
             'place'      => $this->row('SELECT p.name, pp.full_name AS parent, p.place_type, p.latitude, p.longitude,
                                                p.gov_id, p.wikidata_id, p.notes
                                         FROM places p LEFT JOIN places pp ON pp.id = p.parent_id WHERE p.id = ?', $id,
-                                       fn() => $this->placeNames($id)),
+                                       fn() => $this->placeNames($id) + $this->placeParishes($id)),
             'media'      => $this->row('SELECT title, media_date, notes FROM media WHERE id = ?', $id),
             default      => null,
         };
@@ -104,6 +105,17 @@ final class ChangeDiff
         // leere Felder weglassen, damit „gefüllt“ als hinzugefügt und „geleert“ als entfernt erscheint
         $items = array_filter($items, fn($it) => $it['p'][''] !== '');
         return $extra ? $items + $extra() : $items;
+    }
+
+    private function placeParishes(int $placeId): array
+    {
+        $items = [];
+        foreach ((new Parishes($this->db))->forPlace($placeId) as $r) {
+            $years = $r['year_from'] || $r['year_to'] ? ' (' . ($r['year_from'] ?? '') . '–' . ($r['year_to'] ?? '') . ')' : '';
+            $text  = $r['parish_name'] . $years;
+            $items['parish:' . $text] = ['l' => 'parish', 'p' => ['' => $text]];
+        }
+        return $items;
     }
 
     private function placeNames(int $placeId): array

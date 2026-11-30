@@ -16,7 +16,7 @@ CREATE TABLE settings (
     name  VARCHAR(64) NOT NULL PRIMARY KEY,
     value TEXT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-INSERT INTO settings (name, value) VALUES ('schema_version', '7');
+INSERT INTO settings (name, value) VALUES ('schema_version', '8');
 
 -- Benutzer; ohne Anmeldung ist man Besucher (sieht nur öffentliche Bäume, Lebende anonymisiert)
 CREATE TABLE users (
@@ -112,6 +112,7 @@ CREATE TABLE sources (
     author       VARCHAR(300) NULL                COMMENT 'AUTH',
     publication  TEXT         NULL                COMMENT 'PUBL',
     repository_id INT UNSIGNED NULL               COMMENT 'REPO → repositories',
+    parish_id    INT UNSIGNED NULL                COMMENT 'Pfarrei (Ort), z. B. bei Kirchenbüchern',
     call_number  VARCHAR(250) NULL                COMMENT 'REPO.CALN – Signatur',
     media_type   VARCHAR(30)  NULL                COMMENT 'REPO.CALN.MEDI – Medium',
     source_text  TEXT         NULL                COMMENT 'TEXT',
@@ -154,6 +155,24 @@ CREATE TABLE place_names (
     FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE,
     INDEX idx_place (place_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Pfarreien: ein Ort ist (ggf. zeitweise) in eine Pfarrei eingepfarrt – getrennt von der politischen
+-- Hierarchie (parent_id), die Pfarrei ist selbst ein Ort. Siehe backend/lib/Parishes.php.
+CREATE TABLE place_parishes (
+    id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    place_id   INT UNSIGNED      NOT NULL COMMENT 'eingepfarrter Ort (gilt auch für seine Unterorte ohne eigene Angabe)',
+    parish_id  INT UNSIGNED      NOT NULL COMMENT 'Pfarrei (ein Ort)',
+    year_from  SMALLINT          NULL     COMMENT 'ab Jahr (einschließlich), NULL = seit jeher',
+    year_to    SMALLINT          NULL     COMMENT 'bis Jahr (einschließlich), NULL = bis heute',
+    sort_order TINYINT UNSIGNED  NOT NULL DEFAULT 0,
+    FOREIGN KEY (place_id)  REFERENCES places(id) ON DELETE CASCADE,
+    FOREIGN KEY (parish_id) REFERENCES places(id) ON DELETE CASCADE,
+    INDEX idx_place (place_id),
+    INDEX idx_parish (parish_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Quellen werden vor den Orten angelegt
+ALTER TABLE sources ADD CONSTRAINT fk_sources_parish FOREIGN KEY (parish_id) REFERENCES places(id) ON DELETE SET NULL;
 
 -- Individual events (GEDCOM INDI events: BIRT, DEAT, BURI, BAPM, ...)
 CREATE TABLE person_events (

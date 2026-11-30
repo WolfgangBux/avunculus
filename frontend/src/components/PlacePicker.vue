@@ -19,6 +19,7 @@ const props = defineProps({
   placeholder: { type: String, default: '' },
   size:        { type: String, default: undefined },
   inputId:     { type: String, default: undefined },
+  parish:      { type: [Boolean, String], default: false },   // religiöse Einheit wählen: true = Pfarreien zuerst, 'upper' = Dekanat, Bistum … zuerst
 })
 const emit = defineEmits(['update:placeId', 'update:placeName'])
 
@@ -31,7 +32,7 @@ watch(() => props.placeName, v => { if ((v ?? '') !== (typeof text.value === 'st
 async function search(event) {
   const my = ++seq
   try {
-    const res = await searchPlaces(event.query.trim(), 15)
+    const res = await searchPlaces(event.query.trim(), 15, { parish: props.parish })
     if (my === seq) suggestions.value = res.filter(p => !props.excludeIds.includes(p.id))
   } catch {
     if (my === seq) suggestions.value = []

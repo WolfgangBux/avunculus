@@ -161,6 +161,7 @@ final class PlaceIndex
         $used = [];
         $rows = $this->db->query('SELECT place_id FROM person_events WHERE place_id IS NOT NULL
                                   UNION SELECT place_id FROM family_events WHERE place_id IS NOT NULL')->fetchAll(PDO::FETCH_COLUMN);
+        $rows = [...$rows, ...(new Parishes($this->db))->usedAsParish()];   // Pfarreien gelten als benutzt
         foreach ($rows as $id) {
             for ($p = (int) $id; $p !== null && isset($this->nodes[$p]) && !isset($used[$p]); $p = $this->nodes[$p]['parent_id']) $used[$p] = true;
         }
@@ -224,7 +225,7 @@ final class PlaceIndex
     }
 
     /**
-     * $sourceId in $targetId aufgehen lassen: Ereignisse und Unterorte wandern mit (gleichnamige Unterorte
+     * $sourceId in $targetId aufgehen lassen: Ereignisse, Pfarrei-Angaben und Unterorte wandern mit (gleichnamige Unterorte
      * werden ebenfalls zusammengeführt), fehlende Angaben werden ergänzt, der alte Name wird anderer Name.
      */
     public function merge(int $sourceId, int $targetId): void
@@ -248,6 +249,9 @@ final class PlaceIndex
             $stmt = $this->db->prepare("SELECT 1 FROM $table WHERE place_id = ? LIMIT 1");
             $stmt->execute([$id]);
             if ($stmt->fetch()) throw new PlaceConflict('Der Ort wird noch von Ereignissen verwendet (ggf. in einem anderen Stammbaum).');
+        }
+        if ((new Parishes($this->db))->references($id)) {
+            throw new PlaceConflict('Der Ort ist als Pfarrei eingetragen (bei Orten oder Quellen, ggf. in einem anderen Stammbaum).');
         }
         $this->db->prepare('DELETE FROM places WHERE id = ?')->execute([$id]);
         unset($this->index[self::key($this->nodes[$id]['parent_id'], $this->nodes[$id]['name'])], $this->nodes[$id]);
@@ -299,6 +303,7 @@ final class PlaceIndex
         foreach ([['person_events', 'place_id'], ['family_events', 'place_id'], ...Modules::references('places')] as [$table, $col]) {
             $this->db->prepare("UPDATE $table SET $col = ? WHERE $col = ?")->execute([$dst, $src]);
         }
+        (new Parishes($this->db))->merge($src, $dst);
 
         // Angaben ergänzen; Namen übernehmen, der alte Name wird anderer Name des Ziels
         $this->db->prepare('

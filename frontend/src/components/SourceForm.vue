@@ -16,6 +16,8 @@ import LastChange from './LastChange.vue'
 import Select    from 'openvue/select'
 import { fetchRepositories } from '../api/repositories.js'
 import MediaStrip from './MediaStrip.vue'
+import PlacePicker from './PlacePicker.vue'
+import { recordHref } from '../links.js'
 
 // GEDCOM-Medientypen (REPO.CALN.MEDI), siehe GedcomTags::MEDIA_TYPES
 const MEDIA_TYPES = ['BOOK', 'MANUSCRIPT', 'FILM', 'FICHE', 'ELECTRONIC', 'PHOTO', 'NEWSPAPER', 'MAGAZINE',
@@ -23,12 +25,12 @@ const MEDIA_TYPES = ['BOOK', 'MANUSCRIPT', 'FILM', 'FICHE', 'ELECTRONIC', 'PHOTO
 
 const blank = () => ({
   title: '', abbreviation: '', author: '',
-  publication: '', repository_id: null, call_number: '', media_type: null, source_text: '', notes: '',
+  publication: '', repository_id: null, parish_id: null, parish_name: '', call_number: '', media_type: null, source_text: '', notes: '',
   media: [],   // verknüpfte Medien (Scans, Fotos der Quelle)
 })
 
 export default defineComponent({
-  components: { InputText, Textarea, Button, Select, MediaStrip, LastChange, SaveStatus, SourcePicker },
+  components: { InputText, Textarea, Button, Select, MediaStrip, LastChange, SaveStatus, SourcePicker, PlacePicker },
   props: { editSource: { type: Object, default: null } },
   emits: ['source-saved', 'open-repository', 'merged'],
 
@@ -54,6 +56,8 @@ export default defineComponent({
         author:       source.author       ?? '',
         publication:  source.publication  ?? '',
         repository_id: source.repository_id ?? null,
+        parish_id:    source.parish_id    ?? null,
+        parish_name:  source.parish_name  ?? '',
         call_number:  source.call_number  ?? '',
         media_type:   source.media_type   ?? null,
         source_text:  source.source_text  ?? '',
@@ -67,7 +71,7 @@ export default defineComponent({
       form, load,
       record:  () => props.editSource,
       enabled: () => canEdit.value,
-      payload: f => ({ ...f, media: f.media.map(m => ({ ...m })) }),
+      payload: ({ parish_name, ...f }) => ({ ...f, media: f.media.map(m => ({ ...m })) }),
       validate(f, { current, isNew }) {
         const ok = !!f.title.trim()
         if (current) {
@@ -115,7 +119,7 @@ export default defineComponent({
     }
 
     return { canEdit, t, form, errors, status, flush, isEditing, repositoryOptions, mediaOptions, emit,
-             events, eventTotal, eventLabel, ownersLabel, eventHref, displayDate, fmt, mergeId, mergeName, merge }
+             events, eventTotal, eventLabel, ownersLabel, eventHref, displayDate, fmt, mergeId, mergeName, merge, recordHref }
   },
 })
 </script>
@@ -164,6 +168,15 @@ export default defineComponent({
               :placeholder="t('source.fields.repositoryNone')" filter show-clear fluid />
             <Button v-if="form.repository_id" icon="pi pi-external-link" text rounded :aria-label="t('source.fields.openRepository')"
               v-tooltip.top="t('source.fields.openRepository')" @click="emit('open-repository', form.repository_id)" />
+          </div>
+        </div>
+        <div class="form-group span-2">
+          <label for="src_parish" :title="t('source.fields.parishHint')">{{ t('source.fields.parish') }}</label>
+          <div class="repo-select-row">
+            <PlacePicker v-model:place-id="form.parish_id" v-model:place-name="form.parish_name" input-id="src_parish"
+              :allow-new="false" parish :placeholder="t('source.fields.parishPlaceholder')" />
+            <a v-if="form.parish_id" :href="recordHref('place', form.parish_id)" target="_blank" rel="noopener" class="repo-link"
+              :title="t('source.fields.openParish')"><i class="pi pi-external-link" /></a>
           </div>
         </div>
         <div class="form-group">

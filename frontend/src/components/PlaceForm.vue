@@ -10,7 +10,7 @@ import SaveStatus from './SaveStatus.vue'
 import PlacePicker from './PlacePicker.vue'
 import CitationFields from './CitationFields.vue'
 import WikidataSearchDialog from './WikidataSearchDialog.vue'
-import { updatePlace, createPlace, mergePlace, deletePlace, fetchWikidataPlace } from '../api/places.js'
+import { updatePlace, createPlace, mergePlace, deletePlace, fetchWikidataPlace, isParishType } from '../api/places.js'
 import { searchSources, sourceLabel } from '../api/sources.js'
 import { useNotify, useAsk } from '../composables/feedback.js'
 import { useRecordAutosave } from '../composables/autosave.js'
@@ -18,6 +18,7 @@ import { displayDate, nameLabel } from '../format.js'
 import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
 import { currentTreeId } from '../trees.js'
+import { recordHref } from '../links.js'
 
 /** Ort bearbeiten: Name, Oberort, Typ, Koordinaten, GOV, Wikidata, andere Namen; Unterorte, Zusammenführen, Löschen */
 const props = defineProps({ place: { type: Object, required: true } })
@@ -28,10 +29,13 @@ const ask    = useAsk()
 
 const FIELDS = ['name', 'place_type', 'latitude', 'longitude', 'gov_id', 'wikidata_id', 'notes']
 const TYPES  = ['Staat', 'Land', 'Bundesland', 'Provinz', 'Regierungsbezirk', 'Bezirk', 'Landkreis', 'Amt',
-                'Gemeinde', 'Stadt', 'Markt', 'Ort', 'Dorf', 'Weiler', 'Einöde', 'Ortsteil', 'Pfarrei', 'Kirche', 'Friedhof']
+                'Gemeinde', 'Stadt', 'Markt', 'Ort', 'Dorf', 'Weiler', 'Einöde', 'Ortsteil',
+                'Erzbistum', 'Bistum', 'Diözese', 'Dekanat', 'Landeskirche', 'Kirchenkreis',
+                'Pfarrei', 'katholische Pfarrei', 'evangelische Pfarrei', 'Kirchengemeinde', 'Expositur',
+                'Kultusgemeinde', 'Kirche', 'Synagoge', 'Friedhof']
 
 // Formular: FIELDS, names (andere Namen), parent_id und parent_name (Oberort, Name nur zur Anzeige)
-const form     = ref({ ...Object.fromEntries(FIELDS.map(k => [k, ''])), names: [], parent_id: null, parent_name: '' })
+const form     = ref({ ...Object.fromEntries(FIELDS.map(k => [k, ''])), names: [], parishes: [], parent_id: null, parent_name: '' })
 const errors   = ref({})
 const fetching = ref(false)
 
@@ -42,6 +46,8 @@ function fill(p) {
   f.names = (p.names ?? []).map(n => ({ id: n.id ?? null, name: n.name, language: n.language ?? '', date_period: n.date_period ?? '',
     citations: (n.citations ?? []).map(c => ({ id: c.id ?? null, source_id: c.source_id, source_label: c.source_abbreviation || c.source_title || '',
       page: c.page ?? '', url: c.url ?? '', transcription: c.transcription ?? '', quality: c.quality ?? null, media: [] })) }))
+  f.parishes = (p.parishes ?? []).map(r => ({ parish_id: r.parish_id, parish_name: r.parish_name ?? '',
+    year_from: r.year_from ?? '', year_to: r.year_to ?? '' }))
   const parent  = p.path?.length > 1 ? p.path[p.path.length - 2] : null
   f.parent_id   = parent?.id ?? null
   f.parent_name = p.full_name?.includes(', ') ? p.full_name.slice(p.full_name.indexOf(', ') + 2) : ''
@@ -172,6 +178,13 @@ const blankCit   = () => ({ id: null, source_id: null, source_label: '', page: '
 function addNameCitation(n, i) { n.citations.push(blankCit()); citOpen.value = { ...citOpen.value, [i]: true } }
 const filledCit  = c => !!(c.source_id || c.page?.trim() || c.transcription?.trim() || c.url?.trim())
 
+// ── Pfarrei ───────────────────────────────────────────────
+// Zeilen ohne gewählte Pfarrei speichert der Server nicht; leere Jahre = unbegrenzt
+const addParish    = () => form.value.parishes.push({ parish_id: null, parish_name: '', year_from: '', year_to: '' })
+const removeParish = i => form.value.parishes.splice(i, 1)
+const yearsLabel   = r => (r.year_from || r.year_to) ? t('place.parish.years', { from: r.year_from ?? '', to: r.year_to ?? '' }) : ''
+const isParish     = computed(() => isParishType(props.place.place_type) || props.place.parish_members?.length || props.place.parish_sources?.length)
+
 // ── Automatisch speichern ─────────────────────────────────
 /** Fehler wie der Server sie meldet: { feld: 'invalid' | 'missing' | 'required' } */
 function checkPlace(f) {
@@ -217,7 +230,7 @@ async function merge() {
   }
 }
 
-const deletable = computed(() => !props.place.event_total && !props.place.other_total && !props.place.children.length)
+const deletable = computed(() => !props.place.event_total && !props.place.other_total && !props.place.children.length && !props.place.parish_refs)
 async function remove() {
   if (!(await ask(t('place.deleteConfirm', { name: props.place.full_name })))) return
   discard()
@@ -259,6 +272,7 @@ const { status, flush, discard } = useRecordAutosave({
     gov_id:      govOf(f.gov_id) || f.gov_id,
     wikidata_id: wikidataOf(f.wikidata_id) || f.wikidata_id,
     parent_id:   f.parent_id,
+    parishes:    f.parishes.filter(r => r.parish_id).map(r => ({ parish_id: r.parish_id, year_from: r.year_from, year_to: r.year_to })),
     names:       f.names.map(n => ({ id: n.id ?? null, name: n.name, language: n.language, date_period: n.date_period,
       citations: (n.citations ?? []).filter(filledCit).map(c => ({ id: c.id ?? null, source_id: c.source_id || null, page: c.page,
         url: c.url, transcription: c.transcription, quality: c.quality ?? null })) })),
@@ -377,6 +391,34 @@ const { status, flush, discard } = useRecordAutosave({
 
       <fieldset class="place-compact">
         <legend>
+          {{ t('place.parish.title') }}
+          <Button v-if="canEdit" type="button" :label="t('place.parish.add')" icon="pi pi-plus" size="small" text class="legend-btn" @click="addParish" />
+        </legend>
+        <div v-for="(r, i) in form.parishes" :key="i" class="place-parish-row">
+          <PlacePicker v-model:place-id="r.parish_id" v-model:place-name="r.parish_name" :allow-new="false" size="small"
+            :parish="isParish ? 'upper' : true" :exclude-ids="[place.id, ...place.parish_members.map(m => m.place_id)]"
+            :placeholder="t(isParish ? 'place.parish.upperPlaceholder' : 'place.parish.placeholder')" />
+          <InputText v-model.trim="r.year_from" size="small" inputmode="numeric" maxlength="4" :placeholder="t('place.parish.from')"
+            :aria-label="t('place.parish.from')" />
+          <InputText v-model.trim="r.year_to" size="small" inputmode="numeric" maxlength="4" :placeholder="t('place.parish.to')"
+            :aria-label="t('place.parish.to')" />
+          <button v-if="canEdit" type="button" class="icon-btn danger" :title="t('action.delete')" :aria-label="t('action.delete')"
+            @click="removeParish(i)"><i class="pi pi-trash" /></button>
+        </div>
+        <p v-if="!form.parishes.length && place.parishes_inherited" class="field-hint place-parish-inherited">
+          {{ place.parishes_inherited.hierarchy ? t('place.parish.inParent') : t('place.parish.inherited', { via: place.parishes_inherited.via.name }) }}
+          <template v-for="(r, i) in place.parishes_inherited.parishes" :key="r.id">
+            <span v-if="i">, </span>
+            <RecordLink type="place" :id="r.parish_id" @click="emit('select', r.parish_id)">{{ r.parish_name }}</RecordLink>
+            <span v-if="yearsLabel(r)"> ({{ yearsLabel(r) }})</span>
+          </template>
+        </p>
+        <p v-else-if="!form.parishes.length" class="field-hint">{{ t('place.parish.none') }}</p>
+        <small v-if="canEdit" class="field-hint">{{ t(isParish ? 'place.parish.upperHint' : 'place.parish.hint') }}</small>
+      </fieldset>
+
+      <fieldset class="place-compact">
+        <legend>
           {{ t('place.sections.names') }}
           <Button v-if="canEdit" type="button" :label="t('place.names.add')" icon="pi pi-plus" size="small" text class="legend-btn" @click="addName" />
         </legend>
@@ -423,6 +465,26 @@ const { status, flush, discard } = useRecordAutosave({
           {{ c.name }}
         </RecordLink>
       </div>
+    </fieldset>
+
+    <!-- Ist dieser Ort Pfarrei: eingepfarrte Orte und Quellen (Kirchenbücher) dieses Stammbaums -->
+    <fieldset v-if="isParish" class="place-section">
+      <legend>{{ t('place.parish.members', { n: place.parish_members.length }) }}</legend>
+      <div v-if="place.parish_members.length" class="place-children">
+        <RecordLink v-for="m in place.parish_members" :key="m.id" type="place" :id="m.place_id" class="place-chip"
+          @click="emit('select', m.place_id)">
+          {{ m.place_name }}<span v-if="yearsLabel(m)" class="place-chip-years"> {{ yearsLabel(m) }}</span>
+        </RecordLink>
+      </div>
+      <p v-else class="field-hint">{{ t('place.parish.none') }}</p>
+      <template v-if="place.parish_sources.length">
+        <h4 class="place-subhead">{{ t('place.parish.sources', { n: place.parish_sources.length }) }}</h4>
+        <div class="place-children">
+          <a v-for="s in place.parish_sources" :key="s.id" :href="recordHref('source', s.id)" target="_blank" rel="noopener" class="place-chip">
+            <i class="pi pi-book" /> {{ s.abbreviation || s.title }}
+          </a>
+        </div>
+      </template>
     </fieldset>
 
     <fieldset class="place-section">

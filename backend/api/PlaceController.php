@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /**
- * Orte: Hierarchie (Oberort → Unterorte), Koordinaten, GOV, Wikidata, andere Namen.
+ * Orte: Hierarchie (Oberort → Unterorte), Pfarrei, Koordinaten, GOV, Wikidata, andere Namen.
  * Die Ortsbasis ist für alle Stammbäume gemeinsam; Zählungen und Ereignislisten beziehen sich
  * auf den aktuellen Stammbaum. Ereignisse verweisen per place_id auf einen Ort (siehe PlaceIndex).
  */
@@ -48,9 +48,10 @@ class PlaceController extends TreeScopedController
         $this->json($out);
     }
 
-    // GET /api/places/search?q=…&limit=…  –  für die Ortsauswahl; jedes Wort muss in der Ortsangabe
+    // GET /api/places/search?q=…&limit=…&parish=1  –  für die Ortsauswahl; jedes Wort muss in der Ortsangabe
     // oder einem anderen Namen vorkommen. Genaue Treffer und häufig benutzte Orte zuerst
-    // (gezählt über alle Stammbäume).
+    // (gezählt über alle Stammbäume); mit parish=1 religiöse Einheiten vor allen anderen (Pfarreien zuerst),
+    // mit parish=2 übergeordnete Einheiten (Dekanat, Bistum …) zuerst – Auswahl für eine Pfarrei.
     public function search(): void
     {
         $q     = trim((string) ($_GET['q'] ?? ''));
@@ -65,14 +66,21 @@ class PlaceController extends TreeScopedController
             $params[] = $like;
             $params[] = $like;
         }
-        $first = $words ? addcslashes($words[0], '%_\\') . '%' : '%';
-        $stmt  = $this->db->prepare('
+        $first  = $words ? addcslashes($words[0], '%_\\') . '%' : '%';
+        $parish = match ((string) ($_GET['parish'] ?? '')) {
+            '', '0' => '',
+            '2'     => "COALESCE(p.place_type, '') REGEXP '" . Parishes::UPPER_REGEXP . "' DESC, "
+                     . "COALESCE(p.place_type, '') REGEXP '" . Parishes::LOCAL_REGEXP . "' DESC, ",
+            default => "COALESCE(p.place_type, '') REGEXP '" . Parishes::LOCAL_REGEXP . "' DESC, "
+                     . "COALESCE(p.place_type, '') REGEXP '" . Parishes::UPPER_REGEXP . "' DESC, ",
+        };
+        $stmt   = $this->db->prepare('
             SELECT p.id, p.name, p.full_name, p.place_type,
                    (SELECT COUNT(*) FROM person_events e WHERE e.place_id = p.id)
                  + (SELECT COUNT(*) FROM family_events e WHERE e.place_id = p.id) AS uses
             FROM places p
             WHERE ' . implode(' AND ', $where) . '
-            ORDER BY p.full_name = ? DESC, p.name LIKE ? DESC, uses DESC, CHAR_LENGTH(p.full_name), p.full_name
+            ORDER BY ' . $parish . 'p.full_name = ? DESC, p.name LIKE ? DESC, uses DESC, CHAR_LENGTH(p.full_name), p.full_name
             LIMIT ' . $limit);
         $stmt->execute([...$params, $q, $first]);
         $this->json(array_map(fn($r) => [...$r, 'id' => (int) $r['id'], 'uses' => (int) $r['uses']], $stmt->fetchAll()));
@@ -97,6 +105,14 @@ class PlaceController extends TreeScopedController
         $place['children'] = array_map(fn($c) => [...$c, 'id' => (int) $c['id']], $stmt->fetchAll());
 
         $place['path'] = $index->path($id);
+        // Pfarrei: eigene Zuordnung bzw. die geerbte des nächsten Oberorts; ist der Ort selbst Pfarrei,
+        // die eingepfarrten Orte und Quellen dieses Stammbaums
+        $parishes = new Parishes($this->db);
+        $place['parishes']           = $parishes->forPlace($id);
+        $place['parishes_inherited'] = $place['parishes'] ? null : $parishes->inherited($id, $index);
+        $place['parish_members']     = $parishes->members($id);
+        $place['parish_sources']     = $this->parishSources($id);
+        $place['parish_refs']        = $parishes->references($id);   // alle Stammbäume – solange > 0, nicht löschbar
         $subtree       = $index->subtree($id);
         [$place['events'], $place['event_total']] = $this->events($subtree);
         $place['other_total'] = $this->countEvents($subtree) - $place['event_total'];   // in anderen Stammbäumen
@@ -113,7 +129,7 @@ class PlaceController extends TreeScopedController
         });
     }
 
-    // PUT /api/places/{id}  –  Name, Oberort, Angaben und andere Namen (die Liste ersetzt die bisherige)
+    // PUT /api/places/{id}  –  Name, Oberort, Angaben, andere Namen und Pfarreien (die Listen ersetzen die bisherigen)
     public function update(int $id): void
     {
         $current = $this->findOrFail($id);
@@ -173,6 +189,7 @@ class PlaceController extends TreeScopedController
                     if (array_key_exists('citations', (array) $n)) $this->saveNameCitations($nameId, (array) $n['citations']);
                 }
                 $sync?->deleteRest();
+                if (array_key_exists('parishes', $data)) (new Parishes($this->db))->save($id, (array) $data['parishes']);
                 $this->db->commit();
             } catch (\Throwable $e) {
                 $this->db->rollBack();
@@ -413,6 +430,14 @@ class PlaceController extends TreeScopedController
             ];
         }, $rows);
         return [$events, $total];
+    }
+
+    /** Quellen dieses Stammbaums, die diesen Ort als Pfarrei nennen (z. B. Kirchenbücher) */
+    private function parishSources(int $placeId): array
+    {
+        $stmt = $this->db->prepare('SELECT id, title, abbreviation FROM sources WHERE parish_id = ? AND tree_id = ? ORDER BY title, id');
+        $stmt->execute([$placeId, $this->treeId]);
+        return array_map(fn($r) => [...$r, 'id' => (int) $r['id']], $stmt->fetchAll());
     }
 
     /** Quellenangaben zu Ortsnamen dieses Stammbaums: Namens-ID → Liste (mit Titel der Quelle) */

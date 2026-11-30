@@ -10,8 +10,14 @@ export const addPlaceName = (id, data)       => request('POST',   `/places/${id}
 export const deletePlace  = (id)             => request('DELETE', `/places/${id}`)
 export const deleteUnusedPlaces = ()          => request('POST',   '/places/delete-unused')
 export const applyWikidataMatches = (items) => request('POST', '/places/wikidata', { items })
-export const searchPlaces = (q, limit = 20)  =>
-  request('GET', `/places/search?q=${encodeURIComponent(q)}&limit=${limit}`)
+/** parish: true = religiöse Einheiten zuerst (Pfarreien vorn), 'upper' = übergeordnete (Dekanat, Bistum …) vorn */
+export const searchPlaces = (q, limit = 20, { parish = false } = {}) =>
+  request('GET', `/places/search?q=${encodeURIComponent(q)}&limit=${limit}` + (parish ? `&parish=${parish === 'upper' ? 2 : 1}` : ''))
+
+const LOCAL_UNIT = 'pfarrei|pfarrgemeinde|pfarrverband|pfarrkuratie|kuratie|expositur|kirchspiel|kirchengemeinde|kultusgemeinde|synagogengemeinde|parish|parafia|farnost|plébánia'
+const UPPER_UNIT = 'bistum|diözese|diozese|dekanat|landeskirche|kirchenkreis|kirchenprovinz|superintendentur|rabbinat|diocese|deanery|eparchie'
+/** Bezeichnet der Ortstyp eine religiöse Verwaltungseinheit? („Pfarrei“, „Bistum“ … – nicht „Pfarrdorf“); wie Parishes::TYPE_REGEXP */
+export const isParishType = type => new RegExp(`${LOCAL_UNIT}|${UPPER_UNIT}`, 'i').test(type ?? '')
 
 // ── Wikidata (die API erlaubt Abrufe aus dem Browser mit origin=*) ──────────
 
