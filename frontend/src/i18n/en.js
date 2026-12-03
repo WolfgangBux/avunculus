@@ -1076,7 +1076,7 @@ export default {
     children:      'Children',
     addChild:      'Add child',
     addPartner:    'Partner / new family',
-    joinedExisting: 'Added to the existing family of {name}',
+    joinedExisting: 'Added to the existing family of {{name}}',
     deleteFamily:  'Delete family',
     mergeTitle:    'Merge',
     mergePlaceholder: 'Choose the family this one should be merged into (“Baumgartner Sachsenhauser”) …',

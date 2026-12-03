@@ -3,6 +3,16 @@ import { t } from './i18n/index.js'
 import { normalizeGedcomDate, isValidGedcomDate, toGedcomDate } from './gedcom.js'
 import { displayDate } from './format.js'
 
+/** Suchtext als Name: „Huber, Maria“ → Nachname, Vorname; „Maria Huber“ → letztes Wort als Nachname; ein Wort → Nachname */
+export function splitNameQuery(q) {
+  if (q.includes(',')) {
+    const [sur, ...rest] = q.split(',')
+    return { surname: sur.trim(), given_name: rest.join(',').trim() }
+  }
+  const words = q.split(/\s+/).filter(Boolean)
+  return { surname: words.pop() ?? '', given_name: words.join(' ') }
+}
+
 export const NAME_TYPE_VALUES  = ['BIRTH','MARRIED','AKA','IMMIGRANT','FORMAL','PROFESSIONAL','RELIGIOUS']
 // muss zu GedcomTags (Backend) passen
 export const EVENT_TYPE_VALUES = ['BIRT','CHR','BAPM','CHRA','FCOM','CONF','BARM','BASM','BLES','ADOP',

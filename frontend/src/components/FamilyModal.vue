@@ -79,6 +79,12 @@ export default defineComponent({
 
     function parentLabel(role) { return t(role === 'HUSB' ? 'family.father' : 'family.mother') }
 
+    // Neu angelegte Person vorbelegen: Vater/Mutter nach Rolle, Partner gegengeschlechtlich (änderbar);
+    // Nachname des Kindes beim Vater, eines Mannes bei seinem Kind
+    const surname     = computed(() => props.person.surname ?? '')
+    const partnerSex  = computed(() => ({ M: 'F', F: 'M' })[props.person.sex] ?? 'U')
+    const childSurname = computed(() => props.person.sex === 'M' ? surname.value : '')
+
     // Familie, in der nur einer der beiden als Partner steht (z. B. nur Mutter mit Kindern): dort fehlt der andere
     const singlePartnerOf = (fams, id) => fams.filter(f => f.person_role !== 'CHIL'
       && f.members.filter(m => m.role !== 'CHIL').every(m => m.person_id === id))
@@ -167,7 +173,7 @@ export default defineComponent({
       t, visible, extractYear,
       families, loading, error, adding,
       birthFamily, partnerFamilies, allRelatedIds,
-      membersOf, childrenOf, partnersOf, parentLabel,
+      membersOf, childrenOf, partnersOf, parentLabel, surname, partnerSex, childSurname,
       nameLabel,
       onSelectPartner, onSelectParent, onSelectChild,
       removeMember, removeFam, onEventsChanged,
@@ -231,6 +237,7 @@ export default defineComponent({
 
       <div v-if="adding?.type === 'parent'" class="search-panel">
         <PersonSearch :exclude-ids="allRelatedIds" :placeholder="t('family.searchFor', { what: parentLabel(adding.role) })"
+          allow-new :new-sex="adding.role === 'HUSB' ? 'M' : 'F'" :new-surname="adding.role === 'HUSB' ? surname : ''"
           @select="onSelectParent" @cancel="adding = null" />
       </div>
     </section>
@@ -271,6 +278,7 @@ export default defineComponent({
         </div>
         <div v-if="adding?.type === 'child' && adding.familyId === fam.id" class="search-panel">
           <PersonSearch :exclude-ids="allRelatedIds" :placeholder="t('family.searchFor', { what: t('family.child') })"
+          allow-new :new-surname="childSurname"
             @select="onSelectChild" @cancel="adding = null" />
         </div>
       </div>
@@ -284,10 +292,12 @@ export default defineComponent({
 
       <div v-if="adding?.type === 'partner'" class="search-panel">
         <PersonSearch :exclude-ids="allRelatedIds" :placeholder="t('family.searchFor', { what: t('family.partner') })"
+          allow-new :new-sex="partnerSex"
           @select="onSelectPartner" @cancel="adding = null" />
       </div>
       <div v-if="adding?.type === 'child' && adding.familyId === null" class="search-panel">
         <PersonSearch :exclude-ids="allRelatedIds" :placeholder="t('family.searchFor', { what: t('family.child') })"
+          allow-new :new-surname="childSurname"
           @select="onSelectChild" @cancel="adding = null" />
       </div>
     </section>

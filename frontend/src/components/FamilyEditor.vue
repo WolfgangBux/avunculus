@@ -207,7 +207,7 @@ async function doMerge({ from, to }) {
               <span v-if="m.birth_date" class="chip-year muted">* {{ extractYear(m.birth_date) }}</span>
               <button v-if="canEdit" class="chip-remove" :title="t('action.remove')" @click="removeMember(m)"><i class="pi pi-times" /></button>
             </div>
-            <PersonSearch v-if="adding === role" :exclude-ids="excludeIds"
+            <PersonSearch v-if="adding === role" :exclude-ids="excludeIds" allow-new :new-sex="role === 'HUSB' ? 'M' : 'F'"
               @select="p => addMember(p, role)" @cancel="adding = null" />
             <Button v-else-if="canEdit && (!membersOf(role).length)" :label="t('families.choose')" icon="pi pi-plus" text size="small"
               class="slot-add" @click="adding = role" />
@@ -230,7 +230,7 @@ async function doMerge({ from, to }) {
           <span v-if="!membersOf('CHIL').length && adding !== 'CHIL'" class="muted">–</span>
         </div>
         <div v-if="adding === 'CHIL'" class="search-panel">
-          <PersonSearch :exclude-ids="excludeIds" :placeholder="t('family.searchFor', { what: t('family.child') })"
+          <PersonSearch :exclude-ids="excludeIds" :placeholder="t('family.searchFor', { what: t('family.child') })" allow-new
             @select="p => addMember(p, 'CHIL')" @cancel="adding = null" />
         </div>
         <Button v-else-if="canEdit" :label="t('family.addChild')" icon="pi pi-plus" text size="small" class="slot-add" @click="adding = 'CHIL'" />

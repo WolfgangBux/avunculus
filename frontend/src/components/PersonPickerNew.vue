@@ -8,6 +8,7 @@ import { createPerson } from '../api/persons.js'
 import { useNotify } from '../composables/feedback.js'
 import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
+import { splitNameQuery } from '../personModel.js'
 
 /**
  * PersonPicker mit „Neue Person anlegen“: für Beteiligte (Paten, Zeugen …), die oft noch nicht im Baum sind.
@@ -27,18 +28,8 @@ const saving  = ref(false)
 const form    = ref({ given_name: '', surname: '', sex: 'U' })
 const firstEl = ref(null)
 
-// „Huber, Maria“ → Nachname, Vorname; „Maria Huber“ → letztes Wort als Nachname; ein Wort → Nachname
-function split(q) {
-  if (q.includes(',')) {
-    const [sur, ...rest] = q.split(',')
-    return { surname: sur.trim(), given_name: rest.join(',').trim() }
-  }
-  const words = q.split(/\s+/).filter(Boolean)
-  return { surname: words.pop() ?? '', given_name: words.join(' ') }
-}
-
 async function start() {
-  form.value = { ...split(query.value), sex: 'U' }
+  form.value = { ...splitNameQuery(query.value), sex: 'U' }
   open.value = true
   await nextTick()
   firstEl.value?.$el?.focus?.()
