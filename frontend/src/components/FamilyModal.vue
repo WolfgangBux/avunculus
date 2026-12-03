@@ -12,7 +12,7 @@ import {
   removeFamilyMember,
   deleteFamily,
 } from '../api/families.js'
-import { useAsk } from '../composables/feedback.js'
+import { useAsk, useNotify } from '../composables/feedback.js'
 import { t } from '../i18n/index.js'
 import { extractYear } from '../gedcom.js'
 
@@ -35,6 +35,7 @@ export default defineComponent({
 
   setup(props, { emit }) {
     const ask = useAsk()
+    const notify = useNotify()
     const visible  = ref(true)
     const families = ref([])
     const loading  = ref(false)
@@ -78,13 +79,28 @@ export default defineComponent({
 
     function parentLabel(role) { return t(role === 'HUSB' ? 'family.father' : 'family.mother') }
 
+    // Familie, in der nur einer der beiden als Partner steht (z. B. nur Mutter mit Kindern): dort fehlt der andere
+    const singlePartnerOf = (fams, id) => fams.filter(f => f.person_role !== 'CHIL'
+      && f.members.filter(m => m.role !== 'CHIL').every(m => m.person_id === id))
+
     async function onSelectPartner(p) {
       adding.value = null
       try {
-        await createFamily({ members: [
-          { person_id: props.person.id, role: roleFor(props.person.sex) },
-          { person_id: p.id,            role: roleFor(p.sex) },
-        ]})
+        // Erst eine vorhandene Familie ergänzen – die des Partners, sonst eine eigene –, sonst neu anlegen
+        const theirs = singlePartnerOf(await fetchPersonFamilies(p.id), p.id)
+        const own    = singlePartnerOf(families.value, props.person.id)
+        if (theirs.length) {
+          await addFamilyMember(theirs[0].id, { person_id: props.person.id, role: roleFor(props.person.sex) })
+          notify.info(t('family.joinedExisting', { name: nameLabel(p) }))
+        } else if (own.length) {
+          await addFamilyMember(own[0].id, { person_id: p.id, role: roleFor(p.sex) })
+          notify.info(t('family.joinedExisting', { name: nameLabel(props.person) }))
+        } else {
+          await createFamily({ members: [
+            { person_id: props.person.id, role: roleFor(props.person.sex) },
+            { person_id: p.id,            role: roleFor(p.sex) },
+          ]})
+        }
         emit('changed')
         await load()
       } catch { error.value = t('family.error.addPartner') }

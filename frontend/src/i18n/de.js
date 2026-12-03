@@ -1077,6 +1077,7 @@ export default {
     children:      'Kinder',
     addChild:      'Kind hinzufügen',
     addPartner:    'Partner / neue Familie',
+    joinedExisting: 'In die vorhandene Familie von {name} eingetragen',
     deleteFamily:  'Familie löschen',
     mergeTitle:    'Zusammenführen',
     mergePlaceholder: 'Familie wählen, in der diese aufgehen soll („Baumgartner Sachsenhauser“) …',
