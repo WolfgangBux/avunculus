@@ -918,6 +918,8 @@ export default {
       },
       typeLabel:               'Typ',
       addBtn:                  'Weiteren Namen hinzufügen',
+      more:                    'Weitere Namensteile',
+      moreHint:                'Präfix (Dr.), Namenszusatz (von), Suffix (jun.), Spitzname/Rufname, Namensart',
       primaryRequired:         'Vorname oder Nachname ist erforderlich',
       prefix:                  'Präfix (NPFX)',
       prefixPlaceholder:       'Dr., Prof.',

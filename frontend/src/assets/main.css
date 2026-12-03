@@ -1366,8 +1366,11 @@ button.branch-toggle:hover { background: var(--color-surface-alt); color: var(--
   margin-top: .5rem;
   align-items: end;
 }
-.name-grid-actions { display: flex; align-items: center; gap: .15rem; justify-content: flex-end; }
+.name-grid-actions { display: flex; align-items: center; gap: .15rem; justify-content: flex-end; grid-column: -2 / -1; }
 .name-grid label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.name-grid.name-grid-simple { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.name-more { margin-top: .25rem; }
+.event-add-row { display: flex; flex-wrap: wrap; gap: .1rem; }
 
 @media (max-width: 760px) {
   .name-grid   { grid-template-columns: 1fr 1fr; }

@@ -1,6 +1,6 @@
 <script setup>
 // Namen einer Person: Hauptname (erster) und weitere Namen; je einer zum Bearbeiten aufgeklappt
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import InputText from 'openvue/inputtext'
 import Select from 'openvue/select'
 import Button from 'openvue/button'
@@ -19,6 +19,18 @@ defineProps({
 const emit = defineEmits(['reordered'])
 
 const nameTypeOptions = computed(() => NAME_TYPE_VALUES.map(v => ({ value: v, label: t('person.nameTypes.' + v) })))
+
+// Meist genügen Vor- und Nachname: Präfix, Zusatz, Suffix, Spitzname (und beim Hauptnamen die Namensart)
+// erst auf Wunsch oder wenn etwas eingetragen ist. Beim Öffnen festgelegt, damit nichts verschwindet,
+// während man ein Feld leert.
+const moreOpen = ref(new Set())
+const hasExtra = (n, i) => !!(n.name_prefix || n.surname_prefix || n.name_suffix || n.nickname || (i === 0 && n.name_type !== 'BIRTH'))
+watch(open, i => { if (i != null && names.value[i] && hasExtra(names.value[i], i)) moreOpen.value.add(names.value[i]) }, { immediate: true })
+const showMore = n => moreOpen.value.has(n)
+function openMore(i) {
+  moreOpen.value.add(names.value[i])
+  focusFirst(() => rootEl.value?.querySelectorAll(':scope > .name-entry')[i])
+}
 
 const rootEl = ref(null)
 function addName() {
@@ -62,8 +74,8 @@ function makePrimary(i) {
       <!-- Hauptname bzw. aufgeklappter Name: kompakte Eingabe in zwei Zeilen -->
       <template v-else>
         <div v-if="i === 0" class="name-primary-label">{{ t('person.nameFields.primary') }}</div>
-        <div class="name-grid">
-          <div class="form-group">
+        <div :class="['name-grid', { 'name-grid-simple': !showMore(name) }]">
+          <div v-if="showMore(name)" class="form-group">
             <label :for="'npfx' + i" :title="t('person.nameFields.prefix')">{{ t('person.nameFields.short.prefix') }}</label>
             <InputText :id="'npfx' + i" v-model="name.name_prefix" :placeholder="t('person.nameFields.prefixPlaceholder')" fluid />
           </div>
@@ -71,7 +83,7 @@ function makePrimary(i) {
             <label :for="'givn' + i" :title="t('person.nameFields.givenName')">{{ t('person.nameFields.short.given') }}{{ i === 0 ? ' *' : '' }}</label>
             <InputText :id="'givn' + i" v-model="name.given_name" :invalid="!!errors[i]?.given_name" :placeholder="t('person.nameFields.givenNamePlaceholder')" fluid />
           </div>
-          <div class="form-group">
+          <div v-if="showMore(name)" class="form-group">
             <label :for="'spfx' + i" :title="t('person.nameFields.surnamePrefix')">{{ t('person.nameFields.short.spfx') }}</label>
             <InputText :id="'spfx' + i" v-model="name.surname_prefix" :placeholder="t('person.nameFields.surnamePrefixPlaceholder')" fluid />
           </div>
@@ -79,7 +91,7 @@ function makePrimary(i) {
             <label :for="'surn' + i" :title="t('person.nameFields.surname')">{{ t('person.nameFields.short.surname') }}{{ i === 0 ? ' *' : '' }}</label>
             <InputText :id="'surn' + i" v-model="name.surname" :invalid="!!errors[i]?.surname" :placeholder="t('person.nameFields.surnamePlaceholder')" fluid />
           </div>
-          <div class="form-group">
+          <div v-if="showMore(name)" class="form-group">
             <label :for="'nsfx' + i" :title="t('person.nameFields.suffix')">{{ t('person.nameFields.short.suffix') }}</label>
             <InputText :id="'nsfx' + i" v-model="name.name_suffix" :placeholder="t('person.nameFields.suffixPlaceholder')" fluid />
           </div>
@@ -87,13 +99,17 @@ function makePrimary(i) {
         <small v-if="errors[i]?.given_name" class="error-msg">{{ errors[i].given_name }}</small>
 
         <div class="name-grid-2">
-          <div class="form-group">
+          <div v-if="i > 0 || showMore(name)" class="form-group">
             <label :title="t('person.nameFields.typeLabel')">{{ t('person.nameFields.short.type') }}</label>
             <Select v-model="name.name_type" :options="nameTypeOptions" option-label="label" option-value="value" fluid />
           </div>
-          <div class="form-group">
+          <div v-if="showMore(name)" class="form-group">
             <label :for="'nick' + i" :title="t('person.nameFields.nickname')">{{ t('person.nameFields.short.nick') }}</label>
             <InputText :id="'nick' + i" v-model="name.nickname" :placeholder="t('person.nameFields.nicknamePlaceholder')" fluid />
+          </div>
+          <div v-else class="name-more">
+            <Button :label="t('person.nameFields.more')" icon="pi pi-plus" text size="small" severity="secondary"
+              v-tooltip.top="t('person.nameFields.moreHint')" @click="openMore(i)" />
           </div>
           <div class="name-grid-actions">
             <template v-if="i > 0">

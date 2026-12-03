@@ -918,6 +918,8 @@ export default {
       },
       typeLabel:               'Type',
       addBtn:                  'Add another name',
+      more:                    'More name parts',
+      moreHint:                'Prefix (Dr.), surname prefix (von), suffix (Jr.), nickname, name type',
       primaryRequired:         'First name or surname is required',
       prefix:                  'Prefix (NPFX)',
       prefixPlaceholder:       'Dr., Prof.',
