@@ -991,7 +991,7 @@ export default {
       noDate:          'ohne Datum',
       addBtn:          'Ereignis hinzufügen',
       dateLabel:       'Datum',
-      datePlaceholder: '15 JAN 1920',
+      datePlaceholder: '8.3.1960',
       datePreview:     'wird zu',
       dateHint:        'z. B. 8.3.1960 · 3.1960 · 1960-1970 · um 1850 · vor 1900 · zwischen 1850 und 1860',
       dateError:       'Datum nicht erkannt (z. B. 8.3.1960, März 1850, um 1850, 1960-1970)',
