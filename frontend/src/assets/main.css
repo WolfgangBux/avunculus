@@ -22,7 +22,7 @@
   --color-family:        #3b7dd8;   /* Familienorte auf der Personenkarte */
   --color-gen1:          #2e9e5b;   /* Orte der Eltern auf der Personenkarte */
   --color-gen2:          #8e5cc8;   /* Orte der Großeltern */
-  --focus-ring:          0 0 0 3px rgba(232,100,27,.18);
+  --focus-ring:          0 0 0 2px var(--color-primary);   /* deutlich sichtbar: Tastaturbedienung */
 
   /* Geschlechter-Farben (Avatar, Karten, Chips) */
   /* Nur Kleinbuchstaben in Variablennamen: mod_pagespeed (z. B. bei Hetzner) schreibt sie beim Minimieren klein,
@@ -1698,6 +1698,7 @@ html {
   font: inherit; font-size: .75rem; color: var(--color-muted); cursor: pointer;
 }
 .rel-add:hover, .rel-add:focus-visible { color: var(--color-primary); border-color: var(--color-primary); }
+.rel-add:focus-visible, .rel-family:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .rel-add .pi { font-size: .6rem; }
 .rel-marriage { font-weight: 500; font-variant-numeric: tabular-nums; }
 .rel-marriage .pi { font-size: .6rem; color: var(--color-primary); }

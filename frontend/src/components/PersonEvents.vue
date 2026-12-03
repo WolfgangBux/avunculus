@@ -2,7 +2,7 @@
 import RecordLink from './RecordLink.vue'
 // Ereignisse einer Person: eine Zeile je Ereignis, Klick klappt die Leseansicht auf, der Stift den Editor.
 // Auf Wunsch dazwischen Ereignisse der Familie (Heirat, Kinder, Tod von Partner/Eltern).
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, nextTick } from 'vue'
 import Button from 'openvue/button'
 import ToggleSwitch from 'openvue/toggleswitch'
 import MediaStrip from './MediaStrip.vue'
@@ -10,7 +10,7 @@ import CitationView from './CitationView.vue'
 import PersonEventEditor from './PersonEventEditor.vue'
 import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
-import { focusFirst } from '../focusFirst.js'
+import { focusFirst, focusAt, escapeCloses } from '../focusFirst.js'
 import { removeWithUndo } from '../composables/undo.js'
 import { displayDate, assoRole } from '../format.js'
 import { useRelativeEvents } from '../composables/relativeEvents.js'
@@ -76,7 +76,23 @@ function removeEvent(ei) {
     open.value = null
     expanded.value = {}   // Indizes haben sich verschoben
   })
+  focusAt(listEl, LINES, ei, '.event-add-row button')   // nicht auf dem Papierkorb des nächsten Ereignisses bleiben
 }
+
+// Tastatur: Bearbeiten setzt den Fokus ins erste Feld, Fertig/Escape zurück auf die Zeile (die nach dem
+// Einordnen an anderer Stelle stehen kann)
+const LINES = '.event-item:not(.event-rel) > .event-line'
+function editEvent(ei) {
+  open.value = ei
+  focusFirst(() => listEl.value?.querySelector('.event-item.open .event-editor'))
+}
+async function closeEvent() {
+  const evt = events.value[open.value]
+  open.value = null
+  await nextTick()
+  focusAt(listEl, LINES, Math.max(0, events.value.indexOf(evt)))
+}
+const onEditorKey = () => { if (escapeCloses()) closeEvent() }
 const goRel = rel => rel.family ? emit('go-family', rel.familyId) : emit('go-person', rel.personId)
 </script>
 
@@ -101,7 +117,8 @@ const goRel = rel => rel.family ? emit('go-family', rel.familyId) : emit('go-per
       <template v-for="{ evt, ei, rel } in eventRows" :key="rel ? 'rel' + (rel.involved ? 'i' : '') + rel.type + rel.date + (rel.personId ?? rel.familyId) : ei">
       <!-- Ereignis aus der Familie bzw. Beteiligung bei anderen (nur lesen; Klick öffnet Person bzw. Familie) -->
       <li v-if="rel" :class="['event-item', 'event-rel', { 'event-involved': rel.involved }]">
-        <div class="event-line" role="button" tabindex="0" @click="goRel(rel)" @keydown.enter="goRel(rel)">
+        <div class="event-line" role="button" tabindex="0" @click="goRel(rel)" @keydown.enter.self="goRel(rel)"
+          @keydown.space.self.prevent="goRel(rel)">
           <RecordLink :type="rel.family ? 'family' : 'person'" :id="rel.family ? rel.familyId : rel.personId" wrap>
           <span class="event-icon">
             <template v-if="rel.symbol">{{ rel.symbol }}</template>
@@ -126,7 +143,7 @@ const goRel = rel => rel.family ? emit('go-family', rel.familyId) : emit('go-per
       <li v-else :class="['event-item', { open: open === ei, viewing: open !== ei && expanded[ei], invalid: errors[ei]?.event_date }]">
         <!-- Zeile -->
         <div v-if="open !== ei" class="event-line" role="button" tabindex="0" :aria-expanded="!!expanded[ei]"
-          @click="toggle(ei)" @keydown.enter="toggle(ei)">
+          @click="toggle(ei)" @keydown.enter.self="toggle(ei)" @keydown.space.self.prevent="toggle(ei)">
           <span class="event-icon">
             <template v-if="eventSymbol(evt.event_type)">{{ eventSymbol(evt.event_type) }}</template>
             <i v-else :class="['pi', eventIcon(evt.event_type)]" />
@@ -145,7 +162,7 @@ const goRel = rel => rel.family ? emit('go-family', rel.familyId) : emit('go-per
             <span v-if="evt.notes" class="event-badge" :title="evt.notes"><i class="pi pi-comment" /></span>
           </span>
           <span class="name-line-actions" @click.stop>
-            <Button v-if="canEdit" icon="pi pi-pencil" text rounded size="small" :aria-label="t('action.edit')" v-tooltip.top="t('action.edit')" @click="open = ei" />
+            <Button v-if="canEdit" icon="pi pi-pencil" text rounded size="small" :aria-label="t('action.edit')" v-tooltip.top="t('action.edit')" @click="editEvent(ei)" />
             <Button v-if="canEdit" icon="pi pi-trash" text rounded size="small" severity="danger" :aria-label="t('action.remove')" v-tooltip.top="t('action.remove')" @click="removeEvent(ei)" />
             <i :class="['pi', expanded[ei] ? 'pi-chevron-up' : 'pi-chevron-down', 'event-chevron']" />
           </span>
@@ -182,7 +199,7 @@ const goRel = rel => rel.family ? emit('go-family', rel.familyId) : emit('go-per
 
         <PersonEventEditor v-if="open === ei" :event="evt" :index="ei" :date-error="errors[ei]?.event_date ?? ''"
           :exclude-ids="excludeIds" v-model:details-open="detailsOpen[ei]" v-model:media-open="mediaOpen[ei]"
-          @remove="removeEvent(ei)" @done="open = null" />
+          @remove="removeEvent(ei)" @done="closeEvent" @keydown.esc.capture="onEditorKey" />
       </li>
       </template>
     </ul>

@@ -6,13 +6,13 @@ import Select from 'openvue/select'
 import Button from 'openvue/button'
 import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
-import { focusFirst } from '../focusFirst.js'
+import { focusFirst, focusAt, escapeCloses } from '../focusFirst.js'
 import { NAME_TYPE_VALUES, blankName, fullName } from '../personModel.js'
 import { removeWithUndo } from '../composables/undo.js'
 
 const names = defineModel({ type: Array, required: true })
 const open  = defineModel('open', { default: null })   // Index des aufgeklappten Namens
-defineProps({
+const props = defineProps({
   errors:  { type: Array, default: () => [] },   // je Name { given_name?, surname? }
   editing: { type: Boolean, default: false },    // bestehende Person (Hauptname lässt sich zuklappen)
 })
@@ -40,6 +40,23 @@ function addName() {
 }
 function removeName(i) {
   removeWithUndo(names.value, i, t('undo.name', { name: fullName(names.value[i]) || t('person.nameFields.empty') }), () => { open.value = null })
+  focusAt(rootEl, LINES, i)
+}
+
+// Tastatur: Bearbeiten setzt den Fokus ins erste Feld, Fertig/Escape zurück auf die Zeile
+const LINES = ':scope > .name-entry > .name-line'
+function editName(i) {
+  open.value = i
+  focusFirst(() => rootEl.value?.querySelectorAll(':scope > .name-entry')[i])
+}
+function closeName() {
+  const i = open.value
+  open.value = null
+  focusAt(rootEl, LINES, i)
+}
+// Escape schließt – nicht den Hauptnamen einer neuen Person, der offen bleibt (dort gibt es kein „Fertig“)
+function onEntryKey(e, i) {
+  if (open.value === i && escapeCloses() && (i > 0 || props.editing)) closeName()
 }
 function makePrimary(i) {
   const [n] = names.value.splice(i, 1)
@@ -53,11 +70,12 @@ function makePrimary(i) {
   <fieldset ref="rootEl">
     <legend>{{ t('person.sections.names') }}</legend>
     <div v-for="(name, i) in names" :key="i"
-      :class="['name-entry', { 'name-entry-primary': i === 0 && open === i, 'name-entry-line': open !== i }]">
+      :class="['name-entry', { 'name-entry-primary': i === 0 && open === i, 'name-entry-line': open !== i }]"
+      @keydown.esc.capture="e => onEntryKey(e, i)">
 
       <!-- Name eingeklappt: eine Zeile (Hauptname mit Stern) -->
       <div v-if="open !== i" :class="['name-line', { 'name-line-primary': i === 0 }]" role="button" tabindex="0"
-        @click="open = i" @keydown.enter="open = i">
+        @click="editName(i)" @keydown.enter.self="editName(i)" @keydown.space.self.prevent="editName(i)">
         <i v-if="i === 0" class="pi pi-star-fill name-primary-star" :title="t('person.nameFields.primary')" />
         <span class="name-type-badge">{{ t('person.nameTypes.' + name.name_type) }}</span>
         <span class="name-line-text">{{ fullName(name) || t('person.nameFields.empty') }}</span>
@@ -65,7 +83,7 @@ function makePrimary(i) {
           <Button v-if="canEdit && (i > 0)" icon="pi pi-star" text rounded size="small" severity="secondary"
             :aria-label="t('person.nameFields.makePrimary')" v-tooltip.top="t('person.nameFields.makePrimary')" @click="makePrimary(i)" />
           <Button icon="pi pi-pencil" text rounded size="small"
-            :aria-label="t('action.edit')" v-tooltip.top="t('action.edit')" @click="open = i" />
+            :aria-label="t('action.edit')" v-tooltip.top="t('action.edit')" @click="editName(i)" />
           <Button v-if="canEdit && (names.length > 1)" icon="pi pi-trash" text rounded size="small" severity="danger"
             :aria-label="t('action.remove')" v-tooltip.top="t('action.remove')" @click="removeName(i)" />
         </span>
@@ -117,12 +135,12 @@ function makePrimary(i) {
                 :aria-label="t('person.nameFields.makePrimary')" v-tooltip.top="t('person.nameFields.makePrimary')" @click="makePrimary(i)" />
               <Button v-if="canEdit" icon="pi pi-trash" text rounded severity="danger"
                 :aria-label="t('action.remove')" v-tooltip.top="t('action.remove')" @click="removeName(i)" />
-              <Button :label="t('person.nameFields.done')" icon="pi pi-check" size="small" outlined @click="open = null" />
+              <Button :label="t('person.nameFields.done')" icon="pi pi-check" size="small" outlined @click="closeName" />
             </template>
             <template v-else>
               <Button v-if="canEdit && (names.length > 1)" icon="pi pi-trash" text rounded severity="danger"
                 :aria-label="t('action.remove')" v-tooltip.top="t('action.remove')" @click="removeName(i)" />
-              <Button v-if="editing" :label="t('person.nameFields.done')" icon="pi pi-check" size="small" outlined @click="open = null" />
+              <Button v-if="editing" :label="t('person.nameFields.done')" icon="pi pi-check" size="small" outlined @click="closeName" />
             </template>
           </div>
         </div>

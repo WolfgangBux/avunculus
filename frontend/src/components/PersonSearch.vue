@@ -1,5 +1,5 @@
 <script setup>
-import { ref, nextTick } from 'vue'
+import { ref, nextTick, onMounted } from 'vue'
 import AutoComplete from 'openvue/autocomplete'
 import Button from 'openvue/button'
 import InputText from 'openvue/inputtext'
@@ -54,6 +54,10 @@ function onSelect(event) {
   selected.value = null
 }
 
+// In einem Dialog setzt dieser beim Öffnen den Fokus selbst (auf „Schließen“) – außer es gibt ein Feld mit autofocus
+const rootEl = ref(null)
+onMounted(() => rootEl.value?.querySelector('input')?.setAttribute('autofocus', ''))
+
 // ── Neue Person anlegen ──
 const open    = ref(false)
 const saving  = ref(false)
@@ -90,7 +94,7 @@ async function create() {
 </script>
 
 <template>
-  <div v-if="!open" class="person-search">
+  <div v-if="!open" ref="rootEl" class="person-search">
     <AutoComplete
       v-model="selected"
       :suggestions="suggestions"

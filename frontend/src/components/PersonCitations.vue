@@ -6,7 +6,7 @@ import CitationView from './CitationView.vue'
 import CitationFields from './CitationFields.vue'
 import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
-import { focusFirst } from '../focusFirst.js'
+import { focusFirst, focusAt, escapeCloses } from '../focusFirst.js'
 import { blankCitation } from '../personModel.js'
 import { removeWithUndo } from '../composables/undo.js'
 
@@ -19,7 +19,22 @@ function add() {
   open.value = citations.value.length - 1
   focusFirst(() => rootEl.value?.querySelector(':scope > .sub-card'))
 }
-function remove(i) { removeWithUndo(citations.value, i, t('undo.citation'), () => { open.value = null }) }
+function remove(i) {
+  removeWithUndo(citations.value, i, t('undo.citation'), () => { open.value = null })
+  focusAt(rootEl, LINES, i, '.slot-add')
+}
+
+// Tastatur: Bearbeiten setzt den Fokus ins erste Feld, Fertig/Escape zurück auf die Zeile
+const LINES = ':scope > .name-entry .name-line-actions > :first-child'
+function editEntry(i) {
+  open.value = i
+  focusFirst(() => rootEl.value?.querySelector(':scope > .sub-card'))
+}
+function closeEntry() {
+  const i = open.value
+  open.value = null
+  focusAt(rootEl, LINES, i)
+}
 </script>
 
 <template>
@@ -31,16 +46,16 @@ function remove(i) { removeWithUndo(citations.value, i, t('undo.citation'), () =
           <CitationView :citation="cit" />
           <span class="name-line-actions" @click.stop>
             <Button v-if="canEdit" icon="pi pi-pencil" text rounded size="small"
-              :aria-label="t('action.edit')" v-tooltip.top="t('action.edit')" @click="open = ci" />
+              :aria-label="t('action.edit')" v-tooltip.top="t('action.edit')" @click="editEntry(ci)" />
             <Button v-if="canEdit" icon="pi pi-trash" text rounded size="small" severity="danger"
               :aria-label="t('action.remove')" v-tooltip.top="t('action.remove')" @click="remove(ci)" />
           </span>
         </div>
       </div>
-      <div v-else class="sub-card person-cit">
+      <div v-else class="sub-card person-cit" @keydown.esc.capture="escapeCloses() && closeEntry()">
         <CitationFields :citation="cit" :id-prefix="`p${ci}_`" @remove="remove(ci)">
           <div class="sub-wide asso-done">
-            <Button :label="t('person.nameFields.done')" icon="pi pi-check" size="small" outlined @click="open = null" />
+            <Button :label="t('person.nameFields.done')" icon="pi pi-check" size="small" outlined @click="closeEntry" />
           </div>
         </CitationFields>
       </div>

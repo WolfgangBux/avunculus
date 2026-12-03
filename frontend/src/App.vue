@@ -290,11 +290,12 @@ export default defineComponent({
       if (shown && person?.id) editingPerson.value = person
     }
     function onCancelEditPerson() { editingPerson.value = null }
-    // „Neue Person“: ist schon keine gewählt (das Formular zeigt eine eben erfasste), Formular ausdrücklich leeren
+    // „Neue Person“: Formular ausdrücklich leeren (auch wenn schon keine gewählt ist, das Formular aber eine eben
+    // erfasste zeigt) und den Fokus in den Vornamen setzen
     const newPersonKey = ref(0)
     function newPerson() {
-      if (editingPerson.value) editingPerson.value = null
-      else newPersonKey.value++
+      editingPerson.value = null
+      newPersonKey.value++
     }
 
     const familyAdding  = ref(null)   // gleich Vater, Mutter oder Partner suchen bzw. anlegen

@@ -1,7 +1,7 @@
 <script setup>
 // Person anzeigen und bearbeiten. Die Abschnitte (Namen, Ereignisse, Quellen, verknüpfte Personen)
 // sind eigene Komponenten; hier: Kopf, Laden, Prüfen, automatisches Speichern, Wechsel zu Verwandten.
-import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, watch, onBeforeUnmount, nextTick } from 'vue'
 import MultiSelect  from 'openvue/multiselect'
 import Textarea     from 'openvue/textarea'
 import Button       from 'openvue/button'
@@ -34,7 +34,7 @@ const props = defineProps({
   editPerson:    { type: Object, default: null },
   startPersonId: { type: Number, default: null },   // Startperson des Baums
   refresh:       Number,   // ändert sich, wenn Beziehungen anderswo geändert wurden
-  newKey:        Number,   // ändert sich bei „Neue Person“: leeres Formular, auch wenn schon keine Person gewählt ist
+  newKey:        Number,   // ändert sich bei „Neue Person“: leeres Formular (auch wenn schon keine Person gewählt ist), Fokus in den Vornamen
 })
 const emit = defineEmits(['person-saved', 'edit-person', 'edit-family', 'relations', 'relatives-tree', 'relationship', 'set-start', 'open-place'])
 
@@ -167,7 +167,11 @@ const { status, flush, startNew } = useRecordAutosave({
   saved:  (person, shown) => emit('person-saved', person, shown),
 })
 
-watch(() => props.newKey, startNew)
+watch(() => props.newKey, async () => {
+  startNew()
+  await nextTick()
+  document.getElementById('givn0')?.focus()   // gleich den Namen tippen können
+})
 onBeforeUnmount(clearUndo)
 
 // ── Wechsel zu Verwandten – erst speichern; geht das nicht, nachfragen ──
