@@ -1687,7 +1687,7 @@ html {
 .rel-marriage .pi { font-size: .6rem; color: var(--color-primary); }
 
 @media (max-width: 600px) { .relations-row { grid-template-columns: 1fr; } }
-.relations-bottom { margin-top: .5rem; margin-bottom: 0; }
+.relations-section { margin-top: .25rem; }
 
 /* Gewählte Person, die nicht in den geladenen Seiten steht: oben angeheftet */
 .person-card.pinned { position: relative; margin-bottom: .55rem; }

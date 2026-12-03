@@ -249,6 +249,10 @@ const relativesTree = () => emit('relatives-tree', { id: personId.value, name: h
       :person-id="personId" :errors="eventErrors" :refresh="refresh" :associated-in="editPerson?.associated_in"
       @go-person="goPerson" @go-family="goFamily" />
 
+    <!-- ── Beziehungen: Eltern, Geschwister, Partner, Kinder (anklickbar) ── -->
+    <PersonRelations class="relations-section" v-if="isEditing" :person-id="personId" :person="editPerson" :refresh="refresh"
+      @edit-person="goPerson" @edit-family="goFamily" @manage="emit('relations', editPerson)" />
+
     <PersonCitations :key="'c' + formKey" v-model="form.citations" />
 
     <PersonAssociations :key="'a' + formKey" v-model="form.associations" v-model:expanded="assoExpanded"
@@ -267,10 +271,6 @@ const relativesTree = () => emit('relatives-tree', { id: personId.value, name: h
       <Textarea id="notes" v-model="form.notes" rows="2" auto-resize :placeholder="t('person.notes.placeholder')"
         :aria-label="t('person.notes.label')" fluid />
     </fieldset>
-
-    <!-- ── Beziehungen: Eltern, Geschwister, Partner, Kinder (anklickbar) ── -->
-    <PersonRelations class="relations-bottom" v-if="isEditing" :person-id="personId" :person="editPerson" :refresh="refresh"
-      @edit-person="goPerson" @edit-family="goFamily" @manage="emit('relations', editPerson)" />
 
     <!-- ── Karte: alle Orte der Person und ihrer Familien ── -->
     <PersonPlacesMap v-if="isEditing" :person-id="personId" :person="editPerson" :refresh="refresh"
