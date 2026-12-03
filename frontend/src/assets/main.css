@@ -1429,6 +1429,11 @@ button.branch-toggle:hover { background: var(--color-surface-alt); color: var(--
 .save-status .pi { font-size: .7rem; }
 .save-status-saved .pi { color: var(--color-success); }
 .save-status.save-status-invalid, .save-status.save-status-error { color: var(--color-error); }
+.save-status.save-status-incomplete { color: #8a5a00; }
+.save-status-incomplete .pi { color: #c98a00; }
+.unsaved-hint { display: flex; align-items: flex-start; gap: .6rem; }
+.unsaved-hint > .pi { margin-top: .2rem; }
+.person-header-sex.needed .sex-select { box-shadow: 0 0 0 2px #c98a00; }
 .save-retry {
   background: none; border: 0; padding: 0; font: inherit; color: var(--color-primary-dark);
   text-decoration: underline; cursor: pointer;

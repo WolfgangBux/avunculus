@@ -846,6 +846,12 @@ export default {
       placeholder: 'Person suchen…',
       noMatch:     'Keine Treffer',
     },
+    unsaved: {
+      title: 'Noch nicht gespeichert.',
+      both:  'Die Person wird angelegt, sobald oben rechts das Geschlecht gewählt und ein Vor- oder Nachname eingetragen ist.',
+      sex:   'Die Person wird angelegt, sobald oben rechts das Geschlecht gewählt ist.',
+      name:  'Die Person wird angelegt, sobald ein Vor- oder Nachname eingetragen ist.',
+    },
     titleNew:  'Person erfassen',
     titleEdit: 'Person bearbeiten',
     list: {

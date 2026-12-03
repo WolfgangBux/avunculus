@@ -128,6 +128,14 @@ function showErrors(res, isNew) {
   eventErrors.value = res.events
 }
 
+// Neue Person, noch nicht angelegt: deutlich sagen, was fehlt (Geschlecht, Name)
+const newMissing = computed(() => {
+  if (!canEdit.value || isEditing.value) return null
+  const res = check(form.value)
+  const sex = !!res.sex, name = !!res.names[0]
+  return sex || name ? { sex, name } : null
+})
+
 // ── Automatisch speichern ─────────────────────────────────
 /** Person ins Formular laden (null = leeres Formular für eine neue Person) */
 function load(person) {
@@ -216,7 +224,7 @@ const relativesTree = () => emit('relatives-tree', { id: personId.value, name: h
         <h2 class="person-header-name">{{ headerName }}</h2>
         <div v-if="headerLife" class="person-header-life">{{ headerLife }}</div>
       </div>
-      <div class="person-header-sex">
+      <div :class="['person-header-sex', { needed: newMissing?.sex }]">
         <SexSelect v-model="form.sex" :invalid="!!errors.sex" />
         <small v-if="errors.sex" class="error-msg">{{ errors.sex }}</small>
         <MultiSelect v-if="canEdit" v-model="form.restriction" :options="restrictionOptions" option-label="label" option-value="value"
@@ -224,6 +232,14 @@ const relativesTree = () => emit('relatives-tree', { id: personId.value, name: h
           :class="['restriction-select', { active: form.restriction.length }]" :aria-label="t('person.restriction.label')">
           <template #dropdownicon><i :class="['pi', form.restriction.length ? 'pi-lock' : 'pi-lock-open']" /></template>
         </MultiSelect>
+      </div>
+    </div>
+
+    <div v-if="newMissing" class="alert alert-warning unsaved-hint" role="status">
+      <i class="pi pi-exclamation-triangle" />
+      <div>
+        <strong>{{ t('person.unsaved.title') }}</strong>
+        {{ t(newMissing.sex && newMissing.name ? 'person.unsaved.both' : newMissing.sex ? 'person.unsaved.sex' : 'person.unsaved.name') }}
       </div>
     </div>
 

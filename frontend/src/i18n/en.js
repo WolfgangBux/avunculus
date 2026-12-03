@@ -846,6 +846,12 @@ export default {
       placeholder: 'Search person…',
       noMatch:     'No matches',
     },
+    unsaved: {
+      title: 'Not saved yet.',
+      both:  'The person will be created once a sex is chosen at the top right and a given name or surname is entered.',
+      sex:   'The person will be created once a sex is chosen at the top right.',
+      name:  'The person will be created once a given name or surname is entered.',
+    },
     titleNew:  'Add person',
     titleEdit: 'Edit person',
     list: {
