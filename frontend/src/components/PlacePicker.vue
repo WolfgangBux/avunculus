@@ -10,6 +10,7 @@ import { t } from '../i18n/index.js'
  *   v-model:place-name  – ganze Ortsangabe („Ratzing, Waldkirchen, …“)
  * Mit allowNew darf eine neue Ortsangabe getippt werden: place-id bleibt dann null, der Server
  * ordnet sie beim Speichern einem vorhandenen Ort zu oder legt die fehlenden Ebenen an.
+ * Getippter Text wird erst beim Verlassen des Felds gemeldet, eine Auswahl aus der Liste sofort.
  */
 const props = defineProps({
   placeId:     { type: [Number, String], default: null },
@@ -39,26 +40,38 @@ async function search(event) {
   }
 }
 
-// Tippen: Verknüpfung lösen (bei allowNew bleibt der Text als neue Ortsangabe)
+// Tippen ändert nur das Feld; übernommen wird beim Verlassen (sonst speichert das automatische Speichern
+// schon halbe Namen – „Rat“, „Ratz“ … – und legt sie als neue Orte an)
+const typed = ref(false)
 function onInput(v) {
   if (typeof v !== 'string') return
   text.value = v
-  emit('update:placeId', null)
-  emit('update:placeName', v)
+  typed.value = true
 }
 function onSelect(e) {
+  typed.value = false
   text.value = e.value.full_name
   emit('update:placeId', e.value.id)
   emit('update:placeName', e.value.full_name)
 }
-// Ohne allowNew: nicht gewählte Eingabe verwerfen
+// Feld verlassen oder Enter (schickt ggf. das Formular ab): getippten Text übernehmen
 function onBlur() {
-  if (!props.allowNew && !props.placeId && text.value) { text.value = ''; emit('update:placeName', '') }
+  if (!typed.value) return
+  typed.value = false
+  const v = text.value
+  if (props.allowNew || !v.trim()) {
+    // getippte Ortsangabe: Verknüpfung lösen, der Server ordnet sie beim Speichern zu
+    emit('update:placeId', null)
+    emit('update:placeName', v)
+  } else {
+    // ohne allowNew: nicht gewählte Eingabe verwerfen, der bisherige Ort bleibt
+    text.value = props.placeName ?? ''
+  }
 }
 </script>
 
 <template>
-  <div class="place-picker">
+  <div class="place-picker" @keydown.enter.capture="onBlur">
     <AutoComplete
       :model-value="text"
       :suggestions="suggestions"
@@ -83,8 +96,10 @@ function onBlur() {
         </div>
       </template>
     </AutoComplete>
+    <template v-if="!typed">
     <i v-if="placeId" class="pi pi-link place-picker-state linked" v-tooltip.top="t('place.picker.linked')" />
     <i v-else-if="allowNew && placeName?.trim()" class="pi pi-plus-circle place-picker-state new" v-tooltip.top="t('place.picker.new')" />
+    </template>
   </div>
 </template>
 
