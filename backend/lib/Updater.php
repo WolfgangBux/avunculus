@@ -44,7 +44,7 @@ final class Updater
         $release = is_array($cached) ? $cached : null;
         if ($refresh || !$release || time() - (int) ($release['checked_at'] ?? 0) > self::CHECK_INTERVAL) {
             try {
-                $release = $this->fetchLatest();
+                $release = $this->fetchLatest($refresh);
                 Settings::set($this->db, 'update_check', json_encode($release, JSON_UNESCAPED_UNICODE));
             } catch (\Throwable $e) {
                 error_log('[Avunculus] Update-Prüfung fehlgeschlagen: ' . $e->getMessage());
@@ -101,14 +101,18 @@ final class Updater
         return AppInfo::siteUrl();
     }
 
-    /** Antwort „neuestes Release“ im Format der GitHub-API: über die Homepage, sonst direkt von GitHub */
-    private function latestRelease(): mixed
+    /**
+     * Antwort „neuestes Release“ im Format der GitHub-API: über die Homepage, sonst direkt von GitHub.
+     * fresh (Admin klickt „Jetzt prüfen“): die Homepage fragt GitHub neu, statt ihre zwischengespeicherte Antwort zu geben
+     */
+    private function latestRelease(bool $fresh = false): mixed
     {
         if (isset($_ENV['UPDATE_API'])) return json_decode(self::http($_ENV['UPDATE_API']), true);   // nur für Tests
         if (self::statsEnabled()) {
             $query = http_build_query(['id' => $this->installId(), 'v' => AppInfo::version(),
                                        'php' => PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION]
-                                      + (($url = $this->sharedUrl()) ? ['url' => $url] : []));
+                                      + (($url = $this->sharedUrl()) ? ['url' => $url] : [])
+                                      + ($fresh ? ['fresh' => 1] : []));
             try {
                 $api = $_ENV['STATS_API'] ?? self::STATS_API;   // STATS_API nur für Tests
                 $r   = json_decode(self::http($api . '?' . $query, 10), true);
@@ -135,9 +139,9 @@ final class Updater
     }
 
     /** @return array{version: string, notes: string, url: string, published_at: string, zip: ?string, sha256: ?string, checked_at: int} */
-    private function fetchLatest(): array
+    private function fetchLatest(bool $fresh = false): array
     {
-        $r = $this->latestRelease();
+        $r = $this->latestRelease($fresh);
         if (!is_array($r) || empty($r['tag_name'])) throw new RuntimeException('Unerwartete Antwort von GitHub');
         $version = ltrim((string) $r['tag_name'], 'v');
         if (!preg_match('/^\d+\.\d+\.\d+$/', $version)) throw new RuntimeException("Unbekanntes Versionsformat: {$r['tag_name']}");
