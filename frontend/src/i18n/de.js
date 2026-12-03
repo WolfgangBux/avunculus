@@ -159,7 +159,7 @@ export default {
     wikidata: {
       searchTitle:       'Ort in Wikidata suchen',
       searchPlaceholder: 'Ortsname',
-      searchHint:        'Ein Klick übernimmt Kennung, Koordinaten, GOV-Kennung, Art und Namen in anderen Sprachen ins Formular. Gespeichert wird automatisch.',
+      searchHint:        'Ein Klick übernimmt Kennung, Koordinaten, GOV-Kennung, Art, Namen in anderen Sprachen und religiöse Verwaltungseinheiten ins Formular. Gespeichert wird automatisch.',
       noResults:         'Nichts gefunden.',
       fits:              'Beschreibung nennt einen übergeordneten Ort',
       namesTaken:        '{{n}} andere Namen',
@@ -168,6 +168,7 @@ export default {
       fetch:   'Von Wikidata übernehmen',
       taken:   'Von „{{label}}“ übernommen: {{what}}.',
       error:   'Wikidata konnte nicht abgefragt werden.',
+      unitsTaken: '{{n}} religiöse Verwaltungseinheit(en)',
     },
     match: {
       title:     'Mit Wikidata abgleichen',
@@ -198,6 +199,9 @@ export default {
       add:        'Hinzufügen',
       placeholder:'Pfarrei, Kirchengemeinde, Kultusgemeinde … suchen',
       upperPlaceholder: 'Dekanat, Bistum, Landeskirche … suchen',
+      wdNamed:    'Wikidata nennt außerdem (noch nicht als Ort erfasst):',
+      wdCreate:   'Als Ort anlegen und zuordnen',
+      wdCreated:  '„{{name}}“ angelegt und zugeordnet.',
       upperHint:  'Übergeordnete Einheit wie Dekanat, Bistum, Landeskirche, Bezirksrabbinat – unabhängig von der politischen Zugehörigkeit. Mehrere Zeilen bei Wechseln (mit Zeitraum).',
       from:       'ab Jahr',
       to:         'bis Jahr',

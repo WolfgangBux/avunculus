@@ -159,7 +159,7 @@ export default {
     wikidata: {
       searchTitle:       'Search Wikidata for the place',
       searchPlaceholder: 'Place name',
-      searchHint:        'A click copies the ID, coordinates, GOV ID, type and names in other languages into the form. Changes are saved automatically.',
+      searchHint:        'A click copies the ID, coordinates, GOV ID, type, names in other languages and religious units into the form. Changes are saved automatically.',
       noResults:         'Nothing found.',
       fits:              'Description mentions a parent place',
       namesTaken:        '{{n}} other names',
@@ -168,6 +168,7 @@ export default {
       fetch:   'Take from Wikidata',
       taken:   'Taken from “{{label}}”: {{what}}.',
       error:   'Wikidata could not be queried.',
+      unitsTaken: '{{n}} religious unit(s)',
     },
     match: {
       title:     'Match with Wikidata',
@@ -198,6 +199,9 @@ export default {
       add:        'Add',
       placeholder:'Search parish, congregation, community …',
       upperPlaceholder: 'Search deanery, diocese, regional church …',
+      wdNamed:    'Wikidata also names (not yet a place here):',
+      wdCreate:   'Create as place and assign',
+      wdCreated:  'Created and assigned “{{name}}”.',
       upperHint:  'Higher unit such as deanery, diocese, regional church, district rabbinate – independent of the political parent. Use several rows for changes (with years).',
       from:       'from year',
       to:         'to year',

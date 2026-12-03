@@ -86,6 +86,26 @@ class PlaceController extends TreeScopedController
         $this->json(array_map(fn($r) => [...$r, 'id' => (int) $r['id'], 'uses' => (int) $r['uses']], $stmt->fetchAll()));
     }
 
+    // GET /api/places/by-wikidata?ids=Q1,Q2  –  Orte mit diesen Wikidata-Kennungen: [{id, full_name, wikidata_id}]
+    // (bei mehreren Orten mit derselben Kennung der mit der kleinsten id)
+    public function byWikidata(): void
+    {
+        $ids = array_values(array_unique(array_filter(array_map(
+            fn($v) => self::wikidataId(trim($v)), explode(',', (string) ($_GET['ids'] ?? ''))))));
+        $ids = array_slice($ids, 0, 50);
+        if (!$ids) { $this->json([]); return; }
+        $stmt = $this->db->prepare('SELECT MIN(id) AS id, UPPER(wikidata_id) AS wikidata_id FROM places
+                                    WHERE UPPER(wikidata_id) IN (' . implode(',', array_fill(0, count($ids), '?')) . ')
+                                    GROUP BY UPPER(wikidata_id)');
+        $stmt->execute($ids);
+        $rows = $stmt->fetchAll();
+        $name = $this->db->prepare('SELECT full_name FROM places WHERE id = ?');
+        $this->json(array_map(function ($r) use ($name) {
+            $name->execute([(int) $r['id']]);
+            return ['id' => (int) $r['id'], 'full_name' => $name->fetchColumn(), 'wikidata_id' => $r['wikidata_id']];
+        }, $rows));
+    }
+
     // GET /api/places/{id}  –  mit Pfad, Unterorten, anderen Namen und Ereignissen
     public function show(int $id, int $status = 200): void
     {

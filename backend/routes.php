@@ -88,6 +88,7 @@ return [
     // ── Orte (gemeinsame Ortsbasis; Zählungen je Stammbaum) ─────────────────────
     ['GET',    'places',                          PlaceController::class,      'index',            $G],
     ['GET',    'places/search',                   PlaceController::class,      'search',           $G],
+    ['GET',    'places/by-wikidata',              PlaceController::class,      'byWikidata',       $G],
     ['GET',    'places/{id}',                     PlaceController::class,      'show',             $G],
     ['POST',   'places',                          PlaceController::class,      'store',            $E],
     ['PUT',    'places/{id}',                     PlaceController::class,      'update',           $E],

@@ -1759,6 +1759,9 @@ html {
 .place-parish-row { display: grid; grid-template-columns: minmax(0, 1fr) 6.5rem 6.5rem auto; gap: .35rem; align-items: center; margin-bottom: .3rem; }
 @media (max-width: 600px) { .place-parish-row { grid-template-columns: 1fr 1fr; } .place-parish-row > :first-child { grid-column: 1 / -1; } }
 .place-parish-inherited { margin: .1rem 0 .3rem; }
+.place-parish-wd { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .75rem; margin: .25rem 0; }
+.place-parish-wd-item { display: inline-flex; align-items: center; gap: .25rem; }
+.place-parish-wd-item > a { color: var(--color-primary); font-size: .85rem; }
 .place-chip-years { color: var(--color-faint); font-size: .72rem; margin-left: .3rem; }
 .place-parish-inherited .record-link { color: var(--color-primary); }
 a.place-chip { text-decoration: none; }

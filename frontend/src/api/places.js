@@ -10,6 +10,8 @@ export const addPlaceName = (id, data)       => request('POST',   `/places/${id}
 export const deletePlace  = (id)             => request('DELETE', `/places/${id}`)
 export const deleteUnusedPlaces = ()          => request('POST',   '/places/delete-unused')
 export const applyWikidataMatches = (items) => request('POST', '/places/wikidata', { items })
+/** Orte mit diesen Wikidata-Kennungen: [{ id, full_name, wikidata_id }] */
+export const placesByWikidata = (ids) => request('GET', `/places/by-wikidata?ids=${encodeURIComponent(ids.join(','))}`)
 /** parish: true = religiöse Einheiten zuerst (Pfarreien vorn), 'upper' = übergeordnete (Dekanat, Bistum …) vorn */
 export const searchPlaces = (q, limit = 20, { parish = false } = {}) =>
   request('GET', `/places/search?q=${encodeURIComponent(q)}&limit=${limit}` + (parish ? `&parish=${parish === 'upper' ? 2 : 1}` : ''))
@@ -39,7 +41,9 @@ export async function searchWikidata(query, lang = 'de') {
 
 /**
  * Angaben eines Objekts: Bezeichnung, Koordinaten (P625), GOV-Kennung (P2503),
- * Art (P31, z. B. „Stadt in Deutschland“) und Bezeichnungen in anderen Sprachen.
+ * Art (P31, z. B. „Stadt in Deutschland“), Bezeichnungen in anderen Sprachen, politischer Oberort (P131, nur
+ * Kennung) und religiöse Verwaltungseinheiten: „liegt in der kirchlichen Verwaltungseinheit“ (P5607, mit Start-/
+ * Endzeit P580/P582) und „Diözese“ (P708) – units: [{ qid, label, year_from, year_to, diocese }].
  */
 export async function fetchWikidataPlace(qid) {
   const data   = await wd({ action: 'wbgetentities', ids: qid, props: 'claims|labels', languages: WD_LANGS.join('|') })
@@ -47,14 +51,27 @@ export async function fetchWikidataPlace(qid) {
   if (!entity || entity.missing !== undefined) throw new Error('missing')
   const claim = p => entity.claims?.[p]?.find(c => c.rank === 'preferred') ?? entity.claims?.[p]?.[0]
   const coord = claim('P625')?.mainsnak?.datavalue?.value
+  const all   = p => (entity.claims?.[p] ?? []).filter(c => c.rank !== 'deprecated' && c.mainsnak?.datavalue?.value?.id)
+  const year  = (c, p) => { const m = c.qualifiers?.[p]?.[0]?.datavalue?.value?.time?.match(/^\+?(\d{1,4})-/); return m ? +m[1] || null : null }
+  const units = []
+  for (const [p, diocese] of [['P5607', false], ['P708', true]]) {
+    for (const c of all(p)) {
+      const qid = c.mainsnak.datavalue.value.id
+      if (!units.some(u => u.qid === qid)) units.push({ qid, label: qid, year_from: year(c, 'P580'), year_to: year(c, 'P582'), diocese })
+    }
+  }
 
+  // Bezeichnungen von Art und Einheiten in einer Abfrage
   let type = null
   const typeId = claim('P31')?.mainsnak?.datavalue?.value?.id
-  if (typeId) {
+  const ids    = [...new Set([typeId, ...units.map(u => u.qid)].filter(Boolean))].slice(0, 50)
+  if (ids.length) {
     try {
-      const td = await wd({ action: 'wbgetentities', ids: typeId, props: 'labels', languages: 'de|en' })
-      type = td.entities?.[typeId]?.labels?.de?.value ?? td.entities?.[typeId]?.labels?.en?.value ?? null
-    } catch { /* Art ist entbehrlich */ }
+      const ld  = await wd({ action: 'wbgetentities', ids: ids.join('|'), props: 'labels', languages: 'de|en' })
+      const lab = id => ld.entities?.[id]?.labels?.de?.value ?? ld.entities?.[id]?.labels?.en?.value ?? null
+      if (typeId) type = lab(typeId)
+      for (const u of units) u.label = lab(u.qid) ?? u.qid
+    } catch { /* Bezeichnungen sind entbehrlich */ }
   }
 
   return {
@@ -65,5 +82,7 @@ export async function fetchWikidataPlace(qid) {
     gov_id:    claim('P2503')?.mainsnak?.datavalue?.value ?? null,
     type,
     labels:    WD_LANGS.filter(l => entity.labels?.[l]).map(l => ({ language: l, name: entity.labels[l].value })),
+    parent:    claim('P131')?.mainsnak?.datavalue?.value?.id ?? null,
+    units,
   }
 }

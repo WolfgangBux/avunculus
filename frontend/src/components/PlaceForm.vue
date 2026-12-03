@@ -10,7 +10,8 @@ import SaveStatus from './SaveStatus.vue'
 import PlacePicker from './PlacePicker.vue'
 import CitationFields from './CitationFields.vue'
 import WikidataSearchDialog from './WikidataSearchDialog.vue'
-import { updatePlace, createPlace, mergePlace, deletePlace, fetchWikidataPlace, isParishType } from '../api/places.js'
+import { updatePlace, createPlace, mergePlace, deletePlace, fetchWikidataPlace, isParishType, placesByWikidata,
+         applyWikidataMatches } from '../api/places.js'
 import { searchSources, sourceLabel } from '../api/sources.js'
 import { useNotify, useAsk } from '../composables/feedback.js'
 import { useRecordAutosave } from '../composables/autosave.js'
@@ -53,6 +54,7 @@ function fill(p) {
   f.parent_name = p.full_name?.includes(', ') ? p.full_name.slice(p.full_name.indexOf(', ') + 2) : ''
   form.value = f
   errors.value = {}
+  if (wdUnitsFor !== p.id) wdUnits.value = []
   newChild.value = ''
   mergeId.value = null
   mergeName.value = ''
@@ -132,8 +134,7 @@ async function applyWikidata(qid) {
     }
     if (wd.gov_id && wd.gov_id !== govId.value) { f.gov_id = wd.gov_id; taken.push('GOV') }
     if (wd.type && !f.place_type) {
-      // „Stadt in Deutschland“ → „Stadt“, „Ortsteil von …“ → „Ortsteil“
-      f.place_type = wd.type.replace(/\s+(in|im|von|der|des)\s.*$/i, '').slice(0, 60)
+      f.place_type = shortType(wd.type)
       taken.push(t('place.fields.type'))
     }
     const labels = new Map()   // Name (klein) → { name, langs }
@@ -161,11 +162,70 @@ async function applyWikidata(qid) {
     }
     if (added) taken.push(t('place.wikidata.namesTaken', { n: added }))
     if (cited) taken.push(t('place.wikidata.namesCited', { n: cited }))
+    const units = await takeUnits(wd)
+    if (units) taken.push(t('place.wikidata.unitsTaken', { n: units }))
     notify.success(t('place.wikidata.taken', { what: taken.join(', '), label: wd.label }))
   } catch {
     notify.error(t('place.wikidata.error'))
   } finally {
     fetching.value = false
+  }
+}
+
+// Wikidata-Art kürzen: „Stadt in Deutschland“ → „Stadt“, „Ortsteil von …“ → „Ortsteil“
+const shortType = type => type.replace(/\s+(in|im|von|der|des)\s.*$/i, '').slice(0, 60)
+
+/**
+ * Religiöse Verwaltungseinheiten aus Wikidata (P5607, sonst P708 „Diözese“): Gibt es die Einheit schon als Ort
+ * (gleiche Wikidata-Kennung), kommt sie als weitere Zeile hinzu; sonst wird sie zum Anlegen angeboten (wdUnits).
+ * Die Diözese allein nur, wenn der Ort selbst eine Einheit ist oder noch keine Zuordnung hat – ein Dorf mit
+ * Pfarrei bekommt nicht zusätzlich das Bistum. Ergebnis: Zahl der hinzugefügten Zeilen.
+ */
+const wdUnits     = ref([])     // [{ qid, label, year_from, year_to }] – in Wikidata genannt, als Ort noch nicht vorhanden
+const creatingQid = ref(null)
+let   wdUnitsFor  = null        // Ort, zu dem wdUnits gehören
+async function takeUnits(wd) {
+  wdUnits.value = []
+  wdUnitsFor    = props.place.id
+  const f = form.value
+  let units = wd.units.filter(u => u.qid !== wd.id)
+  if (units.some(u => !u.diocese)) units = units.filter(u => !u.diocese)
+  else if (!isParish.value && f.parishes.some(r => r.parish_id)) units = []
+  if (!units.length) return 0
+  let known
+  try { known = await placesByWikidata(units.map(u => u.qid)) } catch { return 0 }
+  const byQid = new Map(known.map(k => [k.wikidata_id, k]))
+  const skip  = new Set([props.place.id, ...props.place.parish_members.map(m => m.place_id),
+                         ...(props.place.parishes_inherited?.parishes ?? []).map(r => r.parish_id)])
+  let n = 0
+  for (const u of units) {
+    const k = byQid.get(u.qid)
+    if (!k) { wdUnits.value.push(u); continue }
+    if (skip.has(k.id) || f.parishes.some(r => r.parish_id === k.id)) continue
+    f.parishes.push({ parish_id: k.id, parish_name: k.full_name, year_from: u.year_from ?? '', year_to: u.year_to ?? '' })
+    n++
+  }
+  return n
+}
+
+// In Wikidata genannte Einheit als Ort anlegen (unter ihrem politischen Oberort, wenn es den mit Wikidata-Kennung
+// gibt; mit Art, Koordinaten, GOV-Kennung) und zuordnen
+async function createUnit(u) {
+  creatingQid.value = u.qid
+  try {
+    const w = await fetchWikidataPlace(u.qid)
+    let parentId = null
+    if (w.parent) { try { parentId = (await placesByWikidata([w.parent]))[0]?.id ?? null } catch { /* oberste Ebene */ } }
+    const created = await createPlace({ name: w.label, parent_id: parentId })
+    await applyWikidataMatches([{ id: created.id, wikidata_id: w.id, latitude: w.latitude, longitude: w.longitude,
+                                  gov_id: w.gov_id, place_type: w.type ? shortType(w.type) : null }])
+    form.value.parishes.push({ parish_id: created.id, parish_name: created.full_name, year_from: u.year_from ?? '', year_to: u.year_to ?? '' })
+    wdUnits.value = wdUnits.value.filter(x => x.qid !== u.qid)
+    notify.success(t('place.parish.wdCreated', { name: created.full_name }))
+  } catch (e) {
+    notify.error(e?.error ?? t('place.wikidata.error'))
+  } finally {
+    creatingQid.value = null
   }
 }
 
@@ -413,7 +473,16 @@ const { status, flush, discard } = useRecordAutosave({
             <span v-if="yearsLabel(r)"> ({{ yearsLabel(r) }})</span>
           </template>
         </p>
-        <p v-else-if="!form.parishes.length" class="field-hint">{{ t('place.parish.none') }}</p>
+        <p v-else-if="!form.parishes.length && !wdUnits.length" class="field-hint">{{ t('place.parish.none') }}</p>
+        <div v-if="canEdit && wdUnits.length" class="place-parish-wd">
+          <span class="field-hint">{{ t('place.parish.wdNamed') }}</span>
+          <span v-for="u in wdUnits" :key="u.qid" class="place-parish-wd-item">
+            <a :href="`https://www.wikidata.org/wiki/${u.qid}`" target="_blank" rel="noopener">{{ u.label }}</a>
+            <span v-if="u.year_from || u.year_to" class="place-chip-years">{{ yearsLabel(u) }}</span>
+            <Button type="button" icon="pi pi-plus" size="small" text :label="t('place.parish.wdCreate')"
+              :loading="creatingQid === u.qid" :disabled="!!creatingQid" @click="createUnit(u)" />
+          </span>
+        </div>
         <small v-if="canEdit" class="field-hint">{{ t(isParish ? 'place.parish.upperHint' : 'place.parish.hint') }}</small>
       </fieldset>
 
