@@ -250,27 +250,41 @@ export function assignIds(rows, data, person) {
 }
 
 // ── Ereignisse nach Datum ordnen ───────────────────────────────
-// Lebensanfang und -ende: ohne Datum an den Anfang bzw. ans Ende; bei gleichem Datum in dieser Reihenfolge
-const START_TYPES = ['BIRT', 'CHR', 'BAPM']
-const END_TYPES   = ['DEAT', 'BURI', 'CREM']
-const typeRank = type => START_TYPES.includes(type) ? START_TYPES.indexOf(type) - 10
-  : END_TYPES.includes(type) ? END_TYPES.indexOf(type) + 10 : 0
+// Dieselben Regeln wie GedcomDate::sortEvents() im Backend – sonst ordnet der Server beim nächsten Laden anders.
+// Rangfolge bei gleichem oder fehlendem Datum: Geburt vor Taufe … Tod vor Begräbnis
+const LIFE_ORDER = {
+  BIRT: 1, CHR: 2, BAPM: 2, ENGA: 3, MARB: 3, MARC: 3, MARL: 3, MARR: 4,
+  DIVF: 6, DIV: 7, ANUL: 7,
+  DEAT: 10, CREM: 11, BURI: 11, PROB: 12,
+}
+const BEFORE_ALL = ['BIRT', 'CHR', 'BAPM']
+const AFTER_ALL  = ['DEAT', 'CREM', 'BURI', 'PROB']
 
 /**
- * Ereignisse an Ort und Stelle nach Datum ordnen. Undatierte Geburt/Taufe kommen an den Anfang, Tod/Begräbnis
- * ans Ende; andere undatierte Ereignisse bleiben, wo sie stehen. Liefert true, wenn sich die Reihenfolge ändert.
+ * Ereignisse an Ort und Stelle chronologisch ordnen. Ohne Datum: Geburt/Taufe neben ihr datiertes Gegenstück
+ * (undatierte Taufe hinter die Geburt), ohne eines an den Anfang; Tod/Begräbnis ebenso bzw. ans Ende; alle
+ * übrigen bleiben hinter ihrem bisherigen Vorgänger. Liefert true, wenn sich die Reihenfolge ändert.
  */
 export function sortEventsByDate(events) {
-  const rows = events.map((e, i) => {
+  const keys = events.map(e => {
     const date = e.event_date ? toGedcomDate(e.event_date, { period: isPeriodType(e.event_type) }) : ''
-    const key  = date && isValidGedcomDate(date) ? dateKey(date) : null
-    const rank = typeRank(e.event_type)
-    return { e, i, rank, key: key ?? (rank < 0 ? -Infinity : rank > 0 ? Infinity : null) }
+    return date && isValidGedcomDate(date) ? dateKey(date) : null
   })
-  const fixed  = new Set(rows.filter(r => r.key === null).map(r => r.i))
-  const sorted = rows.filter(r => r.key !== null).sort((a, b) => (a.key - b.key) || (a.rank - b.rank) || (a.i - b.i))
-  const out = rows.map(r => fixed.has(r.i) ? r : sorted.shift())
-  if (out.every((r, i) => r.i === i)) return false
-  events.splice(0, events.length, ...out.map(r => r.e))
+  const datedOf = types => events.flatMap((e, i) => keys[i] !== null && types.includes(e.event_type) ? [keys[i]] : [])
+  const start = datedOf(BEFORE_ALL), end = datedOf(AFTER_ALL)
+  let prev = -Infinity
+  const rows = events.map((e, i) => {
+    let key = keys[i]
+    if (key === null) {
+      key = BEFORE_ALL.includes(e.event_type) ? (start.length ? Math.min(...start) : -Infinity)
+        : AFTER_ALL.includes(e.event_type) ? (end.length ? Math.max(...end) : Infinity) : prev
+    } else {
+      prev = key
+    }
+    return { e, i, key, rank: LIFE_ORDER[e.event_type] ?? 5 }
+  })
+  rows.sort((a, b) => (a.key === b.key ? 0 : a.key < b.key ? -1 : 1) || (a.rank - b.rank) || (a.i - b.i))
+  if (rows.every((r, i) => r.i === i)) return false
+  events.splice(0, events.length, ...rows.map(r => r.e))
   return true
 }

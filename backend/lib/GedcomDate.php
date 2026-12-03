@@ -163,18 +163,28 @@ final class GedcomDate
     private const AFTER_ALL  = ['DEAT', 'CREM', 'BURI', 'PROB'];
 
     /**
-     * Ereignisse chronologisch ordnen. Ereignisse ohne Datum: Geburt/Taufe an den Anfang, Tod/Begräbnis
-     * ans Ende, alle übrigen bleiben hinter ihrem bisherigen Vorgänger. Stabil bei Gleichstand.
+     * Ereignisse chronologisch ordnen. Ereignisse ohne Datum: Geburt/Taufe neben ihr datiertes Gegenstück
+     * (undatierte Taufe hinter die Geburt), ohne eines an den Anfang; Tod/Begräbnis ebenso bzw. ans Ende;
+     * alle übrigen bleiben hinter ihrem bisherigen Vorgänger. Stabil bei Gleichstand.
+     * Gleiche Regeln im Formular: sortEventsByDate() in frontend/src/personModel.js.
      */
     public static function sortEvents(array $events, string $dateKey = 'event_date', string $typeKey = 'event_type'): array
     {
+        $events = array_values($events);
+        $keys   = array_map(fn($e) => self::sortKey($e[$dateKey] ?? null), $events);
+        $start  = $end = [];
+        foreach ($events as $i => $e) {
+            if ($keys[$i] === null) continue;
+            if (in_array($e[$typeKey] ?? '', self::BEFORE_ALL, true)) $start[] = $keys[$i];
+            if (in_array($e[$typeKey] ?? '', self::AFTER_ALL, true))  $end[]   = $keys[$i];
+        }
         $prev = PHP_INT_MIN;
-        foreach (array_values($events) as $i => $e) {
-            $key  = self::sortKey($e[$dateKey] ?? null);
+        foreach ($events as $i => $e) {
+            $key  = $keys[$i];
             $type = $e[$typeKey] ?? '';
             if ($key === null) {
-                $key = in_array($type, self::BEFORE_ALL, true) ? PHP_INT_MIN
-                     : (in_array($type, self::AFTER_ALL, true) ? PHP_INT_MAX : $prev);
+                $key = in_array($type, self::BEFORE_ALL, true) ? ($start ? min($start) : PHP_INT_MIN)
+                     : (in_array($type, self::AFTER_ALL, true) ? ($end ? max($end) : PHP_INT_MAX) : $prev);
             } else {
                 $prev = $key;
             }

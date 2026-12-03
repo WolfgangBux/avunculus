@@ -52,9 +52,10 @@ function reorder(keep = null) {
   mediaOpen.value   = remap(mediaOpen.value)
   return keep ? list.indexOf(keep) : null
 }
-// Ereignis verlassen (Editor zu oder ein anderes geöffnet): einordnen, das geöffnete bleibt offen
-watch(open, (now, prev) => {
-  if (prev == null || prev === now) return
+// Ereignis verlassen (Editor zu oder ein anderes geöffnet): einordnen, das geöffnete bleibt offen.
+// Nicht beim Laden einer Person (neue Liste, open wird zurückgesetzt) – Ansehen ordnet nichts um.
+watch([open, events], ([now, list], [prev, prevList]) => {
+  if (list !== prevList || prev == null || prev === now) return
   const target = now != null ? events.value[now] : null
   const at = reorder(target)
   if (target && at !== now) open.value = at
