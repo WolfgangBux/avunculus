@@ -8,6 +8,7 @@ import { useAsk } from '../composables/feedback.js'
 import { usePagedSearch } from '../composables/pagedSearch.js'
 import { mediaThumbUrl } from '../api/media.js'
 import { canEdit } from '../auth.js'
+import { scrollIntoList } from '../scrollList.js'
 import { currentTreeId } from '../trees.js'
 import { personListNav as nav } from '../composables/personListNav.js'
 import SurnameIndex from './SurnameIndex.vue'
@@ -98,7 +99,7 @@ export default defineComponent({
       if (jump) await loadAround(props.selectedId)
       await nextTick()
       // nach dem Nachladen in die Mitte; ein Klick in der Liste soll sie nicht verschieben
-      listEl.value?.querySelector('.person-card.selected')?.scrollIntoView({ block: jump ? 'center' : 'nearest' })
+      scrollIntoList(listEl.value, listEl.value?.querySelector('.person-card.selected'), jump ? 'center' : 'nearest')
     }
     onMounted(() => showSelected({ force: true }))
     watch(() => props.selectedId, () => showSelected())

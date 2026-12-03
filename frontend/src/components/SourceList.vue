@@ -11,6 +11,7 @@ import { useAsk } from '../composables/feedback.js'
 import { usePagedSearch } from '../composables/pagedSearch.js'
 import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
+import { scrollIntoList } from '../scrollList.js'
 
 const PAGE = 100
 
@@ -53,7 +54,7 @@ const meta = s => [s.author, s.abbreviation && s.abbreviation !== s.title ? s.ab
 const listEl = ref(null)
 watch(() => [props.selectedId, sources.value.length], async () => {
   await nextTick()
-  listEl.value?.querySelector('.source-card.selected')?.scrollIntoView({ block: 'nearest' })
+  scrollIntoList(listEl.value, listEl.value?.querySelector('.source-card.selected'))
 })
 </script>
 
