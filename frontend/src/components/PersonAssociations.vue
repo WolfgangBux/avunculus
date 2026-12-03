@@ -8,6 +8,7 @@ import { canEdit } from '../auth.js'
 import { focusFirst } from '../focusFirst.js'
 import { assoRole } from '../format.js'
 import { blankAssociation } from '../personModel.js'
+import { removeWithUndo } from '../composables/undo.js'
 
 const associations = defineModel({ type: Array, required: true })
 const expanded = defineModel('expanded', { type: Object, default: () => ({}) })   // Leseansicht je Index
@@ -25,7 +26,9 @@ function add() {
   open.value = associations.value.length - 1
   focusFirst(() => rootEl.value?.querySelector(':scope > .sub-card'))
 }
-function remove(i) { associations.value.splice(i, 1); open.value = null; expanded.value = {} }
+function remove(i) {
+  removeWithUndo(associations.value, i, t('undo.association'), () => { open.value = null; expanded.value = {} })
+}
 </script>
 
 <template>

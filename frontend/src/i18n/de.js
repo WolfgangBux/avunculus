@@ -775,6 +775,13 @@ export default {
     typeGed:  'GEDCOM-Datei',
     typeZip:  'ZIP-Archiv mit Medien',
   },
+  undo: {
+    button:      'Rückgängig',
+    name:        'Name „{{name}}“ entfernt',
+    event:       '„{{name}}“ entfernt',
+    citation:    'Quellenangabe entfernt',
+    association: 'Verknüpfte Person entfernt',
+  },
   relEvents: {
     descriptors: { religious: 'kirchlich', civil: 'standesamtlich' },
     toggle:     'Familienereignisse',

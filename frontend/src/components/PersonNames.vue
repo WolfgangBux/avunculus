@@ -8,6 +8,7 @@ import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
 import { focusFirst } from '../focusFirst.js'
 import { NAME_TYPE_VALUES, blankName, fullName } from '../personModel.js'
+import { removeWithUndo } from '../composables/undo.js'
 
 const names = defineModel({ type: Array, required: true })
 const open  = defineModel('open', { default: null })   // Index des aufgeklappten Namens
@@ -25,7 +26,9 @@ function addName() {
   open.value = names.value.length - 1
   focusFirst(() => rootEl.value?.querySelectorAll(':scope > .name-entry')[open.value])
 }
-function removeName(i)  { names.value.splice(i, 1); open.value = null }
+function removeName(i) {
+  removeWithUndo(names.value, i, t('undo.name', { name: fullName(names.value[i]) || t('person.nameFields.empty') }), () => { open.value = null })
+}
 function makePrimary(i) {
   const [n] = names.value.splice(i, 1)
   names.value.unshift(n)

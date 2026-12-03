@@ -11,6 +11,7 @@ import PersonEventEditor from './PersonEventEditor.vue'
 import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
 import { focusFirst } from '../focusFirst.js'
+import { removeWithUndo } from '../composables/undo.js'
 import { displayDate, assoRole } from '../format.js'
 import { useRelativeEvents } from '../composables/relativeEvents.js'
 import { blankEvent, eventSymbol, eventIcon, eventTitle, viewFields, filledCitations } from '../personModel.js'
@@ -45,9 +46,10 @@ function addEvent() {
   focusFirst(() => listEl.value?.querySelector('.event-item.open .event-editor'))
 }
 function removeEvent(ei) {
-  events.value.splice(ei, 1)
-  open.value = null
-  expanded.value = {}   // Indizes haben sich verschoben
+  removeWithUndo(events.value, ei, t('undo.event', { name: eventTitle(events.value[ei]) }), () => {
+    open.value = null
+    expanded.value = {}   // Indizes haben sich verschoben
+  })
 }
 const goRel = rel => rel.family ? emit('go-family', rel.familyId) : emit('go-person', rel.personId)
 </script>

@@ -8,6 +8,7 @@ import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
 import { focusFirst } from '../focusFirst.js'
 import { blankCitation } from '../personModel.js'
+import { removeWithUndo } from '../composables/undo.js'
 
 const citations = defineModel({ type: Array, required: true })
 const open = ref(null)   // Index der Quellenangabe in Bearbeitung
@@ -18,7 +19,7 @@ function add() {
   open.value = citations.value.length - 1
   focusFirst(() => rootEl.value?.querySelector(':scope > .sub-card'))
 }
-function remove(i) { citations.value.splice(i, 1); open.value = null }
+function remove(i) { removeWithUndo(citations.value, i, t('undo.citation'), () => { open.value = null }) }
 </script>
 
 <template>

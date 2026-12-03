@@ -1,7 +1,7 @@
 <script setup>
 // Person anzeigen und bearbeiten. Die Abschnitte (Namen, Ereignisse, Quellen, verknüpfte Personen)
 // sind eigene Komponenten; hier: Kopf, Laden, Prüfen, automatisches Speichern, Wechsel zu Verwandten.
-import { ref, reactive, computed, watch } from 'vue'
+import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
 import MultiSelect  from 'openvue/multiselect'
 import Textarea     from 'openvue/textarea'
 import Button       from 'openvue/button'
@@ -25,6 +25,7 @@ import { displayDate } from '../format.js'
 import { canEdit, isAdmin } from '../auth.js'
 import { useAsk, useNotify } from '../composables/feedback.js'
 import { useRecordAutosave } from '../composables/autosave.js'
+import { clearUndo } from '../composables/undo.js'
 import {
   RESTRICTION_VALUES, personFromApi, personToApi, sentRows, assignIds, isPeriodType, fullName,
 } from '../personModel.js'
@@ -140,6 +141,7 @@ const newMissing = computed(() => {
 // ── Automatisch speichern ─────────────────────────────────
 /** Person ins Formular laden (null = leeres Formular für eine neue Person) */
 function load(person) {
+  clearUndo()   // Rückgängig bezieht sich auf das bisherige Formular
   form.value         = personFromApi(person)
   openName.value     = person ? null : 0
   openEvent.value    = person ? null : 0
@@ -166,6 +168,7 @@ const { status, flush, startNew } = useRecordAutosave({
 })
 
 watch(() => props.newKey, startNew)
+onBeforeUnmount(clearUndo)
 
 // ── Wechsel zu Verwandten – erst speichern; geht das nicht, nachfragen ──
 async function leaveTo(event, payload) {

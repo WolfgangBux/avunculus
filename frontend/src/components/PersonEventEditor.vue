@@ -13,6 +13,7 @@ import AssociationFields from './AssociationFields.vue'
 import { t, locale } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
 import { focusFirst, focusLast } from '../focusFirst.js'
+import { removeWithUndo } from '../composables/undo.js'
 import {
   EVENT_TYPE_VALUES, ATTRIBUTE_VALUES, blankCitation, blankAssociation,
   hasValueField, hasDescriptor, hasDetails, datePreview, normalizeEventDate,
@@ -129,7 +130,7 @@ const ei  = computed(() => props.index)
     <div v-if="evt.citations.length" class="event-sub">
       <div class="event-sub-title">{{ t('person.citations.title') }}</div>
       <div v-for="(cit, ci) in evt.citations" :key="ci" class="sub-card sub-cit">
-        <CitationFields :citation="cit" :id-prefix="`e${ei}_${ci}_`" @remove="evt.citations.splice(ci, 1)" />
+        <CitationFields :citation="cit" :id-prefix="`e${ei}_${ci}_`" @remove="removeWithUndo(evt.citations, ci, t('undo.citation'))" />
       </div>
     </div>
 
@@ -137,7 +138,7 @@ const ei  = computed(() => props.index)
     <div v-if="evt.associations.length" class="event-sub">
       <div class="event-sub-title">{{ t('person.associations.title') }}</div>
       <div v-for="(asso, ai) in evt.associations" :key="ai" class="sub-card sub-asso">
-        <AssociationFields :association="asso" :exclude-ids="excludeIds" @remove="evt.associations.splice(ai, 1)" />
+        <AssociationFields :association="asso" :exclude-ids="excludeIds" @remove="removeWithUndo(evt.associations, ai, t('undo.association'))" />
       </div>
     </div>
 

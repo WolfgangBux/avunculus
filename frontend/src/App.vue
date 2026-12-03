@@ -2,6 +2,7 @@
 import { ref, reactive, computed, watch, watchEffect, onMounted, defineComponent } from 'vue'
 import { usePrimeVue } from 'openvue/config'
 import Toast from 'openvue/toast'
+import UndoBar from './components/UndoBar.vue'
 import ConfirmDialog from 'openvue/confirmdialog'
 import Menu from 'openvue/menu'
 import TieredMenu from 'openvue/tieredmenu'
@@ -59,7 +60,7 @@ import { SOURCE_URL, APP_VERSION, LICENSES_URL } from './about.js'
 import { moduleViews, loadModules } from './modules.js'
 
 export default defineComponent({
-  components: { PersonForm, PersonList, SourceForm, SourceList, FamilyModal, FamilyList, FamilyEditor, RepositoryList, RepositoryForm, PlaceList, PlaceForm, MediaList, MediaForm, StatisticsView, RelativesTreeDialog, TreeView, Toast, ConfirmDialog,
+  components: { PersonForm, PersonList, SourceForm, SourceList, FamilyModal, FamilyList, FamilyEditor, RepositoryList, RepositoryForm, PlaceList, PlaceForm, MediaList, MediaForm, StatisticsView, RelativesTreeDialog, TreeView, Toast, UndoBar, ConfirmDialog,
                 Menu, TieredMenu, TreeOpenDialog, TreeNewDialog, GedcomImportDialog, LoginDialog, PasswordDialog, UserAdminDialog, ChangeLogDialog, MediaLightbox, CheckDialog, DuplicateDialog, GedcomExportDialog, RelationshipDialog, ReportDialog, GlobalSearch, UpdateDialog, SettingsDialog },
 
   setup() {
@@ -805,6 +806,7 @@ export default defineComponent({
 <GedcomImportDialog v-model:visible="showImport" :current-tree-id="currentTreeId" @imported="loadTrees" @open="openTree" />
 
 <Toast position="bottom-right" />
+<UndoBar />
 <ConfirmDialog :style="{ width: '26rem' }" />
 
 </template>
