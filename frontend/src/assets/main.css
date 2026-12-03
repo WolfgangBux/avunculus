@@ -550,6 +550,7 @@ legend {
   cursor: pointer;
 }
 .surname-row:hover { background: var(--color-surface-alt); }
+.surname-row.match { background: var(--color-primary-soft); font-weight: 600; }
 .surname-row:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .surname-count { color: var(--color-muted); font-size: .78rem; font-variant-numeric: tabular-nums; }
 

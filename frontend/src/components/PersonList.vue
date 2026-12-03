@@ -75,8 +75,15 @@ export default defineComponent({
       nav.show = 'persons'
       reload()
     }
-    // Suchen heißt Personen finden: aus der Übersicht in die Liste wechseln
-    watch(query, q => { if (q.trim() && mode.value === 'surnames' && nav.surname === null) mode.value = 'list' })
+    // In der Übersicht springt die Suche zum Nachnamen (SurnameIndex :jump); eine Jahreszahl oder Enter
+    // heißt Personen finden: dann in die Liste wechseln
+    const toList = () => { if (query.value.trim() && showIndex.value) mode.value = 'list' }
+    watch(query, q => { if (/\d/.test(q)) toList() })
+    // Name aus der Übersicht gewählt: die Suche diente nur zum Hinspringen, die Liste zeigt alle mit dem Namen
+    function pickSurname(s) {
+      query.value = ''
+      setSurname(s)
+    }
     const showIndex    = computed(() => mode.value === 'surnames' && nav.surname === null)
     const showBranches = computed(() => nav.surname !== null && nav.show === 'branches')
     const surnameLabel = computed(() => nav.surname === '' ? t('surnames.none') : nav.surname)
@@ -126,7 +133,7 @@ export default defineComponent({
     const rest = computed(() => total.value - start.value - persons.value.length)
 
     return { canEdit, t, PAGE, persons, rows, total, start, rest, query, loading, error, remove, loadMore, loadBefore, emit, isSelected, listEl,
-             nav, mode, modeOptions, showOptions, setSurname, showIndex, showBranches, surnameLabel,
+             nav, mode, modeOptions, showOptions, setSurname, pickSurname, toList, showIndex, showBranches, surnameLabel,
              primaryNameLabel, lifeSpan, sexClass, mediaThumbUrl }
   },
 })
@@ -158,14 +165,14 @@ export default defineComponent({
   <div class="list-toolbar">
     <IconField v-if="total || query" class="list-search">
       <InputIcon :class="['pi', loading ? 'pi-spin pi-spinner' : 'pi-search']" />
-      <InputText v-model="query" type="search" :placeholder="t('person.list.searchServer')" fluid />
+      <InputText v-model="query" type="search" :placeholder="t('person.list.searchServer')" fluid @keydown.enter="toList" />
     </IconField>
     <Button v-if="canEdit" :label="t('person.list.new')" icon="pi pi-plus" size="small" @click="emit('create')" />
   </div>
 
   </template>
 
-  <SurnameIndex v-if="showIndex" v-model:letter="nav.letter" :refresh="refresh" @pick="setSurname" />
+  <SurnameIndex v-if="showIndex" v-model:letter="nav.letter" :refresh="refresh" :jump="query" @pick="pickSurname" />
   <SurnameBranches v-else-if="showBranches" :surname="nav.surname" :selected-id="selectedId" :refresh="refresh"
     @edit="p => emit('edit', p)" />
 

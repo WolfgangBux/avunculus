@@ -1,6 +1,7 @@
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { fetchSurnameIndex, fetchSurnamesByLetter } from '../api/surnames.js'
+import { scrollIntoList } from '../scrollList.js'
 import { t } from '../i18n/index.js'
 
 /**
@@ -11,6 +12,7 @@ import { t } from '../i18n/index.js'
 const props = defineProps({
   letter:  { type: String, default: null },   // v-model:letter
   refresh: Number,
+  jump:    { type: String, default: '' },   // Suchtext: Buchstaben öffnen und zum ersten passenden Namen scrollen
 })
 const emit = defineEmits(['update:letter', 'pick'])
 
@@ -56,6 +58,32 @@ const cloud = computed(() => {
 })
 
 const fmt = n => n.toLocaleString()
+
+// ── Zum gesuchten Namen springen ──
+// Vergleich ohne Groß-/Kleinschreibung und Akzente (Müller ~ muller), ß wie ss
+const fold = s => s.normalize('NFD').replace(/\p{Mn}+/gu, '').toLowerCase().replace(/ß/g, 'ss')
+// Anfangsbuchstabe wie im Backend (SurnameController::initial): groß, ohne Akzente, ß → S, sonst '#'
+function initialOf(s) {
+  const c = fold(s.trim().charAt(0)).charAt(0).toUpperCase()
+  return /^\p{L}$/u.test(c) ? c : '#'
+}
+const needle = computed(() => fold(props.jump.trim()))
+// Erster Name, der mit dem Suchtext beginnt
+const match = computed(() => needle.value ? surnames.value.find(s => fold(s.surname).startsWith(needle.value)) ?? null : null)
+
+const listEl = ref(null)
+// Suchtext → Buchstaben öffnen (sobald die Übersicht da ist und es ihn gibt)
+watch([needle, index], () => {
+  if (!needle.value || !index.value) return
+  const l = initialOf(props.jump)
+  if (l !== props.letter && index.value.initials.some(i => i.letter === l)) emit('update:letter', l)
+})
+// Namen geladen oder Suchtext geändert → Treffer in die Mitte der Liste
+watch(match, async m => {
+  if (!m) return
+  await nextTick()
+  scrollIntoList(listEl.value, listEl.value?.querySelector('.surname-row.match'), 'center')
+})
 </script>
 
 <template>
@@ -80,9 +108,9 @@ const fmt = n => n.toLocaleString()
     <!-- Namen des gewählten Buchstabens -->
     <template v-if="letter">
       <p v-if="loading && !surnames.length" class="muted">{{ t('common.loading') }}</p>
-      <ul v-else class="surname-list">
+      <ul v-else ref="listEl" class="surname-list">
         <li v-for="s in surnames" :key="s.surname">
-          <button type="button" class="surname-row" @click="emit('pick', s.surname)">
+          <button type="button" :class="['surname-row', { match: s === match }]" @click="emit('pick', s.surname)">
             <span class="surname-name">{{ s.surname }}</span>
             <span class="surname-count">{{ fmt(s.count) }}</span>
           </button>
