@@ -999,6 +999,7 @@ export default {
       typeLabel:       'Art',
       noDate:          'ohne Datum',
       addBtn:          'Ereignis hinzufügen',
+      addOther:        'Weiteres Ereignis',
       dateLabel:       'Datum',
       datePlaceholder: '8.3.1960',
       datePreview:     'wird zu',

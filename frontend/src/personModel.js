@@ -1,6 +1,6 @@
 // Personenformular: Konstanten, leere Einträge und Umwandlung zwischen API-Daten und Formularzustand
 import { t } from './i18n/index.js'
-import { normalizeGedcomDate, isValidGedcomDate, toGedcomDate } from './gedcom.js'
+import { normalizeGedcomDate, isValidGedcomDate, toGedcomDate, dateKey } from './gedcom.js'
 import { displayDate } from './format.js'
 
 /** Suchtext als Name: „Huber, Maria“ → Nachname, Vorname; „Maria Huber“ → letztes Wort als Nachname; ein Wort → Nachname */
@@ -246,5 +246,31 @@ export function assignIds(rows, data, person) {
   for (const [form, sent, saved] of lists) {
     form.forEach((row, i) => { row.id = sent[i].id = saved[i].id })
   }
+  return true
+}
+
+// ── Ereignisse nach Datum ordnen ───────────────────────────────
+// Lebensanfang und -ende: ohne Datum an den Anfang bzw. ans Ende; bei gleichem Datum in dieser Reihenfolge
+const START_TYPES = ['BIRT', 'CHR', 'BAPM']
+const END_TYPES   = ['DEAT', 'BURI', 'CREM']
+const typeRank = type => START_TYPES.includes(type) ? START_TYPES.indexOf(type) - 10
+  : END_TYPES.includes(type) ? END_TYPES.indexOf(type) + 10 : 0
+
+/**
+ * Ereignisse an Ort und Stelle nach Datum ordnen. Undatierte Geburt/Taufe kommen an den Anfang, Tod/Begräbnis
+ * ans Ende; andere undatierte Ereignisse bleiben, wo sie stehen. Liefert true, wenn sich die Reihenfolge ändert.
+ */
+export function sortEventsByDate(events) {
+  const rows = events.map((e, i) => {
+    const date = e.event_date ? toGedcomDate(e.event_date, { period: isPeriodType(e.event_type) }) : ''
+    const key  = date && isValidGedcomDate(date) ? dateKey(date) : null
+    const rank = typeRank(e.event_type)
+    return { e, i, rank, key: key ?? (rank < 0 ? -Infinity : rank > 0 ? Infinity : null) }
+  })
+  const fixed  = new Set(rows.filter(r => r.key === null).map(r => r.i))
+  const sorted = rows.filter(r => r.key !== null).sort((a, b) => (a.key - b.key) || (a.rank - b.rank) || (a.i - b.i))
+  const out = rows.map(r => fixed.has(r.i) ? r : sorted.shift())
+  if (out.every((r, i) => r.i === i)) return false
+  events.splice(0, events.length, ...out.map(r => r.e))
   return true
 }

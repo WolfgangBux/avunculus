@@ -2,7 +2,7 @@
 import RecordLink from './RecordLink.vue'
 // Ereignisse einer Person: eine Zeile je Ereignis, Klick klappt die Leseansicht auf, der Stift den Editor.
 // Auf Wunsch dazwischen Ereignisse der Familie (Heirat, Kinder, Tod von Partner/Eltern).
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import Button from 'openvue/button'
 import ToggleSwitch from 'openvue/toggleswitch'
 import MediaStrip from './MediaStrip.vue'
@@ -14,7 +14,7 @@ import { focusFirst } from '../focusFirst.js'
 import { removeWithUndo } from '../composables/undo.js'
 import { displayDate, assoRole } from '../format.js'
 import { useRelativeEvents } from '../composables/relativeEvents.js'
-import { blankEvent, eventSymbol, eventIcon, eventTitle, viewFields, filledCitations } from '../personModel.js'
+import { blankEvent, eventSymbol, eventIcon, eventTitle, viewFields, filledCitations, sortEventsByDate } from '../personModel.js'
 
 const events   = defineModel({ type: Array, required: true })
 const open     = defineModel('open', { default: null })            // Index des Ereignisses im Editor
@@ -39,12 +39,37 @@ const assoLabel   = a => assoRole(a) ?? t('person.associations.roleNone')
 const citationCount = evt => filledCitations(evt.citations).length
 const toggle = ei => { expanded.value = { ...expanded.value, [ei]: !expanded.value[ei] } }
 
+// Nach Datum ordnen (beim Verlassen eines Ereignisses und beim Hinzufügen); was je Ereignis aufgeklappt ist,
+// wandert mit. Liefert, wo das Ereignis `keep` danach steht.
+function reorder(keep = null) {
+  const list   = events.value
+  const before = [...list]
+  if (!sortEventsByDate(list)) return keep ? list.indexOf(keep) : null
+  const remap = state => Object.fromEntries(Object.entries(state)
+    .map(([i, v]) => [list.indexOf(before[i]), v]).filter(([i]) => i >= 0))
+  expanded.value    = remap(expanded.value)
+  detailsOpen.value = remap(detailsOpen.value)
+  mediaOpen.value   = remap(mediaOpen.value)
+  return keep ? list.indexOf(keep) : null
+}
+// Ereignis verlassen (Editor zu oder ein anderes geöffnet): einordnen, das geöffnete bleibt offen
+watch(open, (now, prev) => {
+  if (prev == null || prev === now) return
+  const target = now != null ? events.value[now] : null
+  const at = reorder(target)
+  if (target && at !== now) open.value = at
+})
+
 const listEl = ref(null)
-function addEvent() {
-  events.value.push(blankEvent('EVEN'))
-  open.value = events.value.length - 1
+function addEvent(type = 'EVEN') {
+  const evt = blankEvent(type)
+  events.value.push(evt)
+  open.value = reorder(evt) ?? events.value.length - 1
   focusFirst(() => listEl.value?.querySelector('.event-item.open .event-editor'))
 }
+// Knöpfe für die Grundereignisse, solange sie fehlen (Taufe auch als CHR, Begräbnis auch als Einäscherung)
+const QUICK = [['BIRT'], ['BAPM', 'CHR'], ['DEAT'], ['BURI', 'CREM']]
+const quickTypes = computed(() => QUICK.filter(types => !events.value.some(e => types.includes(e.event_type))).map(([type]) => type))
 function removeEvent(ei) {
   removeWithUndo(events.value, ei, t('undo.event', { name: eventTitle(events.value[ei]) }), () => {
     open.value = null
@@ -161,6 +186,11 @@ const goRel = rel => rel.family ? emit('go-family', rel.familyId) : emit('go-per
       </template>
     </ul>
 
-    <Button v-if="canEdit" :label="t('person.eventFields.addBtn')" icon="pi pi-plus" text size="small" @click="addEvent" />
+    <div v-if="canEdit" class="event-add-row">
+      <Button v-for="type in quickTypes" :key="type" :label="t('person.eventTypes.' + type)" icon="pi pi-plus" text size="small"
+        @click="addEvent(type)" />
+      <Button :label="quickTypes.length ? t('person.eventFields.addOther') : t('person.eventFields.addBtn')" icon="pi pi-plus"
+        text size="small" severity="secondary" @click="addEvent()" />
+    </div>
   </fieldset>
 </template>

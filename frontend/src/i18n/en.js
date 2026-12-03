@@ -999,6 +999,7 @@ export default {
       typeLabel:       'Type',
       noDate:          'no date',
       addBtn:          'Add event',
+      addOther:        'Other event',
       dateLabel:       'Date',
       datePlaceholder: '8 Mar 1960',
       datePreview:     'becomes',
