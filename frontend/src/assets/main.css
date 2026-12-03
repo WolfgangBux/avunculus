@@ -1683,6 +1683,14 @@ html {
 }
 .rel-family:hover { color: var(--color-primary); border-color: var(--color-primary); }
 .rel-family .pi { font-size: .65rem; }
+.rel-add {
+  display: inline-flex; align-items: center; gap: .3rem;
+  border: 1px dashed var(--color-border-strong); background: none;
+  border-radius: var(--radius-sm); padding: .15rem .5rem;
+  font: inherit; font-size: .75rem; color: var(--color-muted); cursor: pointer;
+}
+.rel-add:hover, .rel-add:focus-visible { color: var(--color-primary); border-color: var(--color-primary); }
+.rel-add .pi { font-size: .6rem; }
 .rel-marriage { font-weight: 500; font-variant-numeric: tabular-nums; }
 .rel-marriage .pi { font-size: .6rem; color: var(--color-primary); }
 

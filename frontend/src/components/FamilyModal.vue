@@ -30,6 +30,7 @@ export default defineComponent({
 
   props: {
     person: { type: Object, required: true },
+    initialAdding: { type: Object, default: null },   // gleich mit dieser Suche öffnen, z. B. { type: 'parent', role: 'HUSB' }
   },
   emits: ['close', 'changed', 'edit-family'],
 
@@ -42,7 +43,7 @@ export default defineComponent({
     const error    = ref('')
 
     // { type: 'partner' | 'parent' | 'child', role?: 'HUSB'|'WIFE', familyId?: Number|null }
-    const adding = ref(null)
+    const adding = ref(props.initialAdding)
 
     // quiet: ohne „Lade…“-Anzeige nachladen (nach kleinen Änderungen, verhindert Flackern)
     async function load(quiet = false) {

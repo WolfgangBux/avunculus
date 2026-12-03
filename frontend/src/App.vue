@@ -290,9 +290,11 @@ export default defineComponent({
     }
     function onCancelEditPerson() { editingPerson.value = null }
 
-    function openFamily(person) { familyPerson.value = person }
+    const familyAdding  = ref(null)   // gleich Vater, Mutter oder Partner suchen bzw. anlegen
+    function openFamily(person) { familyAdding.value = null; familyPerson.value = person }
     // Beziehungsdialog aus dem Personenformular: Hauptname für die Anzeige übernehmen
-    function openFamilyFor(person) {
+    function openFamilyFor(person, adding = null) {
+      familyAdding.value = adding
       familyPerson.value = { ...(person.names?.[0] ?? {}), ...person, id: person.id }
     }
     function closeFamily()      { familyPerson.value = null }
@@ -540,7 +542,7 @@ export default defineComponent({
       trees, currentTree, currentTreeId, showOpen, showNew, showImport, treeMenu, treeMenuItems, analysisMenu, analysisMenuItems, sourcesView,
       loadTrees, openTree, onTreeDeleted,
       personRefresh, editingPerson, startEditPerson, onPersonSaved, onCancelEditPerson, showRelatives, relativesPerson, openRelativesTree,
-      familyPerson, openFamily, openFamilyFor, closeFamily, onFamilyChanged,
+      familyPerson, familyAdding, openFamily, openFamilyFor, closeFamily, onFamilyChanged,
       familyRefresh, editingFamilyId, creatingFamily, selectFamily, startNewFamily,
       onFamilyEdited, onFamilyCreated, onFamilyDeleted, openFamilyEditor,
       sourceRefresh, editingSource, startEditSource, onSourceSaved, onCancelEditSource,
@@ -771,6 +773,7 @@ export default defineComponent({
 <FamilyModal
   v-if="familyPerson"
   :person="familyPerson"
+  :initial-adding="familyAdding"
   @close="closeFamily"
   @changed="onFamilyChanged"
   @edit-family="openFamilyEditor"

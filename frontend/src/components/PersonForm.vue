@@ -251,7 +251,7 @@ const relativesTree = () => emit('relatives-tree', { id: personId.value, name: h
 
     <!-- ── Beziehungen: Eltern, Geschwister, Partner, Kinder (anklickbar) ── -->
     <PersonRelations class="relations-section" v-if="isEditing" :person-id="personId" :person="editPerson" :refresh="refresh"
-      @edit-person="goPerson" @edit-family="goFamily" @manage="emit('relations', editPerson)" />
+      @edit-person="goPerson" @edit-family="goFamily" @manage="adding => emit('relations', editPerson, adding)" />
 
     <PersonCitations :key="'c' + formKey" v-model="form.citations" />
 
