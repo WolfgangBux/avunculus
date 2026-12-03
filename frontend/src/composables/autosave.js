@@ -73,7 +73,7 @@ export function useAutosave(job, { delay = 800 } = {}) {
  *   onError(e, current)  optional: Fehler selbst anzeigen (z. B. Feldfehler); true = erledigt
  *   enabled()       optional: darf gespeichert werden (Leserechte: nein)
  *
- * Liefert { status, flush, discard }.
+ * Liefert { status, flush, discard, startNew }.
  *
  * Kommt derselbe Datensatz neu geladen zurück (eigene Speicherung, Nachladen), bleibt das Formular,
  * solange noch etwas aussteht; sonst übernimmt es den Stand vom Server.
@@ -127,17 +127,22 @@ export function useRecordAutosave(o) {
     return autosave.flush(saving => saveState(state, saving))
   }
 
-  watch(o.record, rec => {
-    if (!mustReload) {
-      if (rec && toRaw(rec) === lastSaved) return   // eben selbst gespeichert
-      if (rec && current.id && rec.id === current.id && status.value !== 'saved') return   // Eingaben nicht überschreiben
-    }
+  // Datensatz ins Formular: Ausstehendes des bisherigen erst speichern (läuft mit dessen Stand zu Ende)
+  function show(rec) {
     mustReload = false
     lastSaved  = null
     flush()
     o.load(rec)
     current = { form: o.form.value, id: rec?.id ?? null, savedJson: JSON.stringify(o.payload(o.form.value)) }
     autosave.cancel()
+  }
+
+  watch(o.record, rec => {
+    if (!mustReload) {
+      if (rec && toRaw(rec) === lastSaved) return   // eben selbst gespeichert
+      if (rec && current.id && rec.id === current.id && status.value !== 'saved') return   // Eingaben nicht überschreiben
+    }
+    show(rec)
   }, { immediate: true })
 
   // Seite schließen, während noch etwas ungespeichert ist: Browser fragt nach
@@ -158,5 +163,11 @@ export function useRecordAutosave(o) {
     autosave.cancel()
   }
 
-  return { status, flush, discard }
+  /**
+   * Leeres Formular für einen neuen Datensatz – auch wenn record() schon null ist, das Formular aber
+   * noch einen eben erfassten zeigt (dessen erstes Speichern läuft oder noch aussteht)
+   */
+  function startNew() { show(null) }
+
+  return { status, flush, discard, startNew }
 }

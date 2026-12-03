@@ -33,6 +33,7 @@ const props = defineProps({
   editPerson:    { type: Object, default: null },
   startPersonId: { type: Number, default: null },   // Startperson des Baums
   refresh:       Number,   // ändert sich, wenn Beziehungen anderswo geändert wurden
+  newKey:        Number,   // ändert sich bei „Neue Person“: leeres Formular, auch wenn schon keine Person gewählt ist
 })
 const emit = defineEmits(['person-saved', 'edit-person', 'edit-family', 'relations', 'relatives-tree', 'relationship', 'set-start', 'open-place'])
 
@@ -148,7 +149,7 @@ function load(person) {
   clearErrors()
 }
 
-const { status, flush } = useRecordAutosave({
+const { status, flush, startNew } = useRecordAutosave({
   form, load,
   record:  () => props.editPerson,
   enabled: () => canEdit.value,
@@ -163,6 +164,8 @@ const { status, flush } = useRecordAutosave({
   adopt:  assignIds,   // neue Namen, Ereignisse, Quellenangaben bekommen ihre IDs
   saved:  (person, shown) => emit('person-saved', person, shown),
 })
+
+watch(() => props.newKey, startNew)
 
 // ── Wechsel zu Verwandten – erst speichern; geht das nicht, nachfragen ──
 async function leaveTo(event, payload) {

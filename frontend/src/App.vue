@@ -289,6 +289,12 @@ export default defineComponent({
       if (shown && person?.id) editingPerson.value = person
     }
     function onCancelEditPerson() { editingPerson.value = null }
+    // „Neue Person“: ist schon keine gewählt (das Formular zeigt eine eben erfasste), Formular ausdrücklich leeren
+    const newPersonKey = ref(0)
+    function newPerson() {
+      if (editingPerson.value) editingPerson.value = null
+      else newPersonKey.value++
+    }
 
     const familyAdding  = ref(null)   // gleich Vater, Mutter oder Partner suchen bzw. anlegen
     function openFamily(person) { familyAdding.value = null; familyPerson.value = person }
@@ -541,7 +547,7 @@ export default defineComponent({
       navTabs, tabHref, onNavClick, navEl, navItems, navVisible, navMeasuring, moreBtn, moreMenu, moreItems, moreActive, analysisShown,
       trees, currentTree, currentTreeId, showOpen, showNew, showImport, treeMenu, treeMenuItems, analysisMenu, analysisMenuItems, sourcesView,
       loadTrees, openTree, onTreeDeleted,
-      personRefresh, editingPerson, startEditPerson, onPersonSaved, onCancelEditPerson, showRelatives, relativesPerson, openRelativesTree,
+      personRefresh, editingPerson, startEditPerson, onPersonSaved, onCancelEditPerson, newPersonKey, newPerson, showRelatives, relativesPerson, openRelativesTree,
       familyPerson, familyAdding, openFamily, openFamilyFor, closeFamily, onFamilyChanged,
       familyRefresh, editingFamilyId, creatingFamily, selectFamily, startNewFamily,
       onFamilyEdited, onFamilyCreated, onFamilyDeleted, openFamilyEditor,
@@ -647,11 +653,12 @@ export default defineComponent({
       @edit="startEditPerson"
       @family="openFamily"
       @tree="showInTree"
-      @create="onCancelEditPerson"
+      @create="newPerson"
     />
     <PersonForm
       v-if="canEdit || editingPerson"
       :edit-person="editingPerson"
+      :new-key="newPersonKey"
       :start-person-id="startPersonId"
       :refresh="personRefresh"
       @set-start="setStartPerson"
