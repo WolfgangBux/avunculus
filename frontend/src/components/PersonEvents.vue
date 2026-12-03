@@ -10,6 +10,7 @@ import CitationView from './CitationView.vue'
 import PersonEventEditor from './PersonEventEditor.vue'
 import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
+import { focusFirst } from '../focusFirst.js'
 import { displayDate, assoRole } from '../format.js'
 import { useRelativeEvents } from '../composables/relativeEvents.js'
 import { blankEvent, eventSymbol, eventIcon, eventTitle, viewFields, filledCitations } from '../personModel.js'
@@ -37,7 +38,12 @@ const assoLabel   = a => assoRole(a) ?? t('person.associations.roleNone')
 const citationCount = evt => filledCitations(evt.citations).length
 const toggle = ei => { expanded.value = { ...expanded.value, [ei]: !expanded.value[ei] } }
 
-function addEvent() { events.value.push(blankEvent('EVEN')); open.value = events.value.length - 1 }
+const listEl = ref(null)
+function addEvent() {
+  events.value.push(blankEvent('EVEN'))
+  open.value = events.value.length - 1
+  focusFirst(() => listEl.value?.querySelector('.event-item.open .event-editor'))
+}
 function removeEvent(ei) {
   events.value.splice(ei, 1)
   open.value = null
@@ -63,7 +69,7 @@ const goRel = rel => rel.family ? emit('go-family', rel.familyId) : emit('go-per
       </label>
     </div>
 
-    <ul class="event-list">
+    <ul ref="listEl" class="event-list">
       <template v-for="{ evt, ei, rel } in eventRows" :key="rel ? 'rel' + (rel.involved ? 'i' : '') + rel.type + rel.date + (rel.personId ?? rel.familyId) : ei">
       <!-- Ereignis aus der Familie bzw. Beteiligung bei anderen (nur lesen; Klick öffnet Person bzw. Familie) -->
       <li v-if="rel" :class="['event-item', 'event-rel', { 'event-involved': rel.involved }]">

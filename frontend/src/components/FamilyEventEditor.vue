@@ -9,6 +9,7 @@ import PersonPickerNew from './PersonPickerNew.vue'
 import CitationFields from './CitationFields.vue'
 import { ref, computed } from 'vue'
 import { t } from '../i18n/index.js'
+import { focusFirst, focusLast } from '../focusFirst.js'
 import { toGedcomDate, normalizeGedcomDate, isValidGedcomDate } from '../gedcom.js'
 
 /** Formular für ein Familienereignis inkl. Quellenangaben (wird von FamilyEvents genutzt) */
@@ -36,15 +37,22 @@ const preview    = () => {
 const DETAIL_FIELDS = ['event_time', 'husb_age', 'wife_age', 'cause', 'agency', 'religion', 'notes']
 const showDetails   = ref(DETAIL_FIELDS.some(f => props.model[f]))
 const showMedia     = ref(false)
+const detailsEl     = ref(null)
+function openDetails() { showDetails.value = true; focusFirst(detailsEl) }
 
 // Beteiligte Personen (Trauzeugen …); Rollen wie bei Personenereignissen (GEDCOM 7 ROLE)
 const ROLE_VALUES = ['WITN', 'CLERGY', 'OFFICIATOR', 'GODP', 'FATH', 'MOTH', 'PARENT', 'CHIL', 'FRIEND', 'NGHBR', 'MULTIPLE', 'OTHER']
 const roleOptions = computed(() => ROLE_VALUES.map(v => ({ value: v, label: t('person.associations.roles.' + v) })))
-const addAssociation = () => props.model.associations.push({ person_id: '', person_label: '', role: 'WITN', role_phrase: '' })
+const rootEl = ref(null)
+function addAssociation() {
+  props.model.associations.push({ person_id: '', person_label: '', role: 'WITN', role_phrase: '' })
+  focusLast(rootEl, '.sub-asso')
+}
+function addCitation() { props.model.citations.push(blankCitation()); focusLast(rootEl, '.sub-cit') }
 </script>
 
 <template>
-  <form class="fam-event-editor" novalidate @submit.prevent="emit('save')">
+  <form ref="rootEl" class="fam-event-editor" novalidate @submit.prevent="emit('save')">
     <div class="fam-event-form">
       <Select v-model="model.event_type" :options="typeOptions" option-label="label" option-value="value"
         size="small" fluid :aria-label="t('family.events.type')" />
@@ -75,7 +83,7 @@ const addAssociation = () => props.model.associations.push({ person_id: '', pers
     </div>
 
     <!-- Details: Alter beider Partner, Ursache, zuständige Stelle, Notiz -->
-    <div v-if="showDetails" class="event-sub">
+    <div v-if="showDetails" ref="detailsEl" class="event-sub">
       <div class="event-sub-title">{{ t('person.eventFields.details') }}</div>
       <div class="fam-details-grid">
         <div v-if="model.event_date" class="form-group">
@@ -112,14 +120,14 @@ const addAssociation = () => props.model.associations.push({ person_id: '', pers
     <!-- Quellenangaben -->
     <div v-if="model.citations.length" class="event-sub">
       <div class="event-sub-title">{{ t('person.citations.title') }}</div>
-      <div v-for="(cit, ci) in model.citations" :key="ci" class="sub-card">
+      <div v-for="(cit, ci) in model.citations" :key="ci" class="sub-card sub-cit">
         <CitationFields :citation="cit" :id-prefix="`fe${ci}_`" small @remove="model.citations.splice(ci, 1)" />
       </div>
     </div>
     <!-- Beteiligte Personen (Trauzeugen …) -->
     <div v-if="model.associations.length" class="event-sub">
       <div class="event-sub-title">{{ t('person.associations.title') }}</div>
-      <div v-for="(asso, ai) in model.associations" :key="ai" class="sub-card">
+      <div v-for="(asso, ai) in model.associations" :key="ai" class="sub-card sub-asso">
         <div class="sub-grid">
           <div class="form-group">
             <label>{{ t('person.associations.personLabel') }}</label>
@@ -146,11 +154,11 @@ const addAssociation = () => props.model.associations.push({ person_id: '', pers
       <MediaStrip v-model="model.media" />
     </div>
     <Button v-if="!showDetails" :label="t('person.eventFields.details')" icon="pi pi-plus" text size="small" class="fam-event-add"
-      @click="showDetails = true" />
+      @click="openDetails" />
     <Button :label="t('person.associations.add')" icon="pi pi-users" text size="small" class="fam-event-add" @click="addAssociation" />
     <Button v-if="!model.media.length && !showMedia" :label="t('media.title')" icon="pi pi-image" text size="small" class="fam-event-add"
       @click="showMedia = true" />
     <Button :label="t('person.citations.add')" icon="pi pi-book" text size="small" class="fam-event-add"
-      @click="model.citations.push(blankCitation())" />
+      @click="addCitation" />
   </form>
 </template>

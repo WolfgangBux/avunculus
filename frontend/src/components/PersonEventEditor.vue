@@ -1,7 +1,7 @@
 <script setup>
 // Ein Ereignis bzw. Merkmal bearbeiten: Art, Wert, Datum, Ort, Details, Quellen, Beteiligte, Medien.
 // Bearbeitet das übergebene Objekt direkt.
-import { computed } from 'vue'
+import { ref, computed } from 'vue'
 import InputText from 'openvue/inputtext'
 import Select from 'openvue/select'
 import Textarea from 'openvue/textarea'
@@ -12,10 +12,15 @@ import CitationFields from './CitationFields.vue'
 import AssociationFields from './AssociationFields.vue'
 import { t, locale } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
+import { focusFirst, focusLast } from '../focusFirst.js'
 import {
   EVENT_TYPE_VALUES, ATTRIBUTE_VALUES, blankCitation, blankAssociation,
   hasValueField, hasDescriptor, hasDetails, datePreview, normalizeEventDate,
 } from '../personModel.js'
+
+const rootEl = ref(null)
+function addCitation()    { props.event.citations.push(blankCitation());    focusLast(rootEl, '.sub-cit') }
+function addAssociation() { props.event.associations.push(blankAssociation()); focusLast(rootEl, '.sub-asso') }
 
 const props = defineProps({
   event:      { type: Object, required: true },
@@ -47,12 +52,14 @@ const valuePlaceholder = type => {
 }
 // Details offen, wenn ausdrücklich aufgeklappt oder etwas eingetragen ist
 const showDetails = computed(() => detailsOpen.value ?? hasDetails(props.event))
+const detailsEl = ref(null)
+function openDetails() { detailsOpen.value = true; focusFirst(detailsEl) }
 const evt = computed(() => props.event)
 const ei  = computed(() => props.index)
 </script>
 
 <template>
-  <div class="event-editor">
+  <div ref="rootEl" class="event-editor">
     <div class="event-grid">
       <div class="form-group">
         <label>{{ t('person.eventFields.typeLabel') }}</label>
@@ -88,7 +95,7 @@ const ei  = computed(() => props.index)
     <small v-else class="field-hint">{{ t('person.eventFields.dateHint') }}</small>
 
     <!-- Details: Uhrzeit, Alter, Ursache, zuständige Stelle, Konfession, Notiz -->
-    <div v-if="showDetails" class="event-sub">
+    <div v-if="showDetails" ref="detailsEl" class="event-sub">
       <div class="event-sub-title">{{ t('person.eventFields.details') }}</div>
       <div class="details-grid">
         <div v-if="evt.event_date" class="form-group">
@@ -121,7 +128,7 @@ const ei  = computed(() => props.index)
     <!-- Quellenangaben: nur vorhandene, neue per Knopf -->
     <div v-if="evt.citations.length" class="event-sub">
       <div class="event-sub-title">{{ t('person.citations.title') }}</div>
-      <div v-for="(cit, ci) in evt.citations" :key="ci" class="sub-card">
+      <div v-for="(cit, ci) in evt.citations" :key="ci" class="sub-card sub-cit">
         <CitationFields :citation="cit" :id-prefix="`e${ei}_${ci}_`" @remove="evt.citations.splice(ci, 1)" />
       </div>
     </div>
@@ -129,7 +136,7 @@ const ei  = computed(() => props.index)
     <!-- Beteiligte Personen -->
     <div v-if="evt.associations.length" class="event-sub">
       <div class="event-sub-title">{{ t('person.associations.title') }}</div>
-      <div v-for="(asso, ai) in evt.associations" :key="ai" class="sub-card">
+      <div v-for="(asso, ai) in evt.associations" :key="ai" class="sub-card sub-asso">
         <AssociationFields :association="asso" :exclude-ids="excludeIds" @remove="evt.associations.splice(ai, 1)" />
       </div>
     </div>
@@ -142,11 +149,11 @@ const ei  = computed(() => props.index)
 
     <div class="event-editor-actions">
       <Button v-if="!showDetails" :label="t('person.eventFields.details')" icon="pi pi-plus" text size="small"
-        @click="detailsOpen = true" />
+        @click="openDetails" />
       <Button v-if="!evt.media.length && !mediaOpen" :label="t('media.title')" icon="pi pi-image" text size="small"
         @click="mediaOpen = true" />
-      <Button v-if="canEdit" :label="t('person.citations.add')" icon="pi pi-book" text size="small" @click="evt.citations.push(blankCitation())" />
-      <Button v-if="canEdit" :label="t('person.associations.add')" icon="pi pi-users" text size="small" @click="evt.associations.push(blankAssociation())" />
+      <Button v-if="canEdit" :label="t('person.citations.add')" icon="pi pi-book" text size="small" @click="addCitation" />
+      <Button v-if="canEdit" :label="t('person.associations.add')" icon="pi pi-users" text size="small" @click="addAssociation" />
       <span class="spacer" />
       <Button v-if="canEdit" icon="pi pi-trash" text rounded severity="danger" :aria-label="t('action.remove')"
         v-tooltip.top="t('action.remove')" @click="$emit('remove')" />

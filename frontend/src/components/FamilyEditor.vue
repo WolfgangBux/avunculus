@@ -21,7 +21,11 @@ import { isFilledCitation, citationMediaFromApi, citationToApi } from '../person
 import { sexClass } from '../format.js'
 import { extractYear } from '../gedcom.js'
 import { t } from '../i18n/index.js'
+import { focusLast } from '../focusFirst.js'
 import { canEdit } from '../auth.js'
+
+const citationsEl = ref(null)
+function addCitation() { form.value.citations.push(blankCitation()); focusLast(citationsEl, '.sub-card') }
 
 const props = defineProps({
   familyId: { type: Number, default: null },
@@ -239,14 +243,14 @@ async function doMerge({ from, to }) {
       </fieldset>
 
       <!-- Quellen der Familie (nicht an ein Ereignis gebunden) -->
-      <fieldset>
+      <fieldset ref="citationsEl">
         <legend>{{ t('families.sources') }}</legend>
         <div v-for="(cit, ci) in form.citations" :key="ci" class="sub-card">
           <CitationFields :citation="cit" :id-prefix="`f${ci}_`" @remove="form.citations.splice(ci, 1)" />
         </div>
         <p v-if="!form.citations.length" class="field-hint">{{ t('families.sourcesHint') }}</p>
         <Button v-if="canEdit" :label="t('person.citations.add')" icon="pi pi-book" text size="small" class="slot-add"
-          @click="form.citations.push(blankCitation())" />
+          @click="addCitation" />
       </fieldset>
 
       <!-- Medien der Familie -->

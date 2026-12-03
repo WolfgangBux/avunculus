@@ -5,6 +5,7 @@ import Button from 'openvue/button'
 import AssociationFields from './AssociationFields.vue'
 import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
+import { focusFirst } from '../focusFirst.js'
 import { assoRole } from '../format.js'
 import { blankAssociation } from '../personModel.js'
 
@@ -18,12 +19,17 @@ const excludeIds = computed(() => props.personId ? [props.personId] : [])
 const roleLabel  = a => assoRole(a) ?? t('person.associations.roleNone')
 const toggle     = ai => { expanded.value = { ...expanded.value, [ai]: !expanded.value[ai] } }
 
-function add() { associations.value.push({ ...blankAssociation(), notes: '' }); open.value = associations.value.length - 1 }
+const rootEl = ref(null)
+function add() {
+  associations.value.push({ ...blankAssociation(), notes: '' })
+  open.value = associations.value.length - 1
+  focusFirst(() => rootEl.value?.querySelector(':scope > .sub-card'))
+}
 function remove(i) { associations.value.splice(i, 1); open.value = null; expanded.value = {} }
 </script>
 
 <template>
-  <fieldset v-if="canEdit || associations.length">
+  <fieldset ref="rootEl" v-if="canEdit || associations.length">
     <legend>{{ t('person.sections.associations') }}</legend>
     <template v-for="(asso, ai) in associations" :key="ai">
       <!-- eingeklappt: Rolle · Name · Notiz -->

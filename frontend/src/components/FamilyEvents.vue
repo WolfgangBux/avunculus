@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue'
 import InputText from 'openvue/inputtext'
 import FamilyEventEditor from './FamilyEventEditor.vue'
+import { focusFirst } from '../focusFirst.js'
 import Button from 'openvue/button'
 import CitationView from './CitationView.vue'
 import MediaStrip from './MediaStrip.vue'
@@ -79,7 +80,9 @@ function startAdd() {
   const hasMarriage = events.value.some(e => e.event_type === 'MARR')
   editing.value = { id: null, event_type: hasMarriage ? 'DIV' : 'MARR', event_date: '', place_id: null, event_place: '', ...blankDetails(), citations: [], media: [], associations: [] }
   error.value   = ''
+  focusFirst(() => eventsEl.value?.querySelector('.fam-event-editor'))
 }
+const eventsEl = ref(null)
 
 function startEdit(ev) {
   editing.value = {
@@ -142,7 +145,7 @@ async function remove(ev) {
 <template>
   <div :class="bare ? 'fam-events-bare' : 'fam-row'">
     <span v-if="!bare" class="fam-row-label">{{ t('family.events.label') }}</span>
-    <div class="fam-events">
+    <div ref="eventsEl" class="fam-events">
       <template v-for="ev in events" :key="ev.id">
         <!-- das gerade bearbeitete Ereignis wird an seiner Stelle durch das Formular ersetzt -->
         <div v-if="editing?.id !== ev.id" :class="['fam-event', { expanded: expanded[ev.id] }]" role="button" tabindex="0"

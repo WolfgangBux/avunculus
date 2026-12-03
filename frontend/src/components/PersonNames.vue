@@ -1,11 +1,12 @@
 <script setup>
 // Namen einer Person: Hauptname (erster) und weitere Namen; je einer zum Bearbeiten aufgeklappt
-import { computed } from 'vue'
+import { ref, computed } from 'vue'
 import InputText from 'openvue/inputtext'
 import Select from 'openvue/select'
 import Button from 'openvue/button'
 import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
+import { focusFirst } from '../focusFirst.js'
 import { NAME_TYPE_VALUES, blankName, fullName } from '../personModel.js'
 
 const names = defineModel({ type: Array, required: true })
@@ -18,7 +19,12 @@ const emit = defineEmits(['reordered'])
 
 const nameTypeOptions = computed(() => NAME_TYPE_VALUES.map(v => ({ value: v, label: t('person.nameTypes.' + v) })))
 
-function addName()      { names.value.push(blankName()); open.value = names.value.length - 1 }
+const rootEl = ref(null)
+function addName() {
+  names.value.push(blankName())
+  open.value = names.value.length - 1
+  focusFirst(() => rootEl.value?.querySelectorAll(':scope > .name-entry')[open.value])
+}
 function removeName(i)  { names.value.splice(i, 1); open.value = null }
 function makePrimary(i) {
   const [n] = names.value.splice(i, 1)
@@ -29,7 +35,7 @@ function makePrimary(i) {
 </script>
 
 <template>
-  <fieldset>
+  <fieldset ref="rootEl">
     <legend>{{ t('person.sections.names') }}</legend>
     <div v-for="(name, i) in names" :key="i"
       :class="['name-entry', { 'name-entry-primary': i === 0 && open === i, 'name-entry-line': open !== i }]">

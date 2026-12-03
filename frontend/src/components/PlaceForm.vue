@@ -17,6 +17,7 @@ import { useNotify, useAsk } from '../composables/feedback.js'
 import { useRecordAutosave } from '../composables/autosave.js'
 import { displayDate, nameLabel } from '../format.js'
 import { t } from '../i18n/index.js'
+import { focusLast } from '../focusFirst.js'
 import { canEdit } from '../auth.js'
 import { currentTreeId } from '../trees.js'
 import { recordHref } from '../links.js'
@@ -230,12 +231,20 @@ async function createUnit(u) {
 }
 
 // ── Alternative Namen ─────────────────────────────────────
-const addName    = () => form.value.names.push({ id: null, name: '', language: '', date_period: '', citations: [] })
+const namesEl = ref(null)
+function addName() {
+  form.value.names.push({ id: null, name: '', language: '', date_period: '', citations: [] })
+  focusLast(namesEl, ':scope > .place-name-row')
+}
 const removeName = i => form.value.names.splice(i, 1)
 // Quellenangaben zu einer Schreibweise: aufgeklappt je Name (Index), neue Angabe
 const citOpen    = ref({})
 const blankCit   = () => ({ id: null, source_id: null, source_label: '', page: '', url: '', transcription: '', quality: null, media: [] })
-function addNameCitation(n, i) { n.citations.push(blankCit()); citOpen.value = { ...citOpen.value, [i]: true } }
+function addNameCitation(n, i) {
+  n.citations.push(blankCit())
+  citOpen.value = { ...citOpen.value, [i]: true }
+  focusLast(() => namesEl.value?.querySelectorAll(':scope > .place-name-row')[i], '.sub-card')
+}
 const filledCit  = c => !!(c.source_id || c.page?.trim() || c.transcription?.trim() || c.url?.trim())
 
 // ── Pfarrei ───────────────────────────────────────────────
@@ -486,7 +495,7 @@ const { status, flush, discard } = useRecordAutosave({
         <small v-if="canEdit" class="field-hint">{{ t(isParish ? 'place.parish.upperHint' : 'place.parish.hint') }}</small>
       </fieldset>
 
-      <fieldset class="place-compact">
+      <fieldset ref="namesEl" class="place-compact">
         <legend>
           {{ t('place.sections.names') }}
           <Button v-if="canEdit" type="button" :label="t('place.names.add')" icon="pi pi-plus" size="small" text class="legend-btn" @click="addName" />

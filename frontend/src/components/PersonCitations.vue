@@ -6,17 +6,23 @@ import CitationView from './CitationView.vue'
 import CitationFields from './CitationFields.vue'
 import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
+import { focusFirst } from '../focusFirst.js'
 import { blankCitation } from '../personModel.js'
 
 const citations = defineModel({ type: Array, required: true })
 const open = ref(null)   // Index der Quellenangabe in Bearbeitung
 
-function add()     { citations.value.push(blankCitation()); open.value = citations.value.length - 1 }
+const rootEl = ref(null)
+function add() {
+  citations.value.push(blankCitation())
+  open.value = citations.value.length - 1
+  focusFirst(() => rootEl.value?.querySelector(':scope > .sub-card'))
+}
 function remove(i) { citations.value.splice(i, 1); open.value = null }
 </script>
 
 <template>
-  <fieldset>
+  <fieldset ref="rootEl">
     <legend>{{ t('person.sections.sources') }}</legend>
     <template v-for="(cit, ci) in citations" :key="ci">
       <div v-if="open !== ci" class="name-entry name-entry-line">
