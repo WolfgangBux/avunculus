@@ -81,9 +81,10 @@ class FamilyController extends TreeScopedController
     }
 
     /**
-     * GET /api/pedigree?root=<id>&generations=<n>
+     * GET /api/pedigree?root=<id>&generations=<n>[&descendants=<m>]
      * Nur der Ausschnitt, den die Stammbaum-Ansicht zeigt: Vorfahren der Hauptperson über n Generationen,
      * ihre Partnerschaften und Kinder. Antwort wie /persons + /families, aber nur mit diesen Daten.
+     * descendants: so viele Generationen Nachkommen (Fächerdiagramm); ohne: so viele, wie die Vorfahren nicht ausschöpfen.
      */
     public function pedigree(): void
     {
@@ -133,7 +134,7 @@ class FamilyController extends TreeScopedController
 
         // Nachkommen mit Partnern: mindestens die Kinder, sonst so viele Generationen,
         // wie die Vorfahren nicht ausschöpfen
-        $descendants = max(1, $gens - $depth);
+        $descendants = isset($_GET['descendants']) ? max(1, min(8, (int) $_GET['descendants'])) : max(1, $gens - $depth);
         $frontier    = [$root];
         $seen        = [$root => true];
         for ($g = 0; $g < $descendants && $frontier; $g++) {

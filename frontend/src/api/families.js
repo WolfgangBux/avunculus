@@ -21,8 +21,9 @@ export function searchFamilies(q = '', { limit = 50, offset = 0, partners = fals
 }
 
 /** Ausschnitt für die Stammbaum-Ansicht: { root, total, persons, families } */
-export function fetchPedigree(rootId, generations) {
+export function fetchPedigree(rootId, generations, descendants = null) {
   const params = new URLSearchParams({ generations: String(generations) })
+  if (descendants) params.set('descendants', String(descendants))
   if (rootId) params.set('root', String(rootId))
   return request('GET', `/pedigree?${params}`)
 }

@@ -17,6 +17,7 @@ export default {
     media: 'Media',
     statistics: 'Statistics',
     calendar: 'Calendar',
+    fan: 'Fan chart',
     analysis: 'Analysis',
     more: 'More',
   },
@@ -555,6 +556,18 @@ export default {
   },
 
 
+  fan: {
+    title:       'Fan chart',
+    modes:       { ancestors: 'Ancestors', descendants: 'Descendants', both: 'Both' },
+    generations: 'Generations',
+    span:        'Fan',
+    open:        'Open individual',
+    hint:        'Click an individual to put them in the centre; click the centre to open the individual.',
+    unknown:     'unknown',
+    noDescendants: 'No descendants recorded.',
+    empty:       'No individuals yet.',
+    loadError:   'The fan chart could not be loaded.',
+  },
   startPerson: {
     set:         'Set as start person',
     setHint:     'The family tree opens with this person – for all users and visitors',

@@ -17,6 +17,7 @@ export default {
     media: 'Medien',
     statistics: 'Statistik',
     calendar: 'Kalender',
+    fan: 'Fächerdiagramm',
     analysis: 'Auswertung',
     more: 'Mehr',
   },
@@ -555,6 +556,18 @@ export default {
   },
 
 
+  fan: {
+    title:       'Fächerdiagramm',
+    modes:       { ancestors: 'Vorfahren', descendants: 'Nachkommen', both: 'Beide' },
+    generations: 'Generationen',
+    span:        'Fächer',
+    open:        'Person öffnen',
+    hint:        'Ein Klick auf eine Person stellt sie in die Mitte; ein Klick auf die Mitte öffnet die Person.',
+    unknown:     'unbekannt',
+    noDescendants: 'Keine Nachkommen erfasst.',
+    empty:       'Noch keine Personen erfasst.',
+    loadError:   'Das Fächerdiagramm konnte nicht geladen werden.',
+  },
   startPerson: {
     set:         'Als Startperson festlegen',
     setHint:     'Mit dieser Person öffnet sich der Stammbaum – für alle Benutzer und Besucher',
