@@ -25,7 +25,7 @@ const props = defineProps({
   refresh:  Number,                             // Beziehungen anderswo geändert
   associatedIn: { type: Array, default: () => [] },   // Rückverweise: wo die Person bei anderen beteiligt ist
 })
-const emit = defineEmits(['go-person', 'go-family'])
+const emit = defineEmits(['go-person', 'go-family', 'transfer'])
 
 // Je Ereignis: Details bzw. Medienbereich ausdrücklich aufgeklappt
 const detailsOpen = ref({})
@@ -199,6 +199,7 @@ const goRel = rel => rel.family ? emit('go-family', rel.familyId) : emit('go-per
 
         <PersonEventEditor v-if="open === ei" :event="evt" :index="ei" :date-error="errors[ei]?.event_date ?? ''"
           :exclude-ids="excludeIds" :other-events="events.filter(e => e !== evt)" v-model:details-open="detailsOpen[ei]" v-model:media-open="mediaOpen[ei]"
+          :can-transfer="!!personId" @transfer="emit('transfer', evt)"
           @remove="removeEvent(ei)" @done="closeEvent" @keydown.esc.capture="onEditorKey" />
       </li>
       </template>

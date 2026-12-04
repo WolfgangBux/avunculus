@@ -53,6 +53,7 @@ return [
     ['PUT',    'persons/{id}',                    PersonController::class,     'update',           $E],
     ['DELETE', 'persons/{id}',                    PersonController::class,     'destroy',          $E],
     ['POST',   'persons/{id}/merge',              PersonController::class,     'merge',            $E],
+    ['POST',   'persons/{id}/events/{event}/transfer', PersonController::class, 'transferEvent',   $E],
     ['GET',    'persons/{id}/families',           FamilyController::class,     'personFamilies',   $G],
     ['GET',    'persons/{id}/places',             PersonController::class,     'places',           $G],
 

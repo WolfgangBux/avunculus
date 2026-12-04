@@ -175,6 +175,75 @@ class PersonController extends TreeScopedController
         $this->json($this->full($target));
     }
 
+    /**
+     * POST /persons/{id}/events/{eventId}/transfer  –  body: { target_id, copy }
+     * Ein Ereignis samt Quellenangaben, Medien und Beteiligten zu einer anderen Person verschieben (z. B. falsch
+     * zugeordnete Taufe) oder dorthin kopieren. Ist die Zielperson selbst als Beteiligte eingetragen, entfällt das.
+     * Antwort: beide Personen { source, target }.
+     */
+    public function transferEvent(int $id, int $eventId): void
+    {
+        $this->findPersonOrFail($id);
+        $body   = $this->body();
+        $target = (int) ($body['target_id'] ?? 0);
+        $copy   = !empty($body['copy']);
+        $stmt = $this->db->prepare('SELECT * FROM person_events WHERE id = ? AND person_id = ?');
+        $stmt->execute([$eventId, $id]);
+        $event = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$event) { $this->json(['error' => 'Ereignis nicht gefunden.'], 404); return; }
+        if ($target === $id) { $this->json(['error' => 'Das Ereignis gehört bereits zu dieser Person.'], 422); return; }
+        $this->findPersonOrFail($target);
+
+        $stmt = $this->db->prepare('SELECT COALESCE(MAX(sort_order) + 1, 0) FROM person_events WHERE person_id = ?');
+        $stmt->execute([$target]);
+        $order = min((int) $stmt->fetchColumn(), 255);
+
+        $this->db->beginTransaction();
+        try {
+            if ($copy) {
+                $newId = $this->copyRow('person_events', $event, ['person_id' => $target, 'sort_order' => $order]);
+                foreach ($this->rows('event_citations', 'event_id', $eventId) as $c) {
+                    $cid = $this->copyRow('event_citations', $c, ['event_id' => $newId]);
+                    foreach ($this->rows('event_citation_media', 'citation_id', (int) $c['id']) as $m) {
+                        $this->copyRow('event_citation_media', $m, ['citation_id' => $cid]);
+                    }
+                }
+                foreach (['event_media', 'event_associations'] as $table) {
+                    foreach ($this->rows($table, 'event_id', $eventId) as $r) $this->copyRow($table, $r, ['event_id' => $newId]);
+                }
+                $eventId = $newId;
+            } else {
+                $this->db->prepare('UPDATE person_events SET person_id = ?, sort_order = ? WHERE id = ?')->execute([$target, $order, $eventId]);
+            }
+            // niemand ist an seinem eigenen Ereignis beteiligt
+            $this->db->prepare('DELETE FROM event_associations WHERE event_id = ? AND person_id = ?')->execute([$eventId, $target]);
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        $this->json(['source' => $this->full($id), 'target' => $this->full($target), 'event_type' => $event['event_type']]);
+    }
+
+    /** Zeilen einer Tabelle zu einem Fremdschlüssel (in ihrer Reihenfolge) */
+    private function rows(string $table, string $col, int $id): array
+    {
+        $stmt = $this->db->prepare("SELECT * FROM $table WHERE $col = ? ORDER BY id");
+        $stmt->execute([$id]);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /** Zeile als neue Zeile einfügen (ohne ID, mit geänderten Feldern); liefert die neue ID */
+    private function copyRow(string $table, array $row, array $set): int
+    {
+        unset($row['id']);
+        $row  = array_merge($row, $set);
+        $cols = array_keys($row);
+        $stmt = $this->db->prepare("INSERT INTO $table (" . implode(', ', $cols) . ') VALUES (' . implode(', ', array_fill(0, count($cols), '?')) . ')');
+        $stmt->execute(array_values($row));
+        return (int) $this->db->lastInsertId();
+    }
+
     /** Namen anhängen; schon vorhandene (gleiche Schreibweise) entfallen */
     private function mergeNames(int $from, int $to): void
     {

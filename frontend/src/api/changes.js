@@ -28,10 +28,11 @@ export function changeTime(s) {
 export function changeAction(c) {
   const d   = c.details ?? {}
   const key = 'changes.actions.' + c.action + (c.action === 'region' && d.removed ? 'Removed' : '')
+    + (c.action === 'transferEvent' && d.copy ? 'Copy' : '')
   let text  = t(key)
   if (text === key) text = c.action           // unbekannte (neue) Aktion: Name aus routes.php
   const extra = []
-  if (d.event_type) extra.push(t('family.eventTypes.' + d.event_type))
+  if (d.event_type) extra.push(t((c.entity_type === 'person' ? 'person' : 'family') + '.eventTypes.' + d.event_type))
   if (d.person)     extra.push(d.role ? `${d.person} (${t('person.associations.roles.' + d.role)})` : d.person)
   if (d.target)     extra.push('→ ' + d.target)
   if (d.from_tree)  extra.push(t('changes.fromTree', { name: d.from_tree }))

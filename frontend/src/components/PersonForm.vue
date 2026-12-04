@@ -15,7 +15,8 @@ import PersonAssociations from './PersonAssociations.vue'
 import PersonRelations    from './PersonRelations.vue'
 import PersonPlacesMap    from './PersonPlacesMap.vue'
 import MediaStrip         from './MediaStrip.vue'
-import { createPerson, updatePerson, mergePerson } from '../api/persons.js'
+import { createPerson, updatePerson, mergePerson, transferEvent } from '../api/persons.js'
+import EventTransferDialog from './EventTransferDialog.vue'
 import PersonPicker from './PersonPicker.vue'
 import PersonMergeDialog from './PersonMergeDialog.vue'
 import { mediaThumbUrl } from '../api/media.js'
@@ -27,7 +28,7 @@ import { useAsk, useNotify } from '../composables/feedback.js'
 import { useRecordAutosave } from '../composables/autosave.js'
 import { clearUndo } from '../composables/undo.js'
 import {
-  RESTRICTION_VALUES, personFromApi, personToApi, sentRows, assignIds, isPeriodType, fullName,
+  RESTRICTION_VALUES, personFromApi, personToApi, sentRows, assignIds, isPeriodType, fullName, eventTitle,
 } from '../personModel.js'
 
 const props = defineProps({
@@ -198,6 +199,39 @@ async function merge() {
   if (saved !== 'saved') { notify.error(t('person.mergeUnsaved')); return }
   showCompare.value = true
 }
+// ── Ereignis zu einer anderen Person verschieben/kopieren (erst Ausstehendes speichern, damit es eine ID hat) ──
+const transferring  = ref(null)   // das Ereignis im Dialog
+const showTransfer  = ref(false)
+const transferBusy  = ref(false)
+const transferTitle = computed(() => {
+  const e = transferring.value
+  return e ? [eventTitle(e), e.event_date && displayDate(e.event_date)].filter(Boolean).join(' ') : ''
+})
+async function openTransfer(evt) {
+  let saved = 'error'
+  try { saved = await flush() } catch { /* unten gemeldet */ }
+  if (saved !== 'saved' || !evt.id) { notify.error(t('person.transfer.unsaved')); return }
+  transferring.value = evt
+  showTransfer.value = true
+}
+async function doTransfer({ targetId, copy, open }) {
+  const evt = transferring.value
+  if (!evt?.id || transferBusy.value) return
+  transferBusy.value = true
+  try {
+    const res  = await transferEvent(personId.value, evt.id, targetId, copy)
+    const name = fullName(res.target.names?.[0] ?? {}) || '#' + targetId
+    showTransfer.value = false
+    notify.success(t(copy ? 'person.transfer.copied' : 'person.transfer.moved', { event: transferTitle.value, name }))
+    emit('person-saved', res.source, true)   // diese Person neu zeigen (ohne das verschobene Ereignis), Listen neu laden
+    if (open) emit('edit-person', targetId)
+  } catch (e) {
+    notify.error(e?.error ?? e?.message ?? String(e))
+  } finally {
+    transferBusy.value = false
+  }
+}
+
 async function doMerge({ from, to }) {
   merging.value = true
   try {
@@ -273,7 +307,9 @@ const relativesTree = () => emit('relatives-tree', { id: personId.value, name: h
 
     <PersonEvents :key="'e' + formKey" v-model="form.events" v-model:open="openEvent" v-model:expanded="expanded"
       :person-id="personId" :errors="eventErrors" :refresh="refresh" :associated-in="editPerson?.associated_in"
-      @go-person="goPerson" @go-family="goFamily" />
+      @go-person="goPerson" @go-family="goFamily" @transfer="openTransfer" />
+    <EventTransferDialog v-model:visible="showTransfer" :event-title="transferTitle" :person-id="personId"
+      :busy="transferBusy" @confirm="doTransfer" />
 
     <!-- ── Beziehungen: Eltern, Geschwister, Partner, Kinder (anklickbar) ── -->
     <PersonRelations class="relations-section" v-if="isEditing" :person-id="personId" :person="editPerson" :refresh="refresh"

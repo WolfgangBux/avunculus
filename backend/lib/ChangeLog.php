@@ -21,7 +21,7 @@ final class ChangeLog
     /** nicht protokolliert: Baum löschen (das Protokoll des Baums verschwindet mit ihm) */
     private const SKIP = ['tree.destroy'];
     /** Aktionen, deren Anfragekörper Angaben fürs Protokoll enthält */
-    private const BODY_ACTIONS = ['addMember', 'addEvent', 'updateEvent', 'merge', 'commitImport', 'relativesTree', 'region'];
+    private const BODY_ACTIONS = ['addMember', 'addEvent', 'updateEvent', 'merge', 'transferEvent', 'commitImport', 'relativesTree', 'region'];
 
     /** Speichern, bei dem festgehalten wird, welche Felder sich geändert haben (ChangeDiff) */
     private const DIFF_ACTIONS = ['person.update', 'family.update', 'family.updateEvent', 'source.update',
@@ -114,6 +114,10 @@ final class ChangeLog
             'addEvent', 'updateEvent'         => $this->details['event_type'] = $this->body['event_type'] ?? null,
             'merge'                           => $this->details += ['target_id' => (int) ($this->body['target_id'] ?? 0),
                                                                     'target'    => $this->label($this->type, (int) ($this->body['target_id'] ?? 0))],
+            'transferEvent'                   => $this->details += ['target_id' => (int) ($this->body['target_id'] ?? 0),
+                                                                    'target'    => $this->label($this->type, (int) ($this->body['target_id'] ?? 0)),
+                                                                    'event_type' => $res['event_type'] ?? null,
+                                                                    'copy'      => !empty($this->body['copy']) ?: null],
             'applyWikidata', 'destroyUnused'  => $this->details += array_intersect_key($res, ['updated' => 1, 'deleted' => 1]),
             'import', 'commitImport'          => $this->details['stats'] = $res['stats'] ?? null,
             'relativesTree'                   => $this->details += ['stats' => $res['stats'] ?? null, 'from_tree' => $this->before,

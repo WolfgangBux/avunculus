@@ -31,6 +31,7 @@ const props = defineProps({
   dateError:  { type: String, default: '' },
   excludeIds: { type: Array, default: () => [] }, // die Person selbst (nicht als Beteiligte wählbar)
   otherEvents: { type: Array, default: () => [] }, // die übrigen Ereignisse der Person (Quellenangaben übernehmen)
+  canTransfer: { type: Boolean, default: false },   // zu einer anderen Person verschieben/kopieren (nur gespeicherte Person)
 })
 // Quellenangaben der anderen Ereignisse zum Übernehmen (Geburt ↔ Taufe, Tod ↔ Beerdigung zuerst)
 const copyChoices = computed(() => citationChoices(props.event,
@@ -39,7 +40,7 @@ const copyChoices = computed(() => citationChoices(props.event,
 // detailsOpen: undefined = automatisch (offen, wenn etwas eingetragen ist) – deshalb ohne type: Boolean
 const detailsOpen = defineModel('detailsOpen', { default: undefined })
 const mediaOpen   = defineModel('mediaOpen', { type: Boolean, default: false })
-defineEmits(['remove', 'done'])
+defineEmits(['remove', 'done', 'transfer'])
 
 // Ereignisse und Merkmale mit Zwischenüberschriften. Bewusst flache Liste: Select mit Gruppen
 // *und* Suchfeld wählt beim Klick auf einen Treffer die falsche Zeile.
@@ -163,6 +164,8 @@ const ei  = computed(() => props.index)
       <CitationCopyButton v-if="canEdit" :choices="copyChoices" @copy="copyCitation" />
       <Button v-if="canEdit" :label="t('person.associations.add')" icon="pi pi-users" text size="small" @click="addAssociation" />
       <span class="spacer" />
+      <Button v-if="canEdit && canTransfer" icon="pi pi-arrow-right-arrow-left" text rounded :aria-label="t('person.transfer.button')"
+        v-tooltip.top="t('person.transfer.button')" @click="$emit('transfer')" />
       <Button v-if="canEdit" icon="pi pi-trash" text rounded severity="danger" :aria-label="t('action.remove')"
         v-tooltip.top="t('action.remove')" @click="$emit('remove')" />
       <Button :label="t('person.nameFields.done')" icon="pi pi-check" size="small" outlined @click="$emit('done')" />
