@@ -198,9 +198,16 @@ class FamilyController extends TreeScopedController
         foreach ($families as &$family) if ($family && $this->isPrivate($family['id'])) $family['notes'] = null;
         unset($family);
 
+        $persons = (new PersonQuery($this->db, $this->treeId))->slim($personIds ?? array_keys($members));
+        $births  = array_column($persons, 'birth_date', 'id');
+        foreach ($families as &$family) {
+            if ($family) $family['members'] = self::sortMembers($family['members'], fn(array $m) => $births[$m['person_id']] ?? null);
+        }
+        unset($family);
+
         return [
             'families' => array_values(array_filter($families)),
-            'persons'  => (new PersonQuery($this->db, $this->treeId))->slim($personIds ?? array_keys($members)),
+            'persons'  => $persons,
         ];
     }
 
@@ -502,7 +509,7 @@ class FamilyController extends TreeScopedController
         ');
         $stmt->execute([$familyId]);
 
-        return array_map(fn(array $row) => Privacy::maskRef((function (array $row): array {
+        $members = array_map(fn(array $row) => Privacy::maskRef((function (array $row): array {
             $sfx  = trim(($row['surname_prefix'] ?? '') . ' ' . ($row['surname'] ?? ''));
             $name = array_filter([$sfx ?: null, $row['given_name'] ?: null]);
             return [
@@ -515,6 +522,24 @@ class FamilyController extends TreeScopedController
                 'death_date'   => $row['death_date'],
             ];
         })($row), 'person_id', ['birth_date', 'death_date']), $stmt->fetchAll());
+        return self::sortMembers($members, fn(array $m) => $m['birth_date']);
+    }
+
+    /**
+     * Mitglieder einer Familie: Mann, Frau, dann die Kinder nach Geburt (ohne Datum ans Ende, sonst in der bisherigen
+     * Reihenfolge). birthOf liefert das Geburtsdatum, das der Abrufende sehen darf – verborgene Kinder verraten so
+     * nichts über ihr Geburtsdatum.
+     */
+    private static function sortMembers(array $members, callable $birthOf): array
+    {
+        $order = ['HUSB' => 0, 'WIFE' => 1, 'CHIL' => 2];
+        $rows  = [];
+        foreach (array_values($members) as $i => $m) {
+            $key    = $m['role'] === 'CHIL' ? (GedcomDate::sortKey($birthOf($m)) ?? PHP_INT_MAX) : 0;
+            $rows[] = [$order[$m['role']] ?? 3, $key, $i, $m];
+        }
+        usort($rows, fn($a, $b) => [$a[0], $a[1], $a[2]] <=> [$b[0], $b[1], $b[2]]);
+        return array_column($rows, 3);
     }
 
     private function insertMember(int $familyId, int $personId, string $role, ?string $pedigree = null): void
