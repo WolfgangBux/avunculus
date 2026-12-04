@@ -132,7 +132,8 @@ return [
     // ── Verwandtschaftsrechner ──────────────────────────────────────────────────
     ['GET',    'relationship',                    RelationshipController::class, 'show',           $G],
 
-    // ── Statistik ───────────────────────────────────────────────────────────────
+    // ── Statistik und Kalender ──────────────────────────────────────────────────
+    ['GET',    'calendar',                        CalendarController::class,   'index',            $G],   // ?day=&month=&year=&place= (jeweils optional)
     ['GET',    'statistics',                      StatisticsController::class, 'index',            $G],
     ['GET',    'statistics/map',                  StatisticsController::class, 'map',              $G],
     ['GET',    'statistics/cloud',                StatisticsController::class, 'cloud',            $G],   // ?kind=given|place&n=

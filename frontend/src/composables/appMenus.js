@@ -54,10 +54,10 @@ export function useUserMenu({ on }) {
 }
 
 /**
- * Auswertung (Menü am Ende der Leiste): Statistik, Berichte (Untermenü), Verwandtschaftsrechner;
+ * Auswertung (Menü am Ende der Leiste): Statistik, Kalender, Berichte (Untermenü), Verwandtschaftsrechner;
  * Bearbeiter: + Änderungsprotokoll, Fehlersuche, Dublettensuche.
  *   context(): { person, family } – was gerade angezeigt wird (zum Vorbelegen der Berichte)
- *   on:        { statistics, relationship }
+ *   on:        { statistics, calendar, relationship }
  */
 export function useAnalysisMenu({ context, on }) {
   const report = (kind, icon) => ({ label: t('reports.kinds.' + kind) + '…', icon, command: () => openReports(kind, context()) })
@@ -65,6 +65,7 @@ export function useAnalysisMenu({ context, on }) {
     const noTree = !currentTreeId.value
     return [
       { label: t('nav.statistics'), icon: 'pi pi-chart-bar', disabled: noTree, command: on.statistics },
+      { label: t('nav.calendar'),   icon: 'pi pi-calendar',  disabled: noTree, command: on.calendar },
       { label: t('reports.menu'),   icon: 'pi pi-print',     disabled: noTree, items: [
         report('ancestors',   'pi pi-list'),
         report('pedigree',    'pi pi-sitemap'),

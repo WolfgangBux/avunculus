@@ -32,6 +32,7 @@ import PlaceForm   from './components/PlaceForm.vue'
 import MediaList   from './components/MediaList.vue'
 import MediaForm   from './components/MediaForm.vue'
 import StatisticsView from './components/StatisticsView.vue'
+import CalendarView from './components/CalendarView.vue'
 import { showSurnameInList, showSearchInList } from './composables/personListNav.js'
 import RelativesTreeDialog from './components/RelativesTreeDialog.vue'
 import { fetchMedia } from './api/media.js'
@@ -60,7 +61,7 @@ import { SOURCE_URL, APP_VERSION, LICENSES_URL } from './about.js'
 import { moduleViews, loadModules } from './modules.js'
 
 export default defineComponent({
-  components: { PersonForm, PersonList, SourceForm, SourceList, FamilyModal, FamilyList, FamilyEditor, RepositoryList, RepositoryForm, PlaceList, PlaceForm, MediaList, MediaForm, StatisticsView, RelativesTreeDialog, TreeView, Toast, UndoBar, ConfirmDialog,
+  components: { PersonForm, PersonList, SourceForm, SourceList, FamilyModal, FamilyList, FamilyEditor, RepositoryList, RepositoryForm, PlaceList, PlaceForm, MediaList, MediaForm, StatisticsView, CalendarView, RelativesTreeDialog, TreeView, Toast, UndoBar, ConfirmDialog,
                 Menu, TieredMenu, TreeOpenDialog, TreeNewDialog, GedcomImportDialog, LoginDialog, PasswordDialog, UserAdminDialog, ChangeLogDialog, MediaLightbox, CheckDialog, DuplicateDialog, GedcomExportDialog, RelationshipDialog, ReportDialog, GlobalSearch, UpdateDialog, SettingsDialog },
 
   setup() {
@@ -112,6 +113,7 @@ export default defineComponent({
       }),
       on: {
         statistics: () => { view.value = 'statistics' },
+        calendar:   () => { view.value = 'calendar' },
         // vorbelegt mit der gerade gezeigten Person und der Startperson
         relationship: () => openRelationship(
           view.value === 'persons' ? editingPerson.value?.id : view.value === 'tree' ? treeRootId.value : null, startPersonId.value),
@@ -483,11 +485,12 @@ export default defineComponent({
       ...(analysisShown.value ? [] : [{ label: t('nav.analysis'), icon: 'pi pi-chart-line', items: analysisMenuItems.value }]),
     ])
     const moreActive = computed(() => navTabs.value.slice(navVisible.value).some(tab => tab.active)
-                                      || (!analysisShown.value && view.value === 'statistics'))
+                                      || (!analysisShown.value && ['statistics', 'calendar'].includes(view.value)))
 
     // ── Position in der Adresse: #/<Baum>/<Ansicht>[/<ID>] (siehe composables/hashRoute.js) ──
     // Jeder Tab steht hier genau einmal: welche ID er in der Adresse merkt und wie er sie
     // wiederherstellt. Ein neuer Tab braucht nur einen weiteren Eintrag.
+    const calendarId = ref(null)
     const TABS = {
       tree:     { id: () => treeRootId.value,        restore: id => { if (id) treeRootId.value = id } },
       persons:  { id: () => editingPerson.value?.id,
@@ -502,6 +505,8 @@ export default defineComponent({
       media:    { id: () => editingMedia.value?.id,
                   restore: id => id ? selectMedia(id).catch(() => { editingMedia.value = null }) : (editingMedia.value = null) },
       statistics: { id: () => null, restore: () => {} },
+      // Kalender: gewählter Tag, Monat und Jahr als Zahl (siehe CalendarView)
+      calendar:   { id: () => calendarId.value, restore: id => { calendarId.value = id } },
     }
     const BUILTIN_VIEWS = new Set(Object.keys(TABS))
     const { parseHash, applyHash } = useHashRoute({ view, tabs: TABS, trees })
@@ -545,7 +550,7 @@ export default defineComponent({
       SOURCE_URL, APP_VERSION, LICENSES_URL,
       t, locale, setLocale, availableLocales,
       siteName, user, needsSetup, isAdmin, canEdit, userLabel, showLogin, showPassword, showUsers, showSettings, legalLinks, userMenu, userMenuItems, onLoggedIn,
-      view, openFromSearch, treeRootId, startPersonId, openRelationship, setStartPerson, goTree, goPersons, showInTree, editFromTree, createFromTree,
+      view, calendarId, openFromSearch, treeRootId, startPersonId, openRelationship, setStartPerson, goTree, goPersons, showInTree, editFromTree, createFromTree,
       navTabs, tabHref, onNavClick, navEl, navItems, navVisible, navMeasuring, moreBtn, moreMenu, moreItems, moreActive, analysisShown,
       trees, currentTree, currentTreeId, showOpen, showNew, showImport, treeMenu, treeMenuItems, analysisMenu, analysisMenuItems, sourcesView,
       loadTrees, openTree, onTreeDeleted,
@@ -590,7 +595,7 @@ export default defineComponent({
       @click="onNavClick($event, tab)">{{ tab.label }}</a>
     <span :class="['nav-divider', { 'nav-hidden': !analysisShown }]" aria-hidden="true" />
     <button :ref="el => (navItems[navTabs.length] = el)"
-      :class="['nav-tab', 'nav-menu', { active: view === 'statistics', 'nav-hidden': !analysisShown }]"
+      :class="['nav-tab', 'nav-menu', { active: view === 'statistics' || view === 'calendar', 'nav-hidden': !analysisShown }]"
       aria-haspopup="true" aria-controls="analysis-menu"
       :aria-label="t('nav.analysis')" :title="t('nav.analysis')" @click="analysisMenu.toggle($event)">
       <i class="pi pi-chart-line nav-menu-icon" /><span class="nav-menu-label">{{ t('nav.analysis') }}</span> <i class="pi pi-angle-down" />
@@ -744,6 +749,9 @@ export default defineComponent({
 
   <StatisticsView v-if="view === 'statistics'" :tree-name="currentTree?.name ?? ''"
     @open-person="openPersonFromMedia" @open-place="openPlaceFromStats" @open-surname="openSurname" @open-given="openGivenName" />
+
+  <CalendarView v-if="view === 'calendar'" v-model:route-id="calendarId"
+    @open-person="openPersonFromMedia" @open-family="openFamilyEditor" />
 
   <template v-for="mv in moduleViews" :key="mv.key">
     <component :is="mv.component" v-if="view === mv.key" v-model:route-id="moduleIds[mv.key]"
