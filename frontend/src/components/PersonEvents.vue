@@ -198,7 +198,7 @@ const goRel = rel => rel.family ? emit('go-family', rel.familyId) : emit('go-per
         </div>
 
         <PersonEventEditor v-if="open === ei" :event="evt" :index="ei" :date-error="errors[ei]?.event_date ?? ''"
-          :exclude-ids="excludeIds" v-model:details-open="detailsOpen[ei]" v-model:media-open="mediaOpen[ei]"
+          :exclude-ids="excludeIds" :other-events="events.filter(e => e !== evt)" v-model:details-open="detailsOpen[ei]" v-model:media-open="mediaOpen[ei]"
           @remove="removeEvent(ei)" @done="closeEvent" @keydown.esc.capture="onEditorKey" />
       </li>
       </template>

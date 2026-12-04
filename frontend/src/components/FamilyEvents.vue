@@ -12,7 +12,7 @@ import { useAsk, useNotify } from '../composables/feedback.js'
 import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
 import { displayDate, assoRole } from '../format.js'
-import { citationMediaFromApi, citationToApi } from '../personModel.js'
+import { citationMediaFromApi, citationToApi, citationFromApi } from '../personModel.js'
 
 // muss zu FamilyController::EVENT_TYPES im Backend passen
 const FAMILY_EVENT_TYPES =['MARR', 'MARB', 'MARC', 'MARL', 'ENGA', 'DIV', 'DIVF', 'ANUL', 'CENS', 'RESI', 'EVEN']
@@ -69,6 +69,10 @@ const typeOptions = computed(() =>
   FAMILY_EVENT_TYPES.map(v => ({ value: v, label: t('family.eventTypes.' + v) })))
 
 const events = computed(() => props.family.events ?? [])
+// die übrigen Ereignisse der Familie, deren Quellenangaben sich in das bearbeitete übernehmen lassen
+const otherEvents = computed(() => events.value
+  .filter(ev => ev.id !== editing.value?.id)
+  .map(ev => ({ event_type: ev.event_type, title: eventTitle(ev), citations: (ev.citations ?? []).map(citationFromApi) })))
 
 function icon(type) {
   if (['MARR', 'MARB', 'MARC', 'MARL', 'ENGA'].includes(type)) return 'pi pi-heart'
@@ -203,7 +207,7 @@ async function remove(ev) {
             <p v-if="!hasView(ev)" class="field-hint">{{ t('person.eventFields.noDetails') }}</p>
           </div>
         </div>
-        <FamilyEventEditor v-else :model="editing" :type-options="typeOptions"
+        <FamilyEventEditor v-else :model="editing" :type-options="typeOptions" :other-events="otherEvents"
           :error="error" :saving="saving"
           @save="save" @cancel="editing = null" @clear-error="error = ''" />
       </template>

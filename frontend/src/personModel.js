@@ -72,6 +72,39 @@ export function datePreview(evt) {
 export const isFilledCitation = c => c.source_id || c.page || c.transcription || c.url || c.media?.length
 export const filledCitations  = list => list.filter(isFilledCitation)
 
+// ── Quellenangabe von einem anderen Ereignis übernehmen ────────
+// Ereignisse, die meist auf demselben Eintrag beruhen (Taufbuch: Geburt und Taufe, Sterbebuch: Tod und Beerdigung,
+// Heiratsbuch: Aufgebot und Trauung) – ihre Quellenangaben stehen beim Übernehmen oben
+const CITATION_GROUPS = [['BIRT', 'CHR', 'BAPM'], ['DEAT', 'BURI', 'CREM'], ['MARR', 'MARB', 'MARC', 'MARL', 'ENGA']]
+const sameRecord = (a, b) => a !== b && CITATION_GROUPS.some(g => g.includes(a) && g.includes(b))
+
+/** Kopie einer Quellenangabe als neue Zeile (ohne ID); Originale werden nur verknüpft, mit ihrem markierten Bereich */
+export const copyCitation = c => ({
+  source_id: c.source_id ?? '', source_label: c.source_label ?? '', page: c.page ?? '', transcription: c.transcription ?? '',
+  url: c.url ?? '', quality: c.quality ?? null, media: (c.media ?? []).map(m => ({ ...m })),
+})
+
+/**
+ * Was sich in das Ereignis `target` übernehmen lässt: die ausgefüllten Quellenangaben der anderen Ereignisse,
+ * die verwandten Ereignisse zuerst; ohne solche, die dort schon genauso stehen.
+ * `others`: [{ event_type, title, citations }] (Quellenangaben in Formularform)
+ */
+export function citationChoices(target, others) {
+  const key  = c => [c.source_id ?? '', c.page ?? '', c.transcription ?? ''].join('|')
+  const have = new Set(filledCitations(target.citations).map(key))
+  const seen = new Set()
+  return others
+    .map((e, i) => ({ e, i, near: sameRecord(target.event_type, e.event_type) }))
+    .sort((a, b) => (b.near - a.near) || (a.i - b.i))
+    .flatMap(({ e }) => filledCitations(e.citations ?? []).map(c => ({ event: e.title, citation: c })))
+    .filter(({ citation }) => {
+      const k = key(citation)
+      if (have.has(k) || seen.has(k)) return false
+      seen.add(k)
+      return true
+    })
+}
+
 /** Felder der Leseansicht eines Ereignisses – nur ausgefüllte */
 export function viewFields(evt) {
   const f = (key, value) => value ? [{ key, label: t('person.eventFields.' + key), value }] : []
@@ -111,7 +144,7 @@ export const citationMediaFromApi = c => (c.media ?? []).map(m => ({ id: m.id, t
 const citationMediaToApi = list => (list ?? []).map(m => ({ id: m.id, crop: m.crop ?? null }))
 /** Quellenangabe zum Speichern: Medien nur mit ID und markiertem Bereich */
 export const citationToApi = c => ({ ...c, media: citationMediaToApi(c.media) })
-const citationFromApi = c => ({
+export const citationFromApi = c => ({
   id: c.id ?? null,
   source_id: str(c.source_id), source_label: c.source_abbreviation || c.source_title || '', page: str(c.page), transcription: str(c.transcription), url: str(c.url),
   quality: c.quality ?? null,

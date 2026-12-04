@@ -10,17 +10,19 @@ import PlacePicker from './PlacePicker.vue'
 import MediaStrip from './MediaStrip.vue'
 import CitationFields from './CitationFields.vue'
 import AssociationFields from './AssociationFields.vue'
+import CitationCopyButton from './CitationCopyButton.vue'
 import { t, locale } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
 import { focusFirst, focusLast } from '../focusFirst.js'
 import { removeWithUndo } from '../composables/undo.js'
 import {
   EVENT_TYPE_VALUES, ATTRIBUTE_VALUES, blankCitation, blankAssociation,
-  hasValueField, hasDescriptor, hasDetails, datePreview, normalizeEventDate,
+  hasValueField, hasDescriptor, hasDetails, datePreview, normalizeEventDate, eventTitle, citationChoices,
 } from '../personModel.js'
 
 const rootEl = ref(null)
 function addCitation()    { props.event.citations.push(blankCitation());    focusLast(rootEl, '.sub-cit') }
+function copyCitation(c) { props.event.citations.push(c);                 focusLast(rootEl, '.sub-cit') }
 function addAssociation() { props.event.associations.push(blankAssociation()); focusLast(rootEl, '.sub-asso') }
 
 const props = defineProps({
@@ -28,7 +30,11 @@ const props = defineProps({
   index:      { type: Number, required: true },   // für eindeutige IDs
   dateError:  { type: String, default: '' },
   excludeIds: { type: Array, default: () => [] }, // die Person selbst (nicht als Beteiligte wählbar)
+  otherEvents: { type: Array, default: () => [] }, // die übrigen Ereignisse der Person (Quellenangaben übernehmen)
 })
+// Quellenangaben der anderen Ereignisse zum Übernehmen (Geburt ↔ Taufe, Tod ↔ Beerdigung zuerst)
+const copyChoices = computed(() => citationChoices(props.event,
+  props.otherEvents.map(e => ({ event_type: e.event_type, title: eventTitle(e), citations: e.citations }))))
 // Details und Medienbereich aufgeklappt (bleibt beim Zu- und Wiederaufklappen erhalten)
 // detailsOpen: undefined = automatisch (offen, wenn etwas eingetragen ist) – deshalb ohne type: Boolean
 const detailsOpen = defineModel('detailsOpen', { default: undefined })
@@ -154,6 +160,7 @@ const ei  = computed(() => props.index)
       <Button v-if="!evt.media.length && !mediaOpen" :label="t('media.title')" icon="pi pi-image" text size="small"
         @click="mediaOpen = true" />
       <Button v-if="canEdit" :label="t('person.citations.add')" icon="pi pi-book" text size="small" @click="addCitation" />
+      <CitationCopyButton v-if="canEdit" :choices="copyChoices" @copy="copyCitation" />
       <Button v-if="canEdit" :label="t('person.associations.add')" icon="pi pi-users" text size="small" @click="addAssociation" />
       <span class="spacer" />
       <Button v-if="canEdit" icon="pi pi-trash" text rounded severity="danger" :aria-label="t('action.remove')"

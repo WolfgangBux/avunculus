@@ -7,6 +7,8 @@ import PlacePicker from './PlacePicker.vue'
 import MediaStrip from './MediaStrip.vue'
 import PersonPickerNew from './PersonPickerNew.vue'
 import CitationFields from './CitationFields.vue'
+import CitationCopyButton from './CitationCopyButton.vue'
+import { citationChoices } from '../personModel.js'
 import { ref, computed } from 'vue'
 import { t } from '../i18n/index.js'
 import { focusFirst, focusLast } from '../focusFirst.js'
@@ -18,6 +20,7 @@ const props = defineProps({
   typeOptions:   { type: Array,   required: true },
   error:         { type: String,  default: '' },
   saving:        { type: Boolean, default: false },
+  otherEvents:   { type: Array,   default: () => [] },  // [{ event_type, title, citations }] – zum Übernehmen von Quellenangaben
 })
 const emit = defineEmits(['save', 'cancel', 'clear-error'])
 
@@ -49,6 +52,12 @@ function addAssociation() {
   focusLast(rootEl, '.sub-asso')
 }
 function addCitation() { props.model.citations.push(blankCitation()); focusLast(rootEl, '.sub-cit') }
+// Quellenangabe eines anderen Ereignisses der Familie übernehmen (Aufgebot ↔ Trauung zuerst)
+const copyChoices = computed(() => citationChoices(props.model, props.otherEvents))
+function copyCitation(c) {
+  props.model.citations.push({ ...c, source_id: c.source_id || null })
+  focusLast(rootEl, '.sub-cit')
+}
 </script>
 
 <template>
@@ -160,5 +169,6 @@ function addCitation() { props.model.citations.push(blankCitation()); focusLast(
       @click="showMedia = true" />
     <Button :label="t('person.citations.add')" icon="pi pi-book" text size="small" class="fam-event-add"
       @click="addCitation" />
+    <CitationCopyButton :choices="copyChoices" class="fam-event-add" @copy="copyCitation" />
   </form>
 </template>
