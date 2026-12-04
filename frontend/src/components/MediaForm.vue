@@ -1,5 +1,6 @@
 <script setup>
 import RecordLink from './RecordLink.vue'
+import BookmarkButton from './BookmarkButton.vue'
 import { ref, computed } from 'vue'
 import InputText from 'openvue/inputtext'
 import Textarea from 'openvue/textarea'
@@ -116,6 +117,7 @@ function openLink(l) {
     <div class="media-file-line">
       <span class="muted">{{ fileInfo }}</span>
       <span class="media-file-actions">
+        <BookmarkButton type="media" :id="media.id" />
         <Button as="a" :href="fileUrl" target="_blank" rel="noopener" icon="pi pi-external-link" :label="t('media.open')" text size="small"
           @click="onMediaLinkClick($event, media, lightboxOpts())" />
         <Button as="a" :href="mediaFileUrl(media.id, { download: true })" icon="pi pi-download" :label="t('media.download')" text size="small" />

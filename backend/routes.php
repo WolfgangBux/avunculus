@@ -132,6 +132,10 @@ return [
     // ── Verwandtschaftsrechner ──────────────────────────────────────────────────
     ['GET',    'relationship',                    RelationshipController::class, 'show',           $G],
 
+    // ── Lesezeichen des angemeldeten Benutzers ─────────────────────────────────
+    ['GET',    'bookmarks',                       BookmarkController::class,   'index',            $E],
+    ['POST',   'bookmarks',                       BookmarkController::class,   'toggle',           $E],   // { type, id, on }
+
     // ── Statistik und Kalender ──────────────────────────────────────────────────
     ['GET',    'calendar',                        CalendarController::class,   'index',            $G],   // ?day=&month=&year=&place= (jeweils optional)
     ['GET',    'statistics',                      StatisticsController::class, 'index',            $G],

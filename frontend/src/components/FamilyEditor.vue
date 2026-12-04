@@ -2,6 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import Button from 'openvue/button'
 import LastChange from './LastChange.vue'
+import BookmarkButton from './BookmarkButton.vue'
 import SaveStatus from './SaveStatus.vue'
 import Textarea from 'openvue/textarea'
 import Select from 'openvue/select'
@@ -193,6 +194,7 @@ async function doMerge({ from, to }) {
     <template v-else-if="family">
       <div class="card-title-row">
         <h2 class="card-title">{{ t('families.editTitle') }}</h2>
+        <BookmarkButton type="family" :id="familyId" />
         <SaveStatus v-if="canEdit" :status="status" @retry="flush" />
       </div>
 

@@ -6,6 +6,7 @@ import MultiSelect  from 'openvue/multiselect'
 import Textarea     from 'openvue/textarea'
 import Button       from 'openvue/button'
 import LastChange from './LastChange.vue'
+import BookmarkButton from './BookmarkButton.vue'
 import SaveStatus from './SaveStatus.vue'
 import SexSelect from './SexSelect.vue'
 import PersonNames        from './PersonNames.vue'
@@ -265,7 +266,7 @@ const relativesTree = () => emit('relatives-tree', { id: personId.value, name: h
           {{ isEditing ? t('person.titleEdit') : t('person.titleNew') }}
           <SaveStatus :status="status" :is-new="!isEditing" :incomplete="t('autosave.incompletePerson')" @retry="flush" />
         </div>
-        <h2 class="person-header-name">{{ headerName }}</h2>
+        <h2 class="person-header-name">{{ headerName }}<BookmarkButton type="person" :id="personId" /></h2>
         <div v-if="headerLife" class="person-header-life">{{ headerLife }}</div>
       </div>
       <div :class="['person-header-sex', { needed: newMissing?.sex }]">

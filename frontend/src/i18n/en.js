@@ -568,6 +568,13 @@ export default {
     empty:       'No individuals yet.',
     loadError:   'The fan chart could not be loaded.',
   },
+  bookmarks: {
+    title:  'Bookmarks',
+    add:    'Add bookmark',
+    remove: 'Remove bookmark',
+    empty:  'No bookmarks yet. Use the star ☆ next to the title of an individual, family, source, place or media item to add one.',
+    types:  { person: 'Individuals', family: 'Families', source: 'Sources', repository: 'Repositories', place: 'Places', media: 'Media' },
+  },
   startPerson: {
     set:         'Set as start person',
     setHint:     'The family tree opens with this person – for all users and visitors',

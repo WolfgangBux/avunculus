@@ -1,5 +1,6 @@
 <script setup>
 import RecordLink from './RecordLink.vue'
+import BookmarkButton from './BookmarkButton.vue'
 import { ref, computed } from 'vue'
 import InputText from 'openvue/inputtext'
 import Textarea from 'openvue/textarea'
@@ -390,6 +391,7 @@ const { status, flush, discard } = useRecordAutosave({
     <div class="place-head">
       <div class="card-title-row">
         <h2 class="card-title">{{ place.name }}</h2>
+        <BookmarkButton type="place" :id="place.id" />
         <SaveStatus v-if="canEdit" :status="status" @retry="flush" />
       </div>
       <Button v-if="canEdit && (deletable)" icon="pi pi-trash" :label="t('action.delete')" size="small" severity="danger" text @click="remove" />

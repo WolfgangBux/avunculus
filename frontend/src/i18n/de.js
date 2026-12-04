@@ -568,6 +568,13 @@ export default {
     empty:       'Noch keine Personen erfasst.',
     loadError:   'Das Fächerdiagramm konnte nicht geladen werden.',
   },
+  bookmarks: {
+    title:  'Lesezeichen',
+    add:    'Lesezeichen setzen',
+    remove: 'Lesezeichen entfernen',
+    empty:  'Noch keine Lesezeichen. Mit dem Stern ☆ neben dem Titel einer Person, Familie, Quelle, eines Orts oder Mediums setzen Sie eins.',
+    types:  { person: 'Personen', family: 'Familien', source: 'Quellen', repository: 'Archive', place: 'Orte', media: 'Medien' },
+  },
   startPerson: {
     set:         'Als Startperson festlegen',
     setHint:     'Mit dieser Person öffnet sich der Stammbaum – für alle Benutzer und Besucher',

@@ -1,5 +1,6 @@
 <script setup>
 import RecordLink from './RecordLink.vue'
+import BookmarkButton from './BookmarkButton.vue'
 import { ref, computed, watch } from 'vue'
 import InputText from 'openvue/inputtext'
 import Select from 'openvue/select'
@@ -78,6 +79,7 @@ const websiteHref = computed(() => { const w = form.value.website; return /^http
   <div class="card">
     <div class="card-title-row">
       <h2 class="card-title">{{ isEditing ? (canEdit ? t('repository.editTitle') : form.name) : t('repository.newTitle') }}</h2>
+      <BookmarkButton type="repository" :id="editRepository?.id ?? null" />
       <SaveStatus v-if="canEdit" :status="status" :is-new="!isEditing" :incomplete="t('autosave.incompleteRepository')" @retry="flush" />
     </div>
 

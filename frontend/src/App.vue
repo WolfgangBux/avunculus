@@ -49,6 +49,7 @@ import GedcomExportDialog from './components/GedcomExportDialog.vue'
 import RelationshipDialog from './components/RelationshipDialog.vue'
 import ReportDialog from './components/ReportDialog.vue'
 import GlobalSearch from './components/GlobalSearch.vue'
+import BookmarksMenu from './components/BookmarksMenu.vue'
 import { openRelationship } from './composables/relationship.js'
 import UpdateDialog from './components/UpdateDialog.vue'
 import SettingsDialog from './components/SettingsDialog.vue'
@@ -63,7 +64,7 @@ import { moduleViews, loadModules } from './modules.js'
 
 export default defineComponent({
   components: { PersonForm, PersonList, SourceForm, SourceList, FamilyModal, FamilyList, FamilyEditor, RepositoryList, RepositoryForm, PlaceList, PlaceForm, MediaList, MediaForm, StatisticsView, CalendarView, FanChartView, RelativesTreeDialog, TreeView, Toast, UndoBar, ConfirmDialog,
-                Menu, TieredMenu, TreeOpenDialog, TreeNewDialog, GedcomImportDialog, LoginDialog, PasswordDialog, UserAdminDialog, ChangeLogDialog, MediaLightbox, CheckDialog, DuplicateDialog, GedcomExportDialog, RelationshipDialog, ReportDialog, GlobalSearch, UpdateDialog, SettingsDialog },
+                Menu, TieredMenu, TreeOpenDialog, TreeNewDialog, GedcomImportDialog, LoginDialog, PasswordDialog, UserAdminDialog, ChangeLogDialog, MediaLightbox, CheckDialog, DuplicateDialog, GedcomExportDialog, RelationshipDialog, ReportDialog, GlobalSearch, BookmarksMenu, UpdateDialog, SettingsDialog },
 
   setup() {
     const view = ref('tree')
@@ -446,6 +447,7 @@ export default defineComponent({
       if (type === 'source') return openSourceFromMedia(id)
       if (type === 'place')  return openPlaceFromStats(id)
       if (type === 'media')  { view.value = 'media'; await selectMedia(id) }
+      if (type === 'repository') return openRepositoryFromSource(id)
     }
 
     // ── Hauptnavigation: Tabs und Auswertung; was nicht in die Leiste passt, steht unter „Mehr“ ──
@@ -619,6 +621,7 @@ export default defineComponent({
 
 
   <GlobalSearch @open="openFromSearch" />
+  <BookmarksMenu v-if="user" @open="openFromSearch" />
 
   <button v-if="user" class="user-btn" :title="userLabel(user)" :aria-label="userLabel(user)" aria-haspopup="true" aria-controls="user-menu" @click="userMenu.toggle($event)">
     <i :class="['pi', isAdmin ? 'pi-shield' : 'pi-user']" />

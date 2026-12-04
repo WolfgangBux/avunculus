@@ -3,6 +3,7 @@ import { ref, reactive, computed, watch, onMounted, defineComponent } from 'vue'
 import { createSource, updateSource, mergeSource, sourceLabel } from '../api/sources.js'
 import { useNotify, useAsk } from '../composables/feedback.js'
 import SourcePicker from './SourcePicker.vue'
+import BookmarkButton from './BookmarkButton.vue'
 import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
 import { currentTreeId } from '../trees.js'
@@ -30,7 +31,7 @@ const blank = () => ({
 })
 
 export default defineComponent({
-  components: { InputText, Textarea, Button, Select, MediaStrip, LastChange, SaveStatus, SourcePicker, PlacePicker },
+  components: { InputText, Textarea, Button, Select, MediaStrip, LastChange, SaveStatus, SourcePicker, PlacePicker, BookmarkButton },
   props: { editSource: { type: Object, default: null } },
   emits: ['source-saved', 'open-repository', 'merged'],
 
@@ -128,6 +129,7 @@ export default defineComponent({
 <div class="card">
   <div class="card-title-row">
     <h2 class="card-title">{{ isEditing() ? (canEdit ? t('source.titleEdit') : form.title) : t('source.titleNew') }}</h2>
+    <BookmarkButton type="source" :id="editSource?.id ?? null" />
     <SaveStatus v-if="canEdit" :status="status" :is-new="!isEditing()" :incomplete="t('autosave.incompleteSource')" @retry="flush" />
   </div>
 

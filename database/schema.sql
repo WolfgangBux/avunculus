@@ -16,7 +16,7 @@ CREATE TABLE settings (
     name  VARCHAR(64) NOT NULL PRIMARY KEY,
     value TEXT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-INSERT INTO settings (name, value) VALUES ('schema_version', '8');
+INSERT INTO settings (name, value) VALUES ('schema_version', '9');
 
 -- Benutzer; ohne Anmeldung ist man Besucher (sieht nur öffentliche Bäume, Lebende anonymisiert)
 CREATE TABLE users (
@@ -543,5 +543,18 @@ CREATE TABLE duplicate_ignores (
     id_b       INT UNSIGNED NOT NULL,
     created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (tree_id, kind, id_a, id_b),
+    FOREIGN KEY (tree_id) REFERENCES trees(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Lesezeichen: Datensätze, die sich ein Benutzer in einem Stammbaum merkt (backend/api/BookmarkController.php).
+-- Ohne Fremdschlüssel auf die Datensätze (sechs Arten); Lesezeichen gelöschter Datensätze entfallen beim Abrufen.
+CREATE TABLE bookmarks (
+    user_id     INT UNSIGNED NOT NULL,
+    tree_id     INT UNSIGNED NOT NULL,
+    entity_type VARCHAR(20)  NOT NULL COMMENT 'person, family, source, repository, place, media',
+    entity_id   INT UNSIGNED NOT NULL,
+    created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, tree_id, entity_type, entity_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (tree_id) REFERENCES trees(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
