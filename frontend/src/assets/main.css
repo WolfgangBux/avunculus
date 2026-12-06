@@ -1799,6 +1799,14 @@ a.place-chip { text-decoration: none; }
 .place-chip:hover { border-color: var(--color-primary); background: var(--color-primary-soft); }
 .place-ev-type { font-size: .78rem; color: var(--color-muted); min-width: 5.5rem; }
 .place-ev-sub { color: var(--color-faint); }
+.place-chip-count { margin-left: .35rem; font-size: .72rem; color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.place-chip-nocoords { margin-left: .3rem; font-size: .7rem; color: var(--color-warning, #c77700); position: relative; }
+.place-chip-nocoords::after { content: ''; position: absolute; left: -2px; right: -2px; top: 50%; border-top: 1.5px solid currentColor; transform: rotate(-45deg); }
+.place-chip-unused { opacity: .7; }
+.place-ev-tools { display: flex; align-items: center; gap: .6rem; margin-bottom: .5rem; }
+.place-ev-search { margin-left: auto; }
+.place-ev-date { min-width: 6.2rem; text-align: right; flex-shrink: 0; }
+.place-ev-list { max-height: 28rem; }
 .place-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .place-add-row { display: flex; gap: .4rem; align-items: center; margin-bottom: .5rem; }
 .place-add-row > :first-child { flex: 1; min-width: 0; }

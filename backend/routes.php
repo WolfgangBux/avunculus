@@ -92,6 +92,7 @@ return [
     ['GET',    'places/search',                   PlaceController::class,      'search',           $G],
     ['GET',    'places/by-wikidata',              PlaceController::class,      'byWikidata',       $G],
     ['GET',    'places/{id}',                     PlaceController::class,      'show',             $G],
+    ['GET',    'places/{id}/events',              PlaceController::class,      'eventList',        $G],
     ['POST',   'places',                          PlaceController::class,      'store',            $E],
     ['PUT',    'places/{id}',                     PlaceController::class,      'update',           $E],
     ['DELETE', 'places/{id}',                     PlaceController::class,      'destroy',          $E],

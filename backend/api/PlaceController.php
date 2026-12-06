@@ -120,9 +120,15 @@ class PlaceController extends TreeScopedController
         foreach ($place['names'] as &$n) $n['citations'] = $cits[$n['id']] ?? [];
         unset($n);
 
-        $stmt = $this->db->prepare('SELECT id, name, place_type FROM places WHERE parent_id = ? ORDER BY name');
+        // Unterorte mit Zahl der Ereignisse dieses Stammbaums (samt ihren Unterorten) und ob sie Koordinaten haben
+        $stmt = $this->db->prepare('SELECT id, name, place_type, latitude IS NOT NULL AS has_coords,
+                                           EXISTS (SELECT 1 FROM places k WHERE k.parent_id = places.id) AS has_children
+                                    FROM places WHERE parent_id = ? ORDER BY name');
         $stmt->execute([$id]);
-        $place['children'] = array_map(fn($c) => [...$c, 'id' => (int) $c['id']], $stmt->fetchAll());
+        $totals = $stmt->rowCount() ? $index->counts($this->treeId)['total'] : [];
+        $place['children'] = array_map(fn($c) => ['id' => (int) $c['id'], 'name' => $c['name'], 'place_type' => $c['place_type'],
+            'has_coords' => (bool) $c['has_coords'], 'has_children' => (bool) $c['has_children'], 'total' => $totals[(int) $c['id']] ?? 0],
+            $stmt->fetchAll());
 
         $place['path'] = $index->path($id);
         // Pfarrei: eigene Zuordnung bzw. die geerbte des nächsten Oberorts; ist der Ort selbst Pfarrei,
@@ -134,10 +140,22 @@ class PlaceController extends TreeScopedController
         $place['parish_sources']     = $this->parishSources($id);
         $place['parish_refs']        = $parishes->references($id);   // alle Stammbäume – solange > 0, nicht löschbar
         $subtree       = $index->subtree($id);
-        [$place['events'], $place['event_total']] = $this->events($subtree);
+        $ev = $this->events($subtree);
+        [$place['events'], $place['event_total'], $place['event_types']] = [$ev['events'], $ev['total'], $ev['types']];
         $place['other_total'] = $this->countEvents($subtree) - $place['event_total'];   // in anderen Stammbäumen
         $place['map'] = $this->mapPoints($subtree);
+        // keine Unterorte mit Koordinaten: Nachbarorte zur Orientierung (und als Ausschnitt, falls der Ort selbst keine hat)
+        $hasSubs = (bool) array_filter($place['map'], fn($p) => $p[0] !== $id);
+        $place['map_near'] = $hasSubs ? null : $this->mapNear($index, $id, $subtree);
         $this->json($place, $status);
+    }
+
+    // GET /api/places/{id}/events?type=&offset=  –  Ereignisse an Ort und Unterorten, nach Datum, optional nur einer Art
+    public function eventList(int $id): void
+    {
+        $this->findOrFail($id);
+        $type = preg_match('/^[A-Z_]{1,10}$/', (string) ($_GET['type'] ?? '')) ? $_GET['type'] : '';
+        $this->json($this->events((new PlaceIndex($this->db))->subtree($id), $type, max(0, (int) ($_GET['offset'] ?? 0))));
     }
 
     // POST /api/places  –  body: { name, parent_id }
@@ -409,6 +427,32 @@ class PlaceController extends TreeScopedController
         return array_map(fn($r) => [(int) $r['id'], $r['name'], (float) $r['latitude'], (float) $r['longitude'], $counts[(int) $r['id']] ?? 0], $rows);
     }
 
+    private const MAX_NEAR_POINTS = 400;
+
+    /**
+     * Nachbarorte für die Karte eines Orts ohne Unterorte mit Koordinaten: die übrigen Orte mit Koordinaten im nächsten
+     * Oberort, der welche hat (dieselbe Gemeinde, derselbe Landkreis …). { bounds: [[S, W], [N, O]], points: [[id, name, lat, lon]] };
+     * gibt es keine, nur bounds über alle Orte (Ausschnitt für das Setzen der Koordinaten) bzw. null.
+     */
+    private function mapNear(PlaceIndex $index, int $id, array $subtree): ?array
+    {
+        $own = array_flip($subtree);
+        foreach (array_reverse(array_slice($index->path($id), 0, -1)) as $ancestor) {
+            $ids = array_values(array_filter($index->subtree($ancestor['id']), fn($p) => !isset($own[$p])));
+            if (!$ids) continue;
+            $rows = $this->db->query('SELECT id, name, latitude, longitude FROM places WHERE latitude IS NOT NULL AND longitude IS NOT NULL
+                                      AND id IN (' . implode(',', array_map('intval', $ids)) . ') ORDER BY id LIMIT ' . self::MAX_NEAR_POINTS)->fetchAll();
+            if (!$rows) continue;
+            $lats = array_map(fn($r) => (float) $r['latitude'], $rows);
+            $lons = array_map(fn($r) => (float) $r['longitude'], $rows);
+            return ['bounds' => [[min($lats), min($lons)], [max($lats), max($lons)]],
+                    'points' => array_map(fn($r) => [(int) $r['id'], $r['name'], (float) $r['latitude'], (float) $r['longitude']], $rows)];
+        }
+        $r = $this->db->query('SELECT MIN(latitude), MIN(longitude), MAX(latitude), MAX(longitude), COUNT(*) FROM places
+                               WHERE latitude IS NOT NULL AND longitude IS NOT NULL')->fetch(PDO::FETCH_NUM);
+        return $r && $r[4] ? ['bounds' => [[(float) $r[0], (float) $r[1]], [(float) $r[2], (float) $r[3]]], 'points' => []] : null;
+    }
+
     private function countEvents(array $placeIds, ?int $treeId = null): int
     {
         if (!$placeIds) return 0;
@@ -428,28 +472,36 @@ class PlaceController extends TreeScopedController
     }
 
     /**
-     * Ereignisse dieses Stammbaums an diesen Orten (Ort und Unterorte), höchstens MAX_EVENTS
+     * Ereignisse dieses Stammbaums an diesen Orten (Ort und Unterorte) nach Datum (undatierte zuletzt), optional nur einer Art;
+     * je Aufruf höchstens MAX_EVENTS ab $offset. { events, total (mit Filter), types: { Art: Anzahl } (ohne Filter) }
      * @param list<int> $placeIds
-     * @return array{0: list<array>, 1: int}
      */
-    private function events(array $placeIds): array
+    private function events(array $placeIds, string $type = '', int $offset = 0): array
     {
-        $total = $this->countEvents($placeIds, $this->treeId);
-        if (!$total) return [[], 0];
+        if (!$placeIds) return ['events' => [], 'total' => 0, 'types' => (object) []];
         $in = implode(',', array_map('intval', $placeIds));
-
+        // erst schlank alle (Art, Datum), dann sortieren und nur die gezeigte Seite mit Namen und Ortsnamen laden
         $stmt = $this->db->prepare("
-            SELECT x.*, pl.full_name AS event_place FROM (
-                SELECT 'person' AS kind, e.id, e.person_id AS owner_id, e.event_type, e.event_date, e.place_id
-                FROM person_events e JOIN persons o ON o.id = e.person_id WHERE e.place_id IN ($in) AND o.tree_id = ?" . Privacy::personSql('o') . "
-                UNION ALL
-                SELECT 'family', e.id, e.family_id, e.event_type, e.event_date, e.place_id
-                FROM family_events e JOIN families o ON o.id = e.family_id WHERE e.place_id IN ($in) AND o.tree_id = ?" . Privacy::familySql('o.id') . "
-            ) x JOIN places pl ON pl.id = x.place_id
-            ORDER BY pl.full_name, x.owner_id LIMIT " . self::MAX_EVENTS);
+            SELECT 'person' AS kind, e.id, e.person_id AS owner_id, e.event_type, e.event_date, e.place_id
+            FROM person_events e JOIN persons o ON o.id = e.person_id WHERE e.place_id IN ($in) AND o.tree_id = ?" . Privacy::personSql('o') . "
+            UNION ALL
+            SELECT 'family', e.id, e.family_id, e.event_type, e.event_date, e.place_id
+            FROM family_events e JOIN families o ON o.id = e.family_id WHERE e.place_id IN ($in) AND o.tree_id = ?" . Privacy::familySql('o.id'));
         $stmt->execute([$this->treeId, $this->treeId]);
-        $rows = $stmt->fetchAll();
+        $all = $stmt->fetchAll();
+        $types = [];
+        foreach ($all as $r) $types[$r['event_type']] = ($types[$r['event_type']] ?? 0) + 1;
+        if ($type !== '') $all = array_values(array_filter($all, fn($r) => $r['event_type'] === $type));
+        foreach ($all as &$r) $r['sort'] = GedcomDate::sortKey($r['event_date']) ?? PHP_INT_MAX;
+        unset($r);
+        usort($all, fn($a, $b) => [$a['sort'], (int) $a['owner_id'], (int) $a['id']] <=> [$b['sort'], (int) $b['owner_id'], (int) $b['id']]);
+        $rows = array_slice($all, $offset, self::MAX_EVENTS);
 
+        $placeNames = [];
+        if ($rows) {
+            $ids = implode(',', array_unique(array_map(fn($r) => (int) $r['place_id'], $rows)));
+            $placeNames = array_column($this->db->query("SELECT id, full_name FROM places WHERE id IN ($ids)")->fetchAll(), 'full_name', 'id');
+        }
         // Namen: Person bzw. Partner der Familie
         $famIds = array_values(array_unique(array_map(fn($r) => (int) $r['owner_id'], array_filter($rows, fn($r) => $r['kind'] === 'family'))));
         $partners = [];
@@ -464,7 +516,7 @@ class PlaceController extends TreeScopedController
         $pick = fn(int $pid) => isset($slim[$pid]) ? array_intersect_key($slim[$pid],
             array_flip(['id', 'sex', 'given_name', 'surname', 'surname_prefix', 'alt_surname'])) : null;
 
-        $events = array_map(function ($r) use ($pick, $partners) {
+        $events = array_map(function ($r) use ($pick, $partners, $placeNames) {
             $owner = (int) $r['owner_id'];
             return [
                 'kind'        => $r['kind'],
@@ -473,13 +525,13 @@ class PlaceController extends TreeScopedController
                 'event_type'  => $r['event_type'],
                 'event_date'  => $r['event_date'],
                 'place_id'    => (int) $r['place_id'],
-                'event_place' => $r['event_place'],
+                'event_place' => $placeNames[(int) $r['place_id']] ?? null,
                 'persons'     => array_values(array_filter($r['kind'] === 'person'
                     ? [$pick($owner)]
                     : array_map($pick, $partners[$owner] ?? []))),
             ];
         }, $rows);
-        return [$events, $total];
+        return ['events' => $events, 'total' => count($all), 'types' => (object) $types];
     }
 
     /** Quellen dieses Stammbaums, die diesen Ort als Pfarrei nennen (z. B. Kirchenbücher) */

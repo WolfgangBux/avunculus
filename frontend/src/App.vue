@@ -29,6 +29,7 @@ import RepositoryForm from './components/RepositoryForm.vue'
 import TreeView    from './components/TreeView.vue'
 import PlaceList   from './components/PlaceList.vue'
 import PlaceForm   from './components/PlaceForm.vue'
+import PlaceOverview from './components/PlaceOverview.vue'
 import MediaList   from './components/MediaList.vue'
 import MediaForm   from './components/MediaForm.vue'
 import StatisticsView from './components/StatisticsView.vue'
@@ -51,6 +52,7 @@ import RelationshipDialog from './components/RelationshipDialog.vue'
 import ReportDialog from './components/ReportDialog.vue'
 import GlobalSearch from './components/GlobalSearch.vue'
 import EdgeSidebar from './components/EdgeSidebar.vue'
+import { pendingSearch } from './composables/searchPrefill.js'
 import { openRelationship } from './composables/relationship.js'
 import UpdateDialog from './components/UpdateDialog.vue'
 import SettingsDialog from './components/SettingsDialog.vue'
@@ -64,7 +66,7 @@ import { SOURCE_URL, APP_VERSION, LICENSES_URL } from './about.js'
 import { moduleViews, loadModules } from './modules.js'
 
 export default defineComponent({
-  components: { PersonForm, PersonList, SourceForm, SourceList, FamilyModal, FamilyList, FamilyEditor, RepositoryList, RepositoryForm, PlaceList, PlaceForm, MediaList, MediaForm, StatisticsView, CalendarView, FanChartView, AdvancedSearchView, RelativesTreeDialog, TreeView, Toast, UndoBar, ConfirmDialog,
+  components: { PersonForm, PersonList, SourceForm, SourceList, FamilyModal, FamilyList, FamilyEditor, RepositoryList, RepositoryForm, PlaceList, PlaceForm, PlaceOverview, MediaList, MediaForm, StatisticsView, CalendarView, FanChartView, AdvancedSearchView, RelativesTreeDialog, TreeView, Toast, UndoBar, ConfirmDialog,
                 Menu, TieredMenu, TreeOpenDialog, TreeNewDialog, GedcomImportDialog, LoginDialog, PasswordDialog, UserAdminDialog, ChangeLogDialog, MediaLightbox, CheckDialog, DuplicateDialog, GedcomExportDialog, RelationshipDialog, ReportDialog, GlobalSearch, EdgeSidebar, UpdateDialog, SettingsDialog },
 
   setup() {
@@ -394,6 +396,14 @@ export default defineComponent({
       view.value = 'places'
       await selectPlace(id)
     }
+    // „Nächster Ort ohne Koordinaten“ in der Karte der Ortsansicht
+    const placeListEl = ref(null)
+    const placeStats  = ref(null)   // Zahlen der Ortsliste für die Übersicht
+    function nextMissingPlace() {
+      const id = placeListEl.value?.nextMissing(editingPlace.value?.id)
+      if (id) selectPlace(id)
+      else notify.info(t('place.area.allDone'))
+    }
     function onPlaceSaved(place, shown = true) {
       if (shown) editingPlace.value = place
       placeRefresh.value++
@@ -503,6 +513,12 @@ export default defineComponent({
     const calendarId = ref(null)
     const fanRootId  = ref(null)
     const advSearchId = ref(null)
+    // fertiges Regelwerk (z. B. aus der Ortsansicht) in der erweiterten Suche öffnen
+    function openAdvancedSearchWith(search) {
+      pendingSearch.value = search
+      advSearchId.value = null
+      view.value = 'search'
+    }
     const TABS = {
       tree:     { id: () => treeRootId.value,        restore: id => { if (id) treeRootId.value = id } },
       persons:  { id: () => editingPerson.value?.id,
@@ -575,7 +591,7 @@ export default defineComponent({
       sourceRefresh, editingSource, startEditSource, onSourceSaved, onCancelEditSource,
       repoRefresh, editingRepository, startEditRepository, onRepositorySaved, onRepositoryDeleted,
       openRepositoryFromSource, openSourceFromRepository,
-      placeRefresh, editingPlace, selectPlace, openPlaceFromStats, onPlaceSaved, onPlaceChanged, onPlaceDeleted,
+      placeRefresh, editingPlace, selectPlace, placeListEl, placeStats, nextMissingPlace, openAdvancedSearchWith, openPlaceFromStats, onPlaceSaved, onPlaceChanged, onPlaceDeleted,
       mediaRefresh, editingMedia, selectMedia, onMediaChanged, onMediaDeleted, openPersonFromMedia, openSourceFromMedia, openSurname, openGivenName,
     }
   },
@@ -750,15 +766,14 @@ export default defineComponent({
   </div>
 
   <div v-if="view === 'places'" class="workspace">
-    <PlaceList :refresh="placeRefresh" :selected-id="editingPlace?.id ?? null" @select="selectPlace" @created="onPlaceChanged"
+    <PlaceList ref="placeListEl" :refresh="placeRefresh" @stats="v => placeStats = v" :selected-id="editingPlace?.id ?? null" @select="selectPlace" @created="onPlaceChanged"
       @bulk-updated="editingPlace && selectPlace(editingPlace.id)"
       @bulk-deleted="ids => editingPlace && !ids.has(editingPlace.id) && (editingPlace = null)" />
     <PlaceForm v-if="editingPlace" :place="editingPlace"
-      @saved="onPlaceSaved" @select="selectPlace" @created="onPlaceChanged" @merged="onPlaceChanged" @deleted="onPlaceDeleted" />
-    <div v-else class="card empty-hint">
-      <i class="pi pi-map-marker" />
-      <p>{{ t('place.selectHint') }}</p>
-    </div>
+      @saved="onPlaceSaved" @select="selectPlace" @created="onPlaceChanged" @merged="onPlaceChanged" @deleted="onPlaceDeleted"
+      @next-missing="nextMissingPlace" @open-person="openPersonFromMedia" @open-family="openFamilyEditor"
+      @advanced-search="openAdvancedSearchWith" />
+    <PlaceOverview v-else :stats="placeStats" @filter="k => placeListEl?.setShow(k)" @locate="nextMissingPlace" />
   </div>
 
   <StatisticsView v-if="view === 'statistics'" :tree-name="currentTree?.name ?? ''"

@@ -14,6 +14,7 @@ import RecordLink from './RecordLink.vue'
 import SearchTreeDialog from './SearchTreeDialog.vue'
 import { runAdvancedSearch, createSavedSearch, updateSavedSearch, deleteSavedSearch } from '../api/advancedSearch.js'
 import { savedSearches, loadSavedSearches } from '../composables/savedSearches.js'
+import { pendingSearch } from '../composables/searchPrefill.js'
 import { currentTreeId } from '../trees.js'
 import { isAdmin } from '../auth.js'
 import { useAsk, useNotify } from '../composables/feedback.js'
@@ -84,6 +85,15 @@ watch(currentTreeId, (id, old) => { if (old !== undefined) reset() })
 // gespeicherte Suche aus der Adresse öffnen, sobald die Liste da ist
 watch([() => routeId.value, savedSearches], ([id]) => {
   if (id && current.value?.id !== Number(id)) openSaved(Number(id))
+}, { immediate: true })
+
+// fertiges Regelwerk von anderswo (Ortsansicht „Als erweiterte Suche“): übernehmen und gleich suchen
+watch(pendingSearch, p => {
+  if (!p) return
+  pendingSearch.value = null
+  reset(p.kind ?? 'person')
+  editing.value = toEditable(p.definition, kind.value)
+  search()
 }, { immediate: true })
 
 function openSaved(id) {

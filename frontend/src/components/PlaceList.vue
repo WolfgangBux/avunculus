@@ -5,6 +5,7 @@ import Tree from 'openvue/tree'
 import Select from 'openvue/select'
 import InputText from 'openvue/inputtext'
 import Button from 'openvue/button'
+import Menu from 'openvue/menu'
 import { fetchPlaces, createPlace, deleteUnusedPlaces } from '../api/places.js'
 import WikidataMatchDialog from './WikidataMatchDialog.vue'
 import { useNotify, useAsk } from '../composables/feedback.js'
@@ -16,7 +17,7 @@ const props = defineProps({
   refresh:    Number,
   selectedId: { type: [Number, String], default: null },
 })
-const emit = defineEmits(['select', 'created', 'bulk-updated', 'bulk-deleted'])
+const emit = defineEmits(['select', 'created', 'bulk-updated', 'bulk-deleted', 'stats'])
 const notify = useNotify()
 const ask    = useAsk()
 
@@ -28,6 +29,7 @@ const show    = ref('all')
 const SHOW_OPTIONS = computed(() => [
   { value: 'all',       label: t('place.show.all') },
   { value: 'noCoords',  label: t('place.show.noCoords') },
+  { value: 'noParent',  label: t('place.show.noParent') },
   { value: 'noLinks',   label: t('place.show.noLinks') },
   { value: 'withData',  label: t('place.show.withData') },
   { value: 'unused',    label: t('place.show.unused') },
@@ -45,16 +47,29 @@ onMounted(load)
 watch(() => props.refresh, load)
 
 const byId = computed(() => new Map(places.value.map(p => [p.id, p])))
+const hasKids = computed(() => new Set(places.value.map(p => p.parent_id).filter(id => id != null)))
+
+// Zahlen für die Übersicht rechts (App → PlaceOverview); je Eintrag der passende Filter
+const FILTER_TESTS = {
+  noCoords:  p => !p.has_coords,
+  noParent:  p => p.parent_id == null && !hasKids.value.has(p.id),
+  noLinks:   p => !p.has_gov && !p.has_wikidata,
+  unused:    p => !p.total,
+  unusedAll: p => !p.used,
+}
+const stats = computed(() => ({
+  total: places.value.length,
+  used:  places.value.filter(p => p.total).length,
+  ...Object.fromEntries(Object.entries(FILTER_TESTS).map(([k, test]) => [k, places.value.filter(test).length])),
+  missing: places.value.filter(p => !p.has_coords && p.total && !hasKids.value.has(p.id)).length,   // wie nextMissing
+}))
+watch(stats, v => emit('stats', v), { immediate: true })
 
 // Filter „ohne Koordinaten“ usw.: passende Orte samt ihren Oberorten zeigen
 const visibleIds = computed(() => {
-  const test = {
-    noCoords: p => !p.has_coords,
-    noLinks:  p => !p.has_gov && !p.has_wikidata,
-    withData: p => p.has_coords || p.has_gov || p.has_wikidata || p.alt_names || p.place_type,
-    unused:   p => !p.total,
-    unusedAll: p => !p.used,
-  }[show.value]
+  const test = show.value === 'withData'
+    ? p => p.has_coords || p.has_gov || p.has_wikidata || p.alt_names || p.place_type
+    : FILTER_TESTS[show.value]
   if (!test) return null
   const ids = new Set()
   for (const p of places.value) {
@@ -97,6 +112,22 @@ const expandedKeys  = ref({})
 const treeEl        = ref(null)
 
 function onSelect(node) { emit('select', node.data.id) }
+
+// Erster Aufbau ohne gewählten Ort: Ebenen mit nur einem Ort, der Unterorte hat, aufklappen
+// (Deutschland → Bayern → Niederbayern), damit man nicht erst durch einzelne Oberorte klicken muss
+let autoExpanded = false
+watch(nodes, list => {
+  if (autoExpanded || !list.length || props.selectedId != null || Object.keys(expandedKeys.value).length) return
+  autoExpanded = true
+  const expanded = {}
+  for (let level = list; ; ) {
+    const branches = level.filter(n => !n.leaf)
+    if (branches.length !== 1) break
+    expanded[branches[0].key] = true
+    level = branches[0].children
+  }
+  expandedKeys.value = expanded
+})
 
 // Suche im Baum: die Wege zu allen Treffern aufklappen (der Filter zeigt sie, klappt aber nicht auf);
 // Suchfeld geleert → wieder die Ansicht von vorher. Erst ab zwei Zeichen, sonst klappt fast alles auf.
@@ -156,6 +187,17 @@ async function removeUnused() {
 
 // Wikidata-Abgleich für alle Orte
 const showMatch = ref(false)
+
+// Werkzeuge (Menü neben „Neuer Ort“)
+const toolsMenu = ref(null)
+const toolItems = computed(() => [
+  { label: t('place.match.title') + '…', icon: 'pi pi-sync', command: () => { showMatch.value = true } },
+  { label: t('place.tools.deleteUnused', { n: fmt(unusedCount.value) }), icon: 'pi pi-trash', disabled: !unusedCount.value,
+    command: () => { show.value = 'unusedAll' } },
+])
+
+/** Filter von außen setzen (Übersicht rechts) */
+function setShow(key) { show.value = SHOW_OPTIONS.value.some(o => o.value === key) ? key : 'all' }
 function onMatched() { load(); emit('bulk-updated') }
 
 // Neuer Ort auf oberster Ebene (Unterorte legt man beim Oberort an)
@@ -175,6 +217,25 @@ async function addRoot() {
   }
 }
 const fmt = n => n.toLocaleString()
+
+/**
+ * Nächster Ort ohne Koordinaten nach diesem, in der Reihenfolge des Baums (danach wieder von vorn): nur Orte ohne
+ * Unterorte, die in diesem Stammbaum Ereignisse haben – Länder und Kreise brauchen nicht unbedingt eigene Koordinaten.
+ */
+function nextMissing(fromId) {
+  const kids = new Map()
+  for (const p of places.value) { if (!kids.has(p.parent_id)) kids.set(p.parent_id, []); kids.get(p.parent_id).push(p) }
+  const order = []
+  const walk = list => [...list].sort((a, b) => collator.compare(a.name, b.name)).forEach(p => { order.push(p); walk(kids.get(p.id) ?? []) })
+  walk(kids.get(null) ?? [])
+  const start = order.findIndex(p => p.id === Number(fromId))
+  for (let k = 1; k <= order.length; k++) {
+    const p = order[(start + k) % order.length]
+    if (p.id !== Number(fromId) && !p.has_coords && p.total && !kids.has(p.id)) return p.id
+  }
+  return null
+}
+defineExpose({ nextMissing, setShow })
 </script>
 
 <template>
@@ -187,8 +248,9 @@ const fmt = n => n.toLocaleString()
     <div class="list-toolbar">
       <Select v-if="total" v-model="show" :options="SHOW_OPTIONS" option-label="label" option-value="value"
         size="small" class="place-show" :aria-label="t('place.show.label')" />
-      <Button v-if="canEdit" icon="pi pi-sync" size="small" severity="secondary" outlined v-tooltip.bottom="t('place.match.title')"
-        :aria-label="t('place.match.title')" @click="showMatch = true" />
+      <Button v-if="canEdit" icon="pi pi-wrench" size="small" severity="secondary" outlined v-tooltip.bottom="t('place.tools.label')"
+        :aria-label="t('place.tools.label')" aria-haspopup="true" aria-controls="place-tools" @click="toolsMenu.toggle($event)" />
+      <Menu id="place-tools" ref="toolsMenu" :model="toolItems" popup />
       <Button v-if="canEdit" :label="t('place.new')" icon="pi pi-plus" size="small" @click="adding = !adding" />
     </div>
     <div v-if="show === 'unusedAll' && unusedCount" class="place-unused-bar">

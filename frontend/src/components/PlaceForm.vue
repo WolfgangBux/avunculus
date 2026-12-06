@@ -1,7 +1,7 @@
 <script setup>
 import RecordLink from './RecordLink.vue'
 import BookmarkButton from './BookmarkButton.vue'
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import InputText from 'openvue/inputtext'
 import Textarea from 'openvue/textarea'
 import Select from 'openvue/select'
@@ -12,7 +12,7 @@ import PlacePicker from './PlacePicker.vue'
 import PlaceAreaMap from './PlaceAreaMap.vue'
 import CitationFields from './CitationFields.vue'
 import WikidataSearchDialog from './WikidataSearchDialog.vue'
-import { updatePlace, createPlace, mergePlace, deletePlace, fetchWikidataPlace, isParishType, placesByWikidata,
+import { fetchPlaceEvents, updatePlace, createPlace, mergePlace, deletePlace, fetchWikidataPlace, isParishType, placesByWikidata,
          applyWikidataMatches } from '../api/places.js'
 import { searchSources, sourceLabel } from '../api/sources.js'
 import { useNotify, useAsk } from '../composables/feedback.js'
@@ -21,12 +21,11 @@ import { displayDate, nameLabel } from '../format.js'
 import { t } from '../i18n/index.js'
 import { focusLast } from '../focusFirst.js'
 import { canEdit } from '../auth.js'
-import { currentTreeId } from '../trees.js'
 import { recordHref } from '../links.js'
 
 /** Ort bearbeiten: Name, Oberort, Typ, Koordinaten, GOV, Wikidata, andere Namen; Unterorte, Zusammenführen, Löschen */
 const props = defineProps({ place: { type: Object, required: true } })
-const emit  = defineEmits(['saved', 'select', 'created', 'merged', 'deleted'])
+const emit  = defineEmits(['saved', 'select', 'created', 'merged', 'deleted', 'next-missing', 'open-person', 'open-family', 'advanced-search'])
 
 const notify = useNotify()
 const ask    = useAsk()
@@ -68,7 +67,6 @@ const typeOptions = computed(() => [...new Set([...(form.value.place_type ? [for
 // ── Koordinaten ───────────────────────────────────────────
 const num = v => Number(String(v).trim().replace(',', '.'))
 const coordOk   = (v, limit) => String(v).trim() !== '' && Number.isFinite(num(v)) && Math.abs(num(v)) <= limit
-const hasCoords = computed(() => coordOk(form.value.latitude, 90) && coordOk(form.value.longitude, 180))
 
 /** „48.7283, 13.6011“ (z. B. aus einer Karte kopiert) auf beide Felder verteilen */
 function onCoordPaste(e) {
@@ -80,11 +78,11 @@ function onCoordPaste(e) {
   form.value.longitude = m[2]
 }
 
-const mapUrl = computed(() => {
-  if (!hasCoords.value) return ''
-  const lat = num(form.value.latitude), lon = num(form.value.longitude)
-  return `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=14/${lat}/${lon}`
-})
+// Klick bzw. Verschieben auf der Karte (PlaceAreaMap)
+function setCoords(lat, lon) {
+  form.value.latitude  = String(lat)
+  form.value.longitude = String(lon)
+}
 
 // ── Verknüpfungen ─────────────────────────────────────────
 // Kennung oder eingefügter Link → Kennung (der Server prüft genauso)
@@ -328,9 +326,44 @@ const subPlace = e => {
   const own = props.place.full_name
   return e.event_place.toLowerCase() === own.toLowerCase() ? '' : e.event_place.slice(0, e.event_place.length - own.length).replace(/,\s*$/, '')
 }
-// Person bzw. Familie in einem neuen Fenster öffnen (die App stellt die Ansicht aus der Adresse her)
-const eventHref = e => `${location.pathname}#/${currentTreeId.value}/${e.kind === 'family' ? 'families' : 'persons'}/${e.owner_id}`
 const fmt = n => n.toLocaleString()
+
+// Liste: nach Datum, Filter nach Art, weitere Seiten nachladen (fetchPlaceEvents)
+const evType    = ref('')
+const evList    = ref([])
+const evTotal   = ref(0)
+const evLoading = ref(false)
+watch(() => props.place, p => { evType.value = ''; evList.value = p.events ?? []; evTotal.value = p.event_total ?? 0 }, { immediate: true })
+const typeLabel = type => {
+  for (const k of [`person.eventTypes.${type}`, `family.eventTypes.${type}`]) { const l = t(k); if (l !== k) return l.replace(/\s*\([A-Z]+\)$/, '') }
+  return type
+}
+const evTypeOptions = computed(() => [
+  { value: '', label: t('place.ev.allTypes', { n: fmt(props.place.event_total ?? 0) }) },
+  ...Object.entries(props.place.event_types ?? {}).sort((a, b) => b[1] - a[1])
+    .map(([type, n]) => ({ value: type, label: `${typeLabel(type)} (${fmt(n)})` })),
+])
+let evSeq = 0
+async function loadEvents(more = false) {
+  const mine = ++evSeq
+  evLoading.value = true
+  try {
+    const res = await fetchPlaceEvents(props.place.id, { type: evType.value, offset: more ? evList.value.length : 0 })
+    if (mine !== evSeq) return
+    evList.value  = more ? [...evList.value, ...res.events] : res.events
+    evTotal.value = res.total
+  } catch (e) { if (mine === evSeq) notify.error(e?.error || t('place.loadError')) }
+  finally { if (mine === evSeq) evLoading.value = false }
+}
+watch(evType, () => loadEvents())
+
+// „Als erweiterte Suche“: Ereignisse (dieser Art) an diesem Ort samt Unterorten – Heiraten usw. als Familiensuche
+const FAMILY_ONLY = ['MARR', 'MARB', 'MARC', 'MARL', 'ENGA', 'DIV', 'DIVF', 'ANUL']
+function asAdvancedSearch() {
+  const kind = FAMILY_ONLY.includes(evType.value) ? 'family' : 'person'
+  emit('advanced-search', { kind, definition: { match: 'all', rules: [
+    { rule: 'event', has: true, type: evType.value, place: props.place.id, place_label: props.place.full_name } ] } })
+}
 
 // erst hier: fill() braucht alle obigen Zustände
 const { status, flush, discard } = useRecordAutosave({
@@ -414,8 +447,6 @@ const { status, flush, discard } = useRecordAutosave({
         <div class="form-group">
           <label for="place_lat" :title="t('place.coordHint')">
             {{ t('place.fields.latitude') }}
-            <a v-if="mapUrl" :href="mapUrl" target="_blank" rel="noopener" class="place-ext" :title="t('place.showMap')">
-              <i class="pi pi-map" /> {{ t('place.map') }}</a>
           </label>
           <InputText id="place_lat" v-model.trim="form.latitude" inputmode="decimal" placeholder="48.7283"
             :title="t('place.coordHint')" :invalid="!!errors.latitude" fluid @paste="onCoordPaste" />
@@ -532,6 +563,13 @@ const { status, flush, discard } = useRecordAutosave({
 
     </form>
 
+    <!-- Karte: Ort und Unterorte; beim Bearbeiten setzt ein Klick bzw. Verschieben die Koordinaten -->
+    <fieldset v-if="place.map?.length || form.latitude || (canEdit && place.map_near)" class="place-section">
+      <legend>{{ t(place.map?.some(p => p[0] !== place.id) ? 'place.area.title' : 'place.area.location') }}</legend>
+      <PlaceAreaMap :place-id="place.id" :name="form.name || place.name" :points="place.map" :lat="form.latitude" :lon="form.longitude"
+        :near="place.map_near" :editable="canEdit" @select="id => emit('select', id)" @coords="setCoords" @next="emit('next-missing')" />
+    </fieldset>
+
     <!-- Ab hier: Aktionen und Übersichten, die eigene Schaltflächen haben -->
     <fieldset class="place-section">
       <legend>{{ t('place.children', { n: place.children.length }) }}</legend>
@@ -542,8 +580,11 @@ const { status, flush, discard } = useRecordAutosave({
           :disabled="!newChild.trim()" @click="addChild" />
       </div>
       <div v-if="place.children.length" class="place-children">
-        <RecordLink v-for="c in place.children" :key="c.id" type="place" :id="c.id" class="place-chip" @click="emit('select', c.id)">
+        <RecordLink v-for="c in place.children" :key="c.id" type="place" :id="c.id" :class="['place-chip', { 'place-chip-unused': !c.total }]"
+          @click="emit('select', c.id)">
           {{ c.name }}
+          <span v-if="c.total" class="place-chip-count" :title="t('place.eventCount', { n: fmt(c.total) })">{{ fmt(c.total) }}</span>
+          <i v-if="!c.has_coords && !c.has_children" class="pi pi-map-marker place-chip-nocoords" :title="t('place.childNoCoords')" />
         </RecordLink>
       </div>
     </fieldset>
@@ -570,27 +611,31 @@ const { status, flush, discard } = useRecordAutosave({
 
     <fieldset class="place-section">
       <legend>{{ t('place.events', { n: fmt(place.event_total) }) }}</legend>
-      <p v-if="!place.events.length" class="field-hint">{{ t('place.noEvents') }}</p>
-      <ul v-else class="repo-sources">
-        <li v-for="e in place.events" :key="e.kind + e.id">
-          <a :href="eventHref(e)" target="_blank" rel="noopener" class="repo-source place-ev-link">
-            <i :class="['pi', e.kind === 'family' ? 'pi-users' : 'pi-user']" />
-            <span class="place-ev-type">{{ eventLabel(e) }}</span>
-            <span class="repo-source-title">{{ ownersLabel(e) }}<span v-if="subPlace(e)" class="place-ev-sub"> · {{ subPlace(e) }}</span></span>
-            <span class="repo-source-caln">{{ displayDate(e.event_date) }}</span>
-            <i class="pi pi-external-link place-ev-ext" aria-hidden="true" />
-          </a>
-        </li>
-      </ul>
-      <p v-if="place.event_total > place.events.length" class="field-hint">
-        {{ t('place.moreEvents', { n: fmt(place.events.length), total: fmt(place.event_total) }) }}
-      </p>
+      <p v-if="!place.event_total" class="field-hint">{{ t('place.noEvents') }}</p>
+      <template v-else>
+        <div class="place-ev-tools">
+          <Select v-model="evType" :options="evTypeOptions" option-label="label" option-value="value" size="small"
+            :aria-label="t('place.ev.type')" class="place-ev-type-select" />
+          <i v-if="evLoading" class="pi pi-spin pi-spinner muted" />
+          <Button v-if="canEdit" type="button" :label="t('place.ev.asSearch')" icon="pi pi-filter" size="small" text
+            class="place-ev-search" v-tooltip.top="t('place.ev.asSearchHint')" @click="asAdvancedSearch" />
+        </div>
+        <ul class="repo-sources place-ev-list">
+          <li v-for="e in evList" :key="e.kind + e.id">
+            <RecordLink :type="e.kind === 'family' ? 'family' : 'person'" :id="e.owner_id" class="repo-source place-ev-link"
+              @click="emit(e.kind === 'family' ? 'open-family' : 'open-person', e.owner_id)">
+              <i :class="['pi', e.kind === 'family' ? 'pi-users' : 'pi-user']" />
+              <span class="repo-source-caln place-ev-date">{{ displayDate(e.event_date) }}</span>
+              <span class="place-ev-type">{{ eventLabel(e) }}</span>
+              <span class="repo-source-title">{{ ownersLabel(e) }}<span v-if="subPlace(e)" class="place-ev-sub"> · {{ subPlace(e) }}</span></span>
+            </RecordLink>
+          </li>
+        </ul>
+        <Button v-if="evList.length < evTotal" type="button" text size="small" :loading="evLoading"
+          :label="t('place.ev.more', { n: fmt(Math.min(300, evTotal - evList.length)), rest: fmt(evTotal - evList.length) })"
+          @click="loadEvents(true)" />
+      </template>
       <p v-if="place.other_total" class="field-hint">{{ t('place.otherTrees', { n: fmt(place.other_total) }) }}</p>
-    </fieldset>
-
-    <fieldset v-if="place.map?.length" class="place-section">
-      <legend>{{ t('place.area.title') }}</legend>
-      <PlaceAreaMap :place-id="place.id" :points="place.map" @select="id => emit('select', id)" />
     </fieldset>
 
     <fieldset v-if="canEdit" class="place-section">
