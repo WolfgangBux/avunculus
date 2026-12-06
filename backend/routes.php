@@ -143,6 +143,10 @@ return [
     // ── Lesezeichen des angemeldeten Benutzers ─────────────────────────────────
     ['GET',    'bookmarks',                       BookmarkController::class,   'index',            $E],
     ['POST',   'bookmarks',                       BookmarkController::class,   'toggle',           $E],   // { type, id, on }
+    ['GET',    'notepad',                         NotepadController::class,    'index',            $E],
+    ['POST',   'notepad',                         NotepadController::class,    'store',            $E],
+    ['PUT',    'notepad/{id}',                    NotepadController::class,    'update',           $E],
+    ['DELETE', 'notepad/{id}',                    NotepadController::class,    'destroy',          $E],
 
     // ── Statistik und Kalender ──────────────────────────────────────────────────
     ['GET',    'calendar',                        CalendarController::class,   'index',            $G],   // ?day=&month=&year=&place= (jeweils optional)

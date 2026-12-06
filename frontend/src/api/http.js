@@ -6,10 +6,10 @@ import { currentTreeId } from '../trees.js'
  */
 export const apiUrl = path => 'api' + path
 
-/** JSON-Request an die PHP-API; hängt den aktuellen Stammbaum als Header an. */
-export async function request(method, path, data = null) {
+/** JSON-Request an die PHP-API; hängt den Stammbaum als Header an (sonst den aktuellen, z. B. beim Speichern nach einem Baumwechsel) */
+export async function request(method, path, data = null, treeId = currentTreeId.value) {
   const headers = { 'Content-Type': 'application/json' }
-  if (currentTreeId.value) headers['X-Tree-Id'] = String(currentTreeId.value)
+  if (treeId) headers['X-Tree-Id'] = String(treeId)
 
   const res = await fetch(apiUrl(path), {
     method,
