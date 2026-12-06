@@ -757,7 +757,7 @@ export default {
     eventTypes:      'Erfasste Ereignisse und Merkmale',
     map: {
       title:         'Orte auf der Karte',
-      hint:          'Kreisfläche entspricht der Zahl der Ereignisse. Klick auf einen Kreis zeigt Einzelheiten; Mausrad-Zoom nach Klick in die Karte.',
+      hint:          'Kreisfläche entspricht der Zahl der Ereignisse. Klick auf einen Kreis zeigt Einzelheiten; Mausrad zoomt.',
       kinds:         { ALL: 'Alle Ereignisse', B: 'Geburten', D: 'Sterbefälle', M: 'Heiraten', O: 'Übrige' },
       approx:        'Lage ungefähr (Koordinaten der Gemeinde)',
       openPlace:     'Ort öffnen',

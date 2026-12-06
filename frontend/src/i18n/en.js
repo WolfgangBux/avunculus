@@ -757,7 +757,7 @@ export default {
     eventTypes:      'Recorded events and attributes',
     map: {
       title:         'Places on the map',
-      hint:          'Circle area is proportional to the number of events. Click a circle for details; mouse-wheel zoom after clicking into the map.',
+      hint:          'Circle area is proportional to the number of events. Click a circle for details; the mouse wheel zooms.',
       kinds:         { ALL: 'All events', B: 'Births', D: 'Deaths', M: 'Marriages', O: 'Other' },
       approx:        'Approximate location (municipality coordinates)',
       openPlace:     'Open place',

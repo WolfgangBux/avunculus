@@ -2260,6 +2260,7 @@ button.media-strip-add.media-thumb-md { width: 84px; height: 84px; }
 .person-map { margin-top: 1rem; }
 .map-arrow { background: none; border: none; opacity: .85; }
 .person-map-gray { display: flex; align-items: center; gap: .45rem; margin-left: .8rem; cursor: pointer; }
+.map-gray-toggle { margin-left: auto; font-size: .8rem; color: var(--color-muted); }
 .map-gray .leaflet-tile-pane { filter: grayscale(1); }
 .map-legend-item { white-space: nowrap; }
 .map-arrow svg { display: block; }

@@ -4,6 +4,7 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import SelectButton from 'openvue/selectbutton'
 import Slider from 'openvue/slider'
+import ToggleSwitch from 'openvue/toggleswitch'
 import { fetchStatisticsMap } from '../api/statistics.js'
 import { currentTreeId } from '../trees.js'
 import { t, locale } from '../i18n/index.js'
@@ -14,6 +15,11 @@ import { t, locale } from '../i18n/index.js'
  * Hohle Kreise: Lage nur ungefähr (Koordinaten der Gemeinde).
  */
 const emit = defineEmits(['open-place'])
+
+// Schwarz-Weiß – dieselbe Einstellung wie bei der Karte in der Personenansicht
+const GRAY_KEY = 'avunculus.personMap.gray'
+const gray = ref((() => { try { return localStorage.getItem(GRAY_KEY) === '1' } catch { return false } })())
+watch(gray, v => { try { localStorage.setItem(GRAY_KEY, v ? '1' : '0') } catch { /* kein Storage */ } })
 
 const el      = ref(null)
 const data    = ref(null)      // { places: [[id, name, full, lat, lon, approx]], counts: [[idx, kind, decade, n]], without_coords }
@@ -115,15 +121,13 @@ async function load() {
 }
 
 onMounted(async () => {
-  map = L.map(el.value, { preferCanvas: true, scrollWheelZoom: false, worldCopyJump: true })
+  // Mausrad zoomt, sobald der Mauszeiger über der Karte steht (wie in der Personenansicht)
+  map = L.map(el.value, { preferCanvas: true, scrollWheelZoom: true, worldCopyJump: true })
   map.setView([48.7, 13.5], 7)
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 18,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
   }).addTo(map)
-  // Mausrad erst nach Klick in die Karte – sonst bleibt man beim Scrollen der Seite hängen
-  map.on('focus click', () => map.scrollWheelZoom.enable())
-  map.on('blur mouseout', () => map.scrollWheelZoom.disable())
   // „Ort öffnen“ im Popup
   el.value.addEventListener('click', e => {
     const btn = e.target.closest?.('.map-open')
@@ -147,9 +151,16 @@ watch(totals, draw)
         <span class="map-range-label">{{ range[0] }}–{{ range[1] + 9 }}</span>
         <Slider v-model="range" range :min="decades.min" :max="decades.max" :step="10" class="map-slider" />
       </div>
+      <label class="person-map-gray map-gray-toggle">
+        <ToggleSwitch v-model="gray" />
+        {{ t('personMap.gray') }}
+      </label>
     </div>
     <p v-if="error" class="alert">{{ error }}</p>
-    <div ref="el" class="map-canvas" />
+    <!-- Klasse für Schwarz-Weiß am umgebenden Div: am Karten-Div selbst würde Vue Leaflets eigene Klassen überschreiben -->
+    <div :class="{ 'map-gray': gray }">
+      <div ref="el" class="map-canvas" />
+    </div>
     <p v-if="data" class="stats-sub map-legend">
       <span class="map-key map-key-solid" /> {{ t('stats.map.legendExact') }}
       <span class="map-key map-key-approx" /> {{ t('stats.map.legendApprox') }}
