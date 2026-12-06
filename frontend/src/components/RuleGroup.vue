@@ -112,7 +112,7 @@ const remove   = i => props.group.rules.splice(i, 1)
         <!-- belegt durch Quelle -->
         <template v-else-if="r.rule === 'source'">
           <div class="rule-source">
-            <SourcePicker v-model:source-id="r.source" v-model:label="r.source_label" size="small" :placeholder="t('advSearch.source')" />
+            <SourcePicker v-model:source-id="r.source" v-model:label="r.source_label" v-model:text="r.title" text-option size="small" :placeholder="t('advSearch.source')" />
           </div>
           <InputText v-model="r.page" size="small" class="rule-value" :placeholder="t('advSearch.page')" :aria-label="t('advSearch.page')" />
         </template>

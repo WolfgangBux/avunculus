@@ -25,7 +25,7 @@ export function blankRule(rule) {
     case 'descendants': return { rule, person: '', person_label: '', generations: null, self: false }
     case 'relatives':   return { rule: 'relatives', person: '', person_label: '' }
     case 'saved':       return { rule: 'saved', id: null }
-    case 'source':      return { rule: 'source', source: null, source_label: '', page: '' }
+    case 'source':      return { rule: 'source', source: null, source_label: '', title: '', page: '' }
     case 'children':    return { rule: 'children', min: null, max: null }
     case 'partners':    return { rule: 'partners', value: 'one' }
     case 'partner':     return { rule: 'partner', search: null, both: false }
@@ -49,7 +49,7 @@ export function toEditable(def, kind = 'person') {
                                      from: r.from ?? null, to: r.to ?? null, place: r.place ?? null,
                                      place_label: r.place_label ?? '', value: r.value ?? '', has: r.has !== false }
     if (['ancestors', 'descendants', 'relatives'].includes(r.rule)) return { ...base, ...r, person: r.person ?? '', person_label: r.person_label ?? '' }
-    if (r.rule === 'source') return { ...base, ...r, source_label: r.source_label ?? '', page: r.page ?? '' }
+    if (r.rule === 'source') return { ...base, ...r, source: r.source ?? null, source_label: r.source_label ?? '', title: r.title ?? '', page: r.page ?? '' }
     return { ...base, ...r }
   }
   const g = group(def)
@@ -80,7 +80,9 @@ export function toDefinition(def) {
         return r.person ? { rule: r.rule, person: Number(r.person), person_label: r.person_label, generations: r.generations || null, self: !!r.self } : null
       case 'relatives': return r.person ? { rule: 'relatives', person: Number(r.person), person_label: r.person_label } : null
       case 'saved':     return r.id ? { rule: 'saved', id: Number(r.id) } : null
-      case 'source':    return r.source ? { rule: 'source', source: Number(r.source), source_label: r.source_label, page: r.page.trim() } : null
+      case 'source':
+        if (r.source) return { rule: 'source', source: Number(r.source), source_label: r.source_label, page: r.page.trim() }
+        return r.title.trim() ? { rule: 'source', title: r.title.trim(), page: r.page.trim() } : null
       case 'children':  return r.min != null || r.max != null ? { rule: 'children', min: r.min ?? null, max: r.max ?? null } : null
       case 'partners':  return { rule: 'partners', value: r.value }
       case 'partner':   return r.search ? { rule: 'partner', search: Number(r.search), both: !!r.both } : null

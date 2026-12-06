@@ -11,7 +11,7 @@ declare(strict_types=1);
  *     { rule: 'children', min?, max? }                     – Zahl der Kinder
  *     { rule: 'partners', value: 'two' | 'one' | 'none' }   – erfasste Partner
  *     { rule: 'partner',  search, both? }                  – ein (bzw. beide) Partner aus einer gespeicherten Personensuche
- *     { rule: 'source',   source, page? }                  – Quellenangabe an der Familie oder einem Familienereignis
+ *     { rule: 'source',   source | title, page? }          – Quellenangabe an der Familie oder einem Familienereignis
  *     { rule: 'saved',    id }                             – Treffer einer anderen gespeicherten Familiensuche
  */
 final class FamilyFilter
@@ -135,11 +135,10 @@ final class FamilyFilter
 
     private function ruleSource(array $r): array
     {
-        $page = $r['page'] !== '' ? ' AND c.page LIKE ?' : '';
-        $one  = [$r['source'], ...($page ? ['%' . addcslashes($r['page'], '%_\\') . '%'] : [])];
+        [$cond, $one] = PersonFilter::sourceCondition($r, $this->treeId);
         $stmt = $this->db->prepare("
-            SELECT e.family_id FROM family_event_citations c JOIN family_events e ON e.id = c.event_id WHERE c.source_id = ?$page
-            UNION SELECT c.family_id FROM family_citations c WHERE c.source_id = ?$page
+            SELECT e.family_id FROM family_event_citations c JOIN family_events e ON e.id = c.event_id WHERE $cond
+            UNION SELECT c.family_id FROM family_citations c WHERE $cond
         ");
         $stmt->execute([...$one, ...$one]);
         return array_intersect_key(array_fill_keys(array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)), true), $this->all());
@@ -195,8 +194,7 @@ final class FamilyFilter
                               : throw new HttpError(422, 'Unbekannte Angabe zu den Partnern'),
                 'partner'  => ['rule' => 'partner', 'search' => (int) ($r['search'] ?? 0) ?: throw new HttpError(422, 'Bitte eine Personensuche wählen'),
                                'both' => (bool) ($r['both'] ?? false)],
-                'source'   => ['rule' => 'source', 'source' => (int) ($r['source'] ?? 0) ?: throw new HttpError(422, 'Bitte eine Quelle wählen'),
-                               'source_label' => $text('source_label', 300), 'page' => $text('page')],
+                'source'   => PersonFilter::normalizeSource($r),
                 'saved'    => ['rule' => 'saved', 'id' => (int) ($r['id'] ?? 0) ?: throw new HttpError(422, 'Bitte eine gespeicherte Suche wählen')],
                 default    => throw new HttpError(422, 'Unbekannte Regel: ' . ($r['rule'] ?? '')),
             };
