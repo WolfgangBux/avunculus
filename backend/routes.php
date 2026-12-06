@@ -43,6 +43,7 @@ return [
     ['GET',    'trees/{id}/export',               TreeController::class,       'export',           $E],
     ['GET',    'trees/{id}/relatives',            TreeController::class,       'relativesPreview', $A],
     ['POST',   'trees/{id}/relatives',            TreeController::class,       'relativesTree',    $A],
+    ['POST',   'trees/{id}/from-search',          TreeController::class,       'fromSearch',       $A],
 
     // ── Personen ────────────────────────────────────────────────────────────────
     ['GET',    'persons/search',                  PersonController::class,     'search',           $G],

@@ -30,6 +30,7 @@ const MAX_DEPTH = 3
 const matchOptions = computed(() => ['all', 'any', 'none'].map(v => ({ value: v, label: t('advSearch.match.' + v) })))
 const isFamily = computed(() => props.kind === 'family')
 const ruleOptions = computed(() => RULES[props.kind].map(v => ({ value: v, label: t((isFamily.value ? 'advSearch.familyRules.' : 'advSearch.rules.') + v) })))
+const familyRoleOptions = computed(() => ['any', 'partner', 'child'].map(v => ({ value: v, label: t('advSearch.familyRole.' + v) })))
 const partnersOptions = computed(() => ['two', 'one', 'none'].map(v => ({ value: v, label: t('advSearch.partners.' + v) })))
 const sexOptions = computed(() => ['M', 'F', 'X', 'U'].map(v => ({ value: v, label: t('sex.' + v) })))
 const parentOptions = computed(() => [{ value: true, label: t('advSearch.parents.yes') }, { value: false, label: t('advSearch.parents.no') }])
@@ -107,6 +108,7 @@ const remove   = i => props.group.rules.splice(i, 1)
               :placeholder="t('advSearch.allGenerations')" :aria-label="t('advSearch.generations')" v-tooltip.top="t('advSearch.generations')" />
             <label class="rule-check"><Checkbox v-model="r.self" binary /> {{ t('advSearch.self') }}</label>
           </template>
+          <label v-else class="rule-check"><Checkbox v-model="r.partners" binary /> {{ t('advSearch.withPartners') }}</label>
         </template>
 
         <!-- belegt durch Quelle -->
@@ -128,6 +130,12 @@ const remove   = i => props.group.rules.splice(i, 1)
         <template v-else-if="r.rule === 'partner'">
           <SavedSearchSelect v-model="r.search" kind="person" class="rule-saved" />
           <label class="rule-check"><Checkbox v-model="r.both" binary /> {{ t('advSearch.bothPartners') }}</label>
+        </template>
+
+        <!-- Personen: Mitglied einer Familie aus einer Familiensuche -->
+        <template v-else-if="r.rule === 'family'">
+          <SavedSearchSelect v-model="r.search" kind="family" class="rule-saved" />
+          <Select v-model="r.role" :options="familyRoleOptions" option-label="label" option-value="value" size="small" />
         </template>
 
         <SavedSearchSelect v-else-if="r.rule === 'saved'" v-model="r.id" :kind="kind" :exclude="selfId" class="rule-saved" />

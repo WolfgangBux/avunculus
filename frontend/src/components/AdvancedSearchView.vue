@@ -11,6 +11,7 @@ import Checkbox from 'openvue/checkbox'
 import SelectButton from 'openvue/selectbutton'
 import RuleGroup from './RuleGroup.vue'
 import RecordLink from './RecordLink.vue'
+import SearchTreeDialog from './SearchTreeDialog.vue'
 import { runAdvancedSearch, createSavedSearch, updateSavedSearch, deleteSavedSearch } from '../api/advancedSearch.js'
 import { savedSearches, loadSavedSearches } from '../composables/savedSearches.js'
 import { currentTreeId } from '../trees.js'
@@ -21,7 +22,7 @@ import { nameLabel, lifeSpan, sexClass, displayDate } from '../format.js'
 import { blankDefinition, toEditable, toDefinition, hasRules } from '../ruleModel.js'
 
 const routeId = defineModel('routeId', { default: null })   // ID der geöffneten gespeicherten Suche
-const emit = defineEmits(['open-person', 'open-family'])
+const emit = defineEmits(['open-person', 'open-family', 'open-tree'])
 const ask = useAsk()
 const notify = useNotify()
 
@@ -56,13 +57,17 @@ async function search(more = false) {
   try {
     const res = await runAdvancedSearch(definition.value, more ? results.value.items.length : 0, PAGE, kind.value)
     if (mine !== seq) return
-    results.value = more ? { ...results.value, total: res.total, items: [...results.value.items, ...res.items] } : { ...res, kind: kind.value }
+    results.value = more ? { ...results.value, total: res.total, items: [...results.value.items, ...res.items] }
+                         : { ...res, kind: kind.value, search: { kind: kind.value, definition: definition.value } }
   } catch (e) {
     if (mine === seq) { error.value = e?.error || t('advSearch.error'); results.value = null }
   } finally {
     if (mine === seq) loading.value = false
   }
 }
+
+// ── Ergebnis als neuer Stammbaum (Admin) ──────────────────
+const showNewTree = ref(false)
 
 // ── Gespeicherte Suchen ───────────────────────────────────
 const current    = ref(null)     // geöffnete gespeicherte Suche
@@ -172,7 +177,10 @@ async function removeSaved() {
     <p v-if="error" class="card alert">{{ error }}</p>
 
     <div v-else-if="results" class="card adv-results">
-      <h2 class="card-title">{{ t('advSearch.results', { n: results.total.toLocaleString(locale) }) }}</h2>
+      <div class="adv-results-head">
+        <h2 class="card-title">{{ t('advSearch.results', { n: results.total.toLocaleString(locale) }) }}</h2>
+        <Button v-if="isAdmin && results.total" :label="t('advSearch.newTree')" icon="pi pi-sitemap" text size="small" @click="showNewTree = true" />
+      </div>
       <p v-if="!results.total" class="field-hint">{{ t('advSearch.none') }}</p>
       <ul v-if="results.kind === 'family'" class="adv-list">
         <li v-for="f in results.items" :key="f.id">
@@ -195,6 +203,8 @@ async function removeSaved() {
       <Button v-if="results.items.length < results.total" :label="t('advSearch.more', { n: results.total - results.items.length })"
         text size="small" :loading="loading" @click="search(true)" />
     </div>
+    <SearchTreeDialog v-model:visible="showNewTree" :search="results?.search ?? null" :default-name="current?.name ?? ''"
+      @open="tree => emit('open-tree', tree)" />
   </div>
 </template>
 
@@ -209,6 +219,8 @@ async function removeSaved() {
 .adv-save { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-left: auto; }
 .adv-shared { display: inline-flex; align-items: center; gap: .35rem; font-size: .85rem; cursor: pointer; }
 .adv-results { margin: 0; }
+.adv-results-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+.adv-results-head .card-title { margin-bottom: 0; }
 .adv-list { list-style: none; margin: 0 0 .5rem; padding: 0; columns: 2 26rem; column-gap: 1.5rem; }
 .adv-list li { break-inside: avoid; }
 .adv-person { display: flex; align-items: baseline; gap: .5rem; padding: .3rem .5rem; border-left: 3px solid var(--sex-fg, var(--sex-u-fg));

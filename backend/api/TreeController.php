@@ -125,13 +125,50 @@ class TreeController extends BaseController
 
         self::longRunning();
         $rel = Relatives::collect($this->db, $id, $personId);
+        $this->copyIntoNewTree($id, $rel['persons'], $rel['families'], $name, $personId);
+    }
+
+    /**
+     * POST /api/trees/{id}/from-search  –  body: { name, kind, definition, preview? } oder { name, search, preview? }
+     * Neuer Stammbaum aus den Treffern einer erweiterten Suche (Regelwerk oder gespeicherte Suche), Weg wie bei relativesTree.
+     * Personensuche: die Treffer und die Familien, in denen sie Partner oder Kind sind; Familiensuche: die Familien mit
+     * Partnern und Kindern (wie beim gefilterten Export). preview: nur zählen.
+     */
+    public function fromSearch(int $id): void
+    {
+        $this->findOrFail($id);
+        $tree   = $this->fetchTrees($id)[0];
+        $data   = $this->body();
+        $filter = new PersonFilter($this->db, $id, (int) (Auth::user()['id'] ?? 0));
+        $r = ($search = (int) ($data['search'] ?? 0))
+            ? $filter->resolve($search)
+            : $filter->resolveDefinition((string) ($data['kind'] ?? 'person'), $data['definition'] ?? null);
+        if (!$r['persons'] && !$r['families']) { $this->json(['error' => 'Die Suche hat keine Treffer'], 422); return; }
+        if (!empty($data['preview'])) { $this->json(['persons' => count($r['persons']), 'families' => count($r['families'])]); return; }
+
+        $name = $this->validName($data['name'] ?? '');
+        if ($name === null) return;
+        self::longRunning();
+        // Startperson des Ausgangsbaums übernehmen, wenn sie dabei ist
+        $start = (int) ($tree['start_person_id'] ?? 0);
+        $this->copyIntoNewTree($id, array_keys($r['persons']), array_keys($r['families']), $name,
+                               isset($r['persons'][$start]) ? $start : null);
+    }
+
+    /**
+     * Personen und Familien eines Baums in einen neuen Baum kopieren: Teilexport (nur benutzte Quellen, Archive, Medien)
+     * und Import in den neuen Baum – so gilt genau dieselbe Abbildung wie bei Export/Import, einschließlich der Mediendateien.
+     * Antwortet mit 201 und dem neuen Baum.
+     */
+    private function copyIntoNewTree(int $id, array $persons, array $families, string $name, ?int $startPersonId): void
+    {
         $ged = tempnam(sys_get_temp_dir(), 'avunculus-extract-');
         $zipFile = $ged . '.zip';
         try {
             // 1. Teilexport
             $fh  = fopen($ged, 'wb');
             $exp = (new GedcomExporter($this->db, $id, fn(string $line) => fwrite($fh, $line)))
-                ->limitTo($rel['persons'], $rel['families']);
+                ->limitTo($persons, $families);
             $exp->run($name);
             fclose($fh);
 
@@ -160,8 +197,8 @@ class TreeController extends BaseController
                 $importer = new GedcomImporter($this->db);
                 $result   = $importer->import(file_get_contents($ged), $newId, [], false, $zipPath);
                 // Ausgangsperson wird Startperson des neuen Baums
-                $this->db->prepare('UPDATE trees SET start_person_id = ? WHERE id = ?')
-                    ->execute([$importer->importedPersonId("@I$personId@"), $newId]);
+                if ($startPersonId) $this->db->prepare('UPDATE trees SET start_person_id = ? WHERE id = ?')
+                    ->execute([$importer->importedPersonId("@I$startPersonId@"), $newId]);
                 $this->db->commit();
             } catch (\Throwable $e) {
                 $this->db->rollBack();

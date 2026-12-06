@@ -768,7 +768,8 @@ export default defineComponent({
   <CalendarView v-if="view === 'calendar'" v-model:route-id="calendarId"
     @open-person="openPersonFromMedia" @open-family="openFamilyEditor" />
 
-  <AdvancedSearchView v-if="view === 'search' && user" v-model:route-id="advSearchId" @open-person="openPersonFromMedia" @open-family="openFamilyEditor" />
+  <AdvancedSearchView v-if="view === 'search' && user" v-model:route-id="advSearchId" @open-person="openPersonFromMedia" @open-family="openFamilyEditor"
+    @open-tree="tree => { loadTrees(); openTree(tree) }" />
 
   <FanChartView v-if="view === 'fan'" v-model:root-id="fanRootId"
     :fallback-id="Number(treeRootId ?? startPersonId) || null" @open-person="openPersonFromMedia" />

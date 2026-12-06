@@ -70,3 +70,7 @@ export const importServerFile = (file, target) =>
 /** Analysierte Datei mit den Dubletten-Entscheidungen ({ xref: personId | null }) importieren */
 export const commitGedcom = (upload, treeId, decisions) =>
   request('POST', '/trees/import/commit', { upload, target: treeId, decisions })
+
+/** Neuer Stammbaum aus den Treffern einer erweiterten Suche – search: { kind, definition } oder { search: ID }; preview: nur zählen */
+export const searchTreePreview = (treeId, search) => request('POST', `/trees/${treeId}/from-search`, { ...search, preview: true })
+export const createSearchTree  = (treeId, search, name) => request('POST', `/trees/${treeId}/from-search`, { ...search, name })

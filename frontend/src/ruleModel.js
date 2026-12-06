@@ -10,7 +10,7 @@ export const FAMILY_EVENT_TYPES = ['MARR', 'MARB', 'MARC', 'MARL', 'ENGA', 'DIV'
 
 /** Regeln je Art der Suche (Reihenfolge im Baukasten) */
 export const RULES = {
-  person: ['name', 'sex', 'parents', 'event', 'source', 'ancestors', 'descendants', 'relatives', 'saved'],
+  person: ['name', 'sex', 'parents', 'event', 'source', 'ancestors', 'descendants', 'relatives', 'family', 'saved'],
   family: ['event', 'children', 'partners', 'partner', 'source', 'saved'],
 }
 
@@ -23,12 +23,13 @@ export function blankRule(rule) {
     case 'event':       return { rule: 'event', has: true, type: ANY, from: null, to: null, place: null, place_label: '', value: '', cited: ANY }
     case 'ancestors':
     case 'descendants': return { rule, person: '', person_label: '', generations: null, self: false }
-    case 'relatives':   return { rule: 'relatives', person: '', person_label: '' }
+    case 'relatives':   return { rule: 'relatives', person: '', person_label: '', partners: false }
     case 'saved':       return { rule: 'saved', id: null }
     case 'source':      return { rule: 'source', source: null, source_label: '', title: '', page: '' }
     case 'children':    return { rule: 'children', min: null, max: null }
     case 'partners':    return { rule: 'partners', value: 'one' }
     case 'partner':     return { rule: 'partner', search: null, both: false }
+    case 'family':      return { rule: 'family', search: null, role: 'any' }
   }
   return blankRule('name')
 }
@@ -78,7 +79,7 @@ export function toDefinition(def) {
       case 'ancestors':
       case 'descendants':
         return r.person ? { rule: r.rule, person: Number(r.person), person_label: r.person_label, generations: r.generations || null, self: !!r.self } : null
-      case 'relatives': return r.person ? { rule: 'relatives', person: Number(r.person), person_label: r.person_label } : null
+      case 'relatives': return r.person ? { rule: 'relatives', person: Number(r.person), person_label: r.person_label, partners: !!r.partners } : null
       case 'saved':     return r.id ? { rule: 'saved', id: Number(r.id) } : null
       case 'source':
         if (r.source) return { rule: 'source', source: Number(r.source), source_label: r.source_label, page: r.page.trim() }
@@ -86,6 +87,7 @@ export function toDefinition(def) {
       case 'children':  return r.min != null || r.max != null ? { rule: 'children', min: r.min ?? null, max: r.max ?? null } : null
       case 'partners':  return { rule: 'partners', value: r.value }
       case 'partner':   return r.search ? { rule: 'partner', search: Number(r.search), both: !!r.both } : null
+      case 'family':    return r.search ? { rule: 'family', search: Number(r.search), role: r.role } : null
     }
     return null
   }

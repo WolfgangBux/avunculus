@@ -50,11 +50,13 @@ final class FamilyFilter
         finally { array_pop($this->savedStack); }
     }
 
-    /** Partner und Kinder dieser Familien (für einen Teilexport bzw. Personenlisten) */
-    public function personsOf(array $familyIds): array
+    /** Partner und Kinder dieser Familien (für einen Teilexport bzw. Personenlisten); $role: 'any' | 'partner' | 'child' */
+    public function personsOf(array $familyIds, string $role = 'any'): array
     {
         $out = [];
-        foreach ($familyIds as $fid => $_) foreach ($this->members()[$fid] ?? [] as [$p]) $out[$p] = true;
+        foreach ($familyIds as $fid => $_) foreach ($this->members()[$fid] ?? [] as [$p, $r]) {
+            if ($role === 'any' || ($role === 'child') === ($r === 'CHIL')) $out[$p] = true;
+        }
         return $out;
     }
 

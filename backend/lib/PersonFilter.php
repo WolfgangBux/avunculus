@@ -18,12 +18,15 @@ declare(strict_types=1);
  *         place: Ort einschließlich Unterorten; value: Teil des Werts (Beruf „Bauer“); cited: 'yes' | 'no'
  *     { rule: 'ancestors',   person, generations?, self? }  – Vorfahren von … (bis zu n Generationen; self: sie selbst mit)
  *     { rule: 'descendants', person, generations?, self? }  – Nachkommen von …
- *     { rule: 'relatives',   person }                       – Blutsverwandte von … (gemeinsamer Vorfahr), sie selbst mit
+ *     { rule: 'relatives',   person, partners? }            – Blutsverwandte von … (gemeinsamer Vorfahr), sie selbst mit;
+ *                                                             partners: dazu die Partner dieser Blutsverwandten
  *     { rule: 'saved',       id }                           – Treffer einer gespeicherten Suche
  *     { rule: 'source',      source | title, page? }        – belegt durch diese Quelle (bzw. alle Quellen, deren Titel oder Kurztitel
  *                                                             title enthält): Quellenangabe an einem Ereignis,
  *                                                             an der Person oder an einer Familie bzw. einem Familienereignis,
  *                                                             in der sie Partner ist (Trauung); page: Teil der Seitenangabe
+ *     { rule: 'family',      search, role: 'any' | 'partner' | 'child' } – Partner bzw. Kind einer Familie aus einer gespeicherten
+ *                                                             Familiensuche (so lassen sich Personen- und Familiensuchen verbinden)
  * Abstammung zählt unabhängig von der Art (leiblich, adoptiert …), wie bei Relatives.
  */
 final class PersonFilter
@@ -85,9 +88,10 @@ final class PersonFilter
             'event'       => $this->ruleEvent($r),
             'ancestors'   => $this->walk($r['person'], 'parents', $r['generations'], $r['self']),
             'descendants' => $this->walk($r['person'], 'children', $r['generations'], $r['self']),
-            'relatives'   => $this->relatives($r['person']),
+            'relatives'   => $this->relatives($r['person'], $r['partners']),
             'saved'       => $this->evaluateSaved($r['id'], $depth),
             'source'      => $this->ruleSource($r),
+            'family'      => $this->ruleFamily($r, $depth),
         };
     }
 
@@ -162,6 +166,13 @@ final class PersonFilter
         return array_intersect_key(array_fill_keys(array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)), true), $this->all());
     }
 
+    private function ruleFamily(array $r, int $depth): array
+    {
+        // $this mitgeben: so greift der Schutz gegen Zirkelbezüge über beide Arten hinweg (Person → Familie → Person)
+        $ff = new FamilyFilter($this->db, $this->treeId, $this->userId, $this);
+        return array_intersect_key($ff->personsOf($ff->evaluateSaved($r['search'], $depth), $r['role']), $this->all());
+    }
+
     /**
      * Bedingung der Quellen-Regel auf eine Quellenangabe c: eine Quelle oder alle Quellen, deren Titel bzw. Kurztitel den Text
      * enthält; dazu optional ein Teil der Seitenangabe. Gibt [SQL, Parameter] zurück (auch für FamilyFilter).
@@ -209,7 +220,7 @@ final class PersonFilter
     }
 
     /** Blutsverwandte: alle Vorfahren und deren Nachkommen (sie selbst eingeschlossen) */
-    private function relatives(int $start): array
+    private function relatives(int $start, bool $withPartners = false): array
     {
         $ancestors = $this->walk($start, 'parents', null, true) + [$start => true];
         $out = $ancestors;
@@ -217,6 +228,12 @@ final class PersonFilter
         for ($queue = array_keys($ancestors); $queue; ) {
             $p = array_pop($queue);
             foreach ($g[$p] ?? [] as $c) if (!isset($out[$c])) { $out[$c] = true; $queue[] = $c; }
+        }
+        if ($withPartners) {
+            // Partner aller Familien, in denen ein Blutsverwandter Partner ist (Ehepartner, auch frühere)
+            foreach ($this->graph()['partners'] as $list) {
+                foreach ($list as $p) if (isset($out[$p])) { foreach ($list as $q) $out[$q] ??= true; break; }
+            }
         }
         return array_intersect_key($out, $this->all());
     }
@@ -256,7 +273,7 @@ final class PersonFilter
                 $parents[$c] ??= [];
             }
         }
-        return $this->graph = ['parents' => $parents, 'children' => $children, 'member' => $member];
+        return $this->graph = ['parents' => $parents, 'children' => $children, 'member' => $member, 'partners' => $partners];
     }
 
     private function savedDefinition(int $id): array
@@ -294,6 +311,18 @@ final class PersonFilter
         return ['kind' => 'person', 'persons' => $persons, 'families' => array_fill_keys($this->familiesOf($persons), true)];
     }
 
+    /** Wie resolve(), aber für ein (ungespeichertes) Regelwerk der Art 'person' oder 'family' */
+    public function resolveDefinition(string $kind, mixed $def): array
+    {
+        if ($kind === 'family') {
+            $ff = new FamilyFilter($this->db, $this->treeId, $this->userId, $this);
+            $families = $ff->evaluate(FamilyFilter::normalize($def));
+            return ['kind' => 'family', 'persons' => $ff->personsOf($families), 'families' => $families];
+        }
+        $persons = $this->evaluate(self::normalize($def));
+        return ['kind' => 'person', 'persons' => $persons, 'families' => array_fill_keys($this->familiesOf($persons), true)];
+    }
+
     // ── Prüfen ────────────────────────────────────────────────
 
     /** Regelwerk prüfen und vereinheitlichen; HttpError 422 bei Unbekanntem */
@@ -325,9 +354,12 @@ final class PersonFilter
                 ],
                 'ancestors', 'descendants' => ['rule' => $r['rule'], 'person' => $person(), 'person_label' => $text('person_label', 200),
                                                'generations' => $gens(), 'self' => (bool) ($r['self'] ?? false)],
-                'relatives' => ['rule' => 'relatives', 'person' => $person(), 'person_label' => $text('person_label', 200)],
+                'relatives' => ['rule' => 'relatives', 'person' => $person(), 'person_label' => $text('person_label', 200),
+                                'partners' => (bool) ($r['partners'] ?? false)],
                 'saved'   => ['rule' => 'saved', 'id' => (int) ($r['id'] ?? 0) ?: throw new HttpError(422, 'Bitte eine gespeicherte Suche wählen')],
                 'source'  => self::normalizeSource($r),
+                'family'  => ['rule' => 'family', 'search' => (int) ($r['search'] ?? 0) ?: throw new HttpError(422, 'Bitte eine Familiensuche wählen'),
+                              'role' => in_array($r['role'] ?? '', ['partner', 'child'], true) ? $r['role'] : 'any'],
                 default   => throw new HttpError(422, 'Unbekannte Regel: ' . ($r['rule'] ?? '')),
             };
         }
