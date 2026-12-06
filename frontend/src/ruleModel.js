@@ -5,6 +5,15 @@ import { ATTRIBUTE_VALUES } from './personModel.js'
 
 export const ANY = 'any'
 
+/** Familienereignisse (wie FamilyFilter::EVENT_TYPES bzw. FamilyController im Backend) */
+export const FAMILY_EVENT_TYPES = ['MARR', 'MARB', 'MARC', 'MARL', 'ENGA', 'DIV', 'DIVF', 'ANUL', 'CENS', 'RESI', 'EVEN']
+
+/** Regeln je Art der Suche (Reihenfolge im Baukasten) */
+export const RULES = {
+  person: ['name', 'sex', 'parents', 'event', 'source', 'ancestors', 'descendants', 'relatives', 'saved'],
+  family: ['event', 'children', 'partners', 'partner', 'source', 'saved'],
+}
+
 export function blankRule(rule) {
   switch (rule) {
     case 'group':       return { rule: 'group', match: 'all', rules: [blankRule('name')] }
@@ -17,15 +26,18 @@ export function blankRule(rule) {
     case 'relatives':   return { rule: 'relatives', person: '', person_label: '' }
     case 'saved':       return { rule: 'saved', id: null }
     case 'source':      return { rule: 'source', source: null, source_label: '', page: '' }
+    case 'children':    return { rule: 'children', min: null, max: null }
+    case 'partners':    return { rule: 'partners', value: 'one' }
+    case 'partner':     return { rule: 'partner', search: null, both: false }
   }
   return blankRule('name')
 }
 
 /** Neues Regelwerk zum Bearbeiten */
-export const blankDefinition = () => ({ match: 'all', rules: [blankRule('name')] })
+export const blankDefinition = (kind = 'person') => ({ match: 'all', rules: [blankRule(RULES[kind][0])] })
 
 /** gespeichertes Regelwerk → Bearbeitungsform */
-export function toEditable(def) {
+export function toEditable(def, kind = 'person') {
   const group = g => ({
     match: ['all', 'any', 'none'].includes(g?.match) ? g.match : 'all',
     rules: (g?.rules ?? []).map(rule),
@@ -41,7 +53,7 @@ export function toEditable(def) {
     return { ...base, ...r }
   }
   const g = group(def)
-  if (!g.rules.length) g.rules.push(blankRule('name'))
+  if (!g.rules.length) g.rules.push(blankRule(RULES[kind][0]))
   return g
 }
 
@@ -69,6 +81,9 @@ export function toDefinition(def) {
       case 'relatives': return r.person ? { rule: 'relatives', person: Number(r.person), person_label: r.person_label } : null
       case 'saved':     return r.id ? { rule: 'saved', id: Number(r.id) } : null
       case 'source':    return r.source ? { rule: 'source', source: Number(r.source), source_label: r.source_label, page: r.page.trim() } : null
+      case 'children':  return r.min != null || r.max != null ? { rule: 'children', min: r.min ?? null, max: r.max ?? null } : null
+      case 'partners':  return { rule: 'partners', value: r.value }
+      case 'partner':   return r.search ? { rule: 'partner', search: Number(r.search), both: !!r.both } : null
     }
     return null
   }
@@ -77,6 +92,7 @@ export function toDefinition(def) {
 
 // Wert nur bei Merkmalen, sonstigem Ereignis oder beliebigem Ereignis (wie im Baukasten angezeigt)
 const showsValue = r => r.type === ANY || r.type === 'EVEN' || ATTRIBUTE_VALUES.includes(r.type)
+// (bei Familien gibt es keinen Wert – das Backend übergeht ihn)
 
 /** Hat das Regelwerk mindestens eine Regel? („keine der folgenden“ ohne Regeln wäre der ganze Baum) */
 export const hasRules = def => def.rules.length > 0

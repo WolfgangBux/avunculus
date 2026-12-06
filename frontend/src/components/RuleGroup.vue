@@ -16,38 +16,41 @@ import SourcePicker from './SourcePicker.vue'
 import RuleGroup from './RuleGroup.vue'
 import { t, locale } from '../i18n/index.js'
 import { EVENT_TYPE_VALUES, ATTRIBUTE_VALUES, isAttribute } from '../personModel.js'
-import { blankRule, ANY } from '../ruleModel.js'
+import { blankRule, ANY, RULES, FAMILY_EVENT_TYPES } from '../ruleModel.js'
 
 const props = defineProps({
   group:  { type: Object, required: true },   // { match, rules }
   depth:  { type: Number, default: 0 },
   selfId: { type: Number, default: null },    // die gerade bearbeitete gespeicherte Suche (nicht als Regel wählbar)
+  kind:   { type: String, default: 'person' }, // Suche nach Personen oder Familien
 })
 const emit = defineEmits(['remove'])
 const MAX_DEPTH = 3
 
 const matchOptions = computed(() => ['all', 'any', 'none'].map(v => ({ value: v, label: t('advSearch.match.' + v) })))
-const RULES = ['name', 'sex', 'parents', 'event', 'source', 'ancestors', 'descendants', 'relatives', 'saved']
-const ruleOptions = computed(() => RULES.map(v => ({ value: v, label: t('advSearch.rules.' + v) })))
+const isFamily = computed(() => props.kind === 'family')
+const ruleOptions = computed(() => RULES[props.kind].map(v => ({ value: v, label: t((isFamily.value ? 'advSearch.familyRules.' : 'advSearch.rules.') + v) })))
+const partnersOptions = computed(() => ['two', 'one', 'none'].map(v => ({ value: v, label: t('advSearch.partners.' + v) })))
 const sexOptions = computed(() => ['M', 'F', 'X', 'U'].map(v => ({ value: v, label: t('sex.' + v) })))
 const parentOptions = computed(() => [{ value: true, label: t('advSearch.parents.yes') }, { value: false, label: t('advSearch.parents.no') }])
 const hasOptions = computed(() => [{ value: true, label: t('advSearch.has') }, { value: false, label: t('advSearch.hasNot') }])
 const citedOptions = computed(() => [ANY, 'yes', 'no'].map(v => ({ value: v, label: t('advSearch.cited.' + v) })))
 const typeOptions = computed(() => {
-  const sorted = list => list.map(v => ({ value: v, label: t('person.eventTypes.' + v) })).sort((a, b) => a.label.localeCompare(b.label, locale.value))
+  const sorted = list => list.map(v => ({ value: v, label: t((isFamily.value ? 'family' : 'person') + '.eventTypes.' + v) })).sort((a, b) => a.label.localeCompare(b.label, locale.value))
+  if (isFamily.value) return [{ value: ANY, label: t('advSearch.anyEvent') }, ...sorted(FAMILY_EVENT_TYPES)]
   return [
     { value: ANY, label: t('advSearch.anyEvent') },
     { value: '__events', label: t('person.eventGroups.events'), header: true }, ...sorted(EVENT_TYPE_VALUES),
     { value: '__attributes', label: t('person.eventGroups.attributes'), header: true }, ...sorted(ATTRIBUTE_VALUES),
   ]
 })
-const showValue = r => r.type === ANY || r.type === 'EVEN' || isAttribute(r.type)
+const showValue = r => !isFamily.value && (r.type === ANY || r.type === 'EVEN' || isAttribute(r.type))
 
 function changeType(i, rule) {
   props.group.rules.splice(i, 1, blankRule(rule))
 }
-const add      = () => props.group.rules.push(blankRule('name'))
-const addGroup = () => props.group.rules.push(blankRule('group'))
+const add      = () => props.group.rules.push(blankRule(RULES[props.kind][0]))
+const addGroup = () => props.group.rules.push({ rule: 'group', match: 'all', rules: [blankRule(RULES[props.kind][0])] })
 const remove   = i => props.group.rules.splice(i, 1)
 </script>
 
@@ -61,7 +64,7 @@ const remove   = i => props.group.rules.splice(i, 1)
     </div>
 
     <div v-for="(r, i) in group.rules" :key="i" :class="['rule-row', { 'rule-row-group': r.rule === 'group' }]">
-      <RuleGroup v-if="r.rule === 'group'" :group="r" :depth="depth + 1" :self-id="selfId" @remove="remove(i)" />
+      <RuleGroup v-if="r.rule === 'group'" :group="r" :depth="depth + 1" :self-id="selfId" :kind="kind" @remove="remove(i)" />
       <template v-else>
         <Select :model-value="r.rule" :options="ruleOptions" option-label="label" option-value="value" size="small" class="rule-type"
           :aria-label="t('advSearch.ruleLabel')" @update:model-value="v => changeType(i, v)" />
@@ -114,7 +117,20 @@ const remove   = i => props.group.rules.splice(i, 1)
           <InputText v-model="r.page" size="small" class="rule-value" :placeholder="t('advSearch.page')" :aria-label="t('advSearch.page')" />
         </template>
 
-        <SavedSearchSelect v-else-if="r.rule === 'saved'" v-model="r.id" :exclude="selfId" class="rule-saved" />
+        <!-- Familien: Kinder, Partner -->
+        <span v-else-if="r.rule === 'children'" class="rule-years">
+          <InputNumber v-model="r.min" :use-grouping="false" :min="0" :max="99" size="small" input-class="rule-year" :placeholder="t('advSearch.min')" :aria-label="t('advSearch.min')" />
+          <span class="muted">–</span>
+          <InputNumber v-model="r.max" :use-grouping="false" :min="0" :max="99" size="small" input-class="rule-year" :placeholder="t('advSearch.max')" :aria-label="t('advSearch.max')" />
+          <span class="muted">{{ t('advSearch.childrenUnit') }}</span>
+        </span>
+        <Select v-else-if="r.rule === 'partners'" v-model="r.value" :options="partnersOptions" option-label="label" option-value="value" size="small" />
+        <template v-else-if="r.rule === 'partner'">
+          <SavedSearchSelect v-model="r.search" kind="person" class="rule-saved" />
+          <label class="rule-check"><Checkbox v-model="r.both" binary /> {{ t('advSearch.bothPartners') }}</label>
+        </template>
+
+        <SavedSearchSelect v-else-if="r.rule === 'saved'" v-model="r.id" :kind="kind" :exclude="selfId" class="rule-saved" />
 
         <Button icon="pi pi-times" text rounded size="small" severity="secondary" class="rule-remove" :aria-label="t('action.remove')" @click="remove(i)" />
       </template>

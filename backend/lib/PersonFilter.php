@@ -234,11 +234,37 @@ final class PersonFilter
 
     private function savedDefinition(int $id): array
     {
-        $stmt = $this->db->prepare('SELECT definition FROM saved_searches WHERE id = ? AND tree_id = ? AND (user_id = ? OR shared = 1)');
-        $stmt->execute([$id, $this->treeId, $this->userId]);
+        return self::savedDefinitionOf($this->db, $this->treeId, $this->userId, $id, 'person');
+    }
+
+    /** Regelwerk einer gespeicherten Suche dieser Art, sichtbar für den Benutzer (eigene oder für alle freigegebene) */
+    public static function savedDefinitionOf(PDO $db, int $treeId, int $userId, int $id, string $kind): array
+    {
+        $stmt = $db->prepare('SELECT definition FROM saved_searches WHERE id = ? AND tree_id = ? AND kind = ? AND (user_id = ? OR shared = 1)');
+        $stmt->execute([$id, $treeId, $kind, $userId]);
         $json = $stmt->fetchColumn();
         if ($json === false) throw new HttpError(404, 'Gespeicherte Suche nicht gefunden');
         return json_decode($json, true) ?: [];
+    }
+
+    /**
+     * Gespeicherte Suche als Filter, gleich welcher Art: { kind, persons, families } (je [id => true]).
+     * Personensuche: ihre Treffer und deren Familien (als Partner oder Kind);
+     * Familiensuche: ihre Treffer und deren Partner und Kinder.
+     */
+    public function resolve(int $id): array
+    {
+        $stmt = $this->db->prepare('SELECT kind FROM saved_searches WHERE id = ? AND tree_id = ? AND (user_id = ? OR shared = 1)');
+        $stmt->execute([$id, $this->treeId, $this->userId]);
+        $kind = $stmt->fetchColumn();
+        if ($kind === false) throw new HttpError(404, 'Gespeicherte Suche nicht gefunden');
+        if ($kind === 'family') {
+            $ff = new FamilyFilter($this->db, $this->treeId, $this->userId, $this);
+            $families = $ff->evaluateSaved($id);
+            return ['kind' => 'family', 'persons' => $ff->personsOf($families), 'families' => $families];
+        }
+        $persons = $this->evaluateSaved($id);
+        return ['kind' => 'person', 'persons' => $persons, 'families' => array_fill_keys($this->familiesOf($persons), true)];
     }
 
     // ── Prüfen ────────────────────────────────────────────────

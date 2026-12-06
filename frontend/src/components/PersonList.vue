@@ -159,9 +159,9 @@ export default defineComponent({
   </div>
 
   <!-- Filter: nur Treffer einer gespeicherten Suche (erweiterte Suche) -->
-  <div v-if="savedSearches.length && mode === 'list'" class="list-filter">
+  <div v-if="savedSearches.some(s => s.kind !== 'family') && mode === 'list'" class="list-filter">
     <i class="pi pi-filter" :class="{ 'list-filter-on': nav.filter }" aria-hidden="true" />
-    <SavedSearchSelect :model-value="nav.filter" class="list-filter-select" :aria-label="t('advSearch.filterLabel')"
+    <SavedSearchSelect :model-value="nav.filter" kind="person" class="list-filter-select" :aria-label="t('advSearch.filterLabel')"
       @update:model-value="setFilter" />
   </div>
 

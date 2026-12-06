@@ -172,11 +172,9 @@ class ReportController extends TreeScopedController
         if ($from) { $where .= " AND $year >= ?"; $params[] = $from; }
         if ($to)   { $where .= " AND $year <= ?"; $params[] = $to; }
         if ($place !== '') { $where .= ' AND pl.full_name LIKE ?'; $params[] = '%' . addcslashes($place, '%_\\') . '%'; }
-        $only  = $this->filterIn();   // nur Treffer einer gespeicherten Suche (bei Heiraten: ein Partner)
-        if ($only !== null) {
-            $where .= $kind === 'marriages'
-                ? " AND EXISTS (SELECT 1 FROM family_members fm WHERE fm.family_id = e.family_id AND fm.role <> 'CHIL' AND fm.person_id IN ($only))"
-                : " AND e.person_id IN ($only)";
+        // nur Treffer einer gespeicherten Suche: Personen bzw. bei Heiraten die Familien (Personensuche: ein Partner ist Treffer)
+        if ($f = $this->filterSets()) {
+            $where .= $kind === 'marriages' ? ' AND e.family_id IN (' . $f['marriageFamilies'] . ')' : ' AND e.person_id IN (' . $f['persons'] . ')';
         }
         $limit = self::LIST_LIMIT + 1;
 
@@ -262,10 +260,8 @@ class ReportController extends TreeScopedController
                                     WHERE m.family_id = f.id AND m.role <> 'CHIL' AND n.surname LIKE ?)";
             $params[] = $like($surname);
         }
-        // nur Familien, in denen ein Treffer einer gespeicherten Suche Partner ist
-        if (($only = $this->filterIn()) !== null) {
-            $where .= " AND EXISTS (SELECT 1 FROM family_members fp WHERE fp.family_id = f.id AND fp.role <> 'CHIL' AND fp.person_id IN ($only))";
-        }
+        // nur die Familien einer gespeicherten Familiensuche bzw. die, in denen ein Treffer einer Personensuche Partner ist
+        if ($f = $this->filterSets()) $where .= ' AND f.id IN (' . $f['marriageFamilies'] . ')';
         $stmt = $this->db->prepare("SELECT f.id FROM families f WHERE f.tree_id = ? $where" . Privacy::familySql('f.id') . ' ORDER BY f.id');
         $stmt->execute($params);
         $candidates = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
@@ -623,14 +619,25 @@ class ReportController extends TreeScopedController
     }
 
     /**
-     * filter=<gespeicherte Suche>: deren Treffer als SQL-Liste für „IN (…)“ (Zahlen, daher direkt eingesetzt);
-     * null ohne Filter bzw. für Besucher (gespeicherte Suchen gibt es nur für Angemeldete)
+     * filter=<gespeicherte Suche>: { persons, marriageFamilies } als SQL-Listen für „IN (…)“ (Zahlen, daher direkt eingesetzt).
+     * persons: Treffer einer Personensuche bzw. Partner und Kinder der Familien einer Familiensuche;
+     * marriageFamilies: Familien einer Familiensuche bzw. die, in denen ein Treffer einer Personensuche Partner ist.
+     * null ohne Filter bzw. für Besucher (gespeicherte Suchen gibt es nur für Angemeldete).
      */
-    private function filterIn(): ?string
+    private function filterSets(): ?array
     {
         $id = (int) ($_GET['filter'] ?? 0);
         if (!$id || Auth::isGuest()) return null;
-        $ids = (new PersonFilter($this->db, $this->treeId, (int) (Auth::user()['id'] ?? 0)))->evaluateSaved($id);
-        return $ids ? implode(',', array_map('intval', array_keys($ids))) : '0';
+        $r = (new PersonFilter($this->db, $this->treeId, (int) (Auth::user()['id'] ?? 0)))->resolve($id);
+        $families = $r['families'];
+        if ($r['kind'] === 'person' && $r['persons']) {
+            $in   = implode(',', array_map('intval', array_keys($r['persons'])));
+            $stmt = $this->db->query("SELECT DISTINCT family_id FROM family_members WHERE role <> 'CHIL' AND person_id IN ($in)");
+            $families = array_fill_keys(array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)), true);
+        } elseif ($r['kind'] === 'person') {
+            $families = [];
+        }
+        $list = fn(array $set) => $set ? implode(',', array_map('intval', array_keys($set))) : '0';
+        return ['persons' => $list($r['persons']), 'marriageFamilies' => $list($families)];
     }
 }

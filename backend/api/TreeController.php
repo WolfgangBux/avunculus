@@ -65,7 +65,8 @@ class TreeController extends BaseController
 
     // GET /api/trees/{id}/export[?version=7.0][&media=1][&filter=<gespeicherte Suche>]  –  GEDCOM 5.5.1 bzw. 7.0
     // (UTF-8) als Download, mit media=1 als ZIP samt Mediendateien (bei 7.0 als GEDZIP, .gdz). filter: nur die
-    // Treffer einer gespeicherten Suche und ihre Familien (als Partner oder Kind), dazu benutzte Quellen und Medien.
+    // Treffer einer gespeicherten Suche – Personen mit ihren Familien (als Partner oder Kind) bzw. Familien mit
+    // Partnern und Kindern –, dazu die benutzten Quellen, Archive und Medien.
     public function export(int $id): void
     {
         $this->findOrFail($id);
@@ -74,9 +75,8 @@ class TreeController extends BaseController
         self::longRunning();
         $limit = null;
         if ($filterId = (int) ($_GET['filter'] ?? 0)) {
-            $pf      = new PersonFilter($this->db, $id, (int) (Auth::user()['id'] ?? 0));
-            $persons = $pf->evaluateSaved($filterId);
-            $limit   = [array_keys($persons), $pf->familiesOf($persons)];
+            $r     = (new PersonFilter($this->db, $id, (int) (Auth::user()['id'] ?? 0)))->resolve($filterId);
+            $limit = [array_keys($r['persons']), array_keys($r['families'])];
         }
         if (!empty($_GET['media'])) { $this->exportZip($id, $tree['name'], $version, $limit); return; }
 

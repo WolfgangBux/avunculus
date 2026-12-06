@@ -20,7 +20,7 @@ class PersonController extends TreeScopedController
         $surname = isset($_GET['surname']) ? trim((string) $_GET['surname']) : null;   // '' = ohne Nachnamen
         $only    = null;
         if (($filterId = (int) ($_GET['filter'] ?? 0)) && !Auth::isGuest()) {
-            $only = (new PersonFilter($this->db, $this->treeId, (int) (Auth::user()['id'] ?? 0)))->evaluateSaved($filterId);
+            $only = (new PersonFilter($this->db, $this->treeId, (int) (Auth::user()['id'] ?? 0)))->resolve($filterId)['persons'];
         }
         $this->json((new PersonQuery($this->db, $this->treeId))->search((string) ($_GET['q'] ?? ''), $limit, $offset, $exclude, $around, $surname, $only));
     }

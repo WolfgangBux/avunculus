@@ -43,6 +43,11 @@ class FamilyController extends TreeScopedController
 
         $where  = '';
         $params = [];
+        // filter=<gespeicherte Suche> (nur Angemeldete): nur deren Familien – bei einer Personensuche die ihrer Treffer
+        if (($filterId = (int) ($_GET['filter'] ?? 0)) && !Auth::isGuest()) {
+            $only   = (new PersonFilter($this->db, $this->treeId, (int) (Auth::user()['id'] ?? 0)))->resolve($filterId)['families'];
+            $where .= $only ? ' AND f.id IN (' . implode(',', array_map('intval', array_keys($only))) . ')' : ' AND 0';
+        }
         // partners=1: nur die Namen der Partner (globale Suche „Baumgartner Sachsenhauser“) – sonst auch die der Kinder
         $roles  = !empty($_GET['partners']) ? " AND fm.role IN ('HUSB', 'WIFE')" : '';
         foreach (array_slice(preg_split('/\s+/', trim((string) ($_GET['q'] ?? '')), -1, PREG_SPLIT_NO_EMPTY), 0, 6) as $tok) {

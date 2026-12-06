@@ -20,6 +20,7 @@ require_once __DIR__ . '/lib/GedcomTags.php';
 require_once __DIR__ . '/lib/PersonQuery.php';
 require_once __DIR__ . '/lib/PlaceIndex.php';
 require_once __DIR__ . '/lib/PersonFilter.php';
+require_once __DIR__ . '/lib/FamilyFilter.php';
 require_once __DIR__ . '/lib/Parishes.php';
 require_once __DIR__ . '/lib/MediaStore.php';
 require_once __DIR__ . '/lib/MediaLinks.php';

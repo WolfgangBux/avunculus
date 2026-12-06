@@ -15,8 +15,9 @@ export const updateFamilyEvent   = (familyId, eventId, data) => request('PUT',  
 export const deleteFamilyEvent   = (familyId, eventId)       => request('DELETE', `/families/${familyId}/events/${eventId}`)
 
 /** Serverseitige Familienliste: { total, families, persons } */
-export function searchFamilies(q = '', { limit = 50, offset = 0, partners = false } = {}) {
+export function searchFamilies(q = '', { limit = 50, offset = 0, partners = false, filter = null } = {}) {
   const params = new URLSearchParams({ q, limit: String(limit), offset: String(offset), ...(partners ? { partners: '1' } : {}) })
+  if (filter) params.set('filter', String(filter))   // nur Familien dieser gespeicherten Suche
   return request('GET', `/families/search?${params}`)
 }
 

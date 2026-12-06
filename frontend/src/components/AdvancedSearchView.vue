@@ -8,6 +8,7 @@ import InputText from 'openvue/inputtext'
 import Select from 'openvue/select'
 import Button from 'openvue/button'
 import Checkbox from 'openvue/checkbox'
+import SelectButton from 'openvue/selectbutton'
 import RuleGroup from './RuleGroup.vue'
 import RecordLink from './RecordLink.vue'
 import { runAdvancedSearch, createSavedSearch, updateSavedSearch, deleteSavedSearch } from '../api/advancedSearch.js'
@@ -16,21 +17,24 @@ import { currentTreeId } from '../trees.js'
 import { isAdmin } from '../auth.js'
 import { useAsk, useNotify } from '../composables/feedback.js'
 import { t, locale } from '../i18n/index.js'
-import { nameLabel, lifeSpan, sexClass } from '../format.js'
+import { nameLabel, lifeSpan, sexClass, displayDate } from '../format.js'
 import { blankDefinition, toEditable, toDefinition, hasRules } from '../ruleModel.js'
 
 const routeId = defineModel('routeId', { default: null })   // ID der geöffneten gespeicherten Suche
-const emit = defineEmits(['open-person'])
+const emit = defineEmits(['open-person', 'open-family'])
 const ask = useAsk()
 const notify = useNotify()
 
 // ── Regelwerk ─────────────────────────────────────────────
+const kind       = ref('person')   // Suche nach Personen oder Familien
+const kindOptions = computed(() => ['person', 'family'].map(v => ({ value: v, label: t('advSearch.kind.' + v) })))
 const editing    = ref(blankDefinition())
 const definition = computed(() => toDefinition(editing.value))
 const empty      = computed(() => !hasRules(definition.value))
 
-function reset() {
-  editing.value = blankDefinition()
+function reset(newKind = kind.value) {
+  kind.value = newKind
+  editing.value = blankDefinition(newKind)
   results.value = null
   current.value = null
   routeId.value = null
@@ -50,9 +54,9 @@ async function search(more = false) {
   loading.value = true
   error.value = ''
   try {
-    const res = await runAdvancedSearch(definition.value, more ? results.value.items.length : 0, PAGE)
+    const res = await runAdvancedSearch(definition.value, more ? results.value.items.length : 0, PAGE, kind.value)
     if (mine !== seq) return
-    results.value = more ? { total: res.total, items: [...results.value.items, ...res.items] } : res
+    results.value = more ? { ...results.value, total: res.total, items: [...results.value.items, ...res.items] } : { ...res, kind: kind.value }
   } catch (e) {
     if (mine === seq) { error.value = e?.error || t('advSearch.error'); results.value = null }
   } finally {
@@ -65,7 +69,9 @@ const current    = ref(null)     // geöffnete gespeicherte Suche
 const saveName   = ref('')
 const saveShared = ref(false)
 const savedOptions = computed(() => savedSearches.value.map(s => ({
-  value: s.id, label: s.name + (s.mine ? (s.shared ? ' · ' + t('advSearch.sharedMark') : '') : ' · ' + (s.owner || '?')),
+  value: s.id,
+  label: s.name + (s.kind === 'family' ? ' · ' + t('advSearch.kindMark.family') : '')
+       + (s.mine ? (s.shared ? ' · ' + t('advSearch.sharedMark') : '') : ' · ' + (s.owner || '?')),
 })))
 
 // Baumwechsel setzt zurück – nicht beim ersten Laden (sonst ginge die Suche aus der Adresse verloren)
@@ -80,20 +86,22 @@ function openSaved(id) {
   if (!s) return
   current.value = s
   routeId.value = s.id
-  editing.value = toEditable(s.definition)
+  kind.value = s.kind ?? 'person'
+  results.value = null
+  editing.value = toEditable(s.definition, kind.value)
   saveName.value = s.name
   saveShared.value = s.shared
   search()
 }
 const dirty = computed(() => !!current.value && (
-  JSON.stringify(toDefinition(toEditable(current.value.definition))) !== JSON.stringify(definition.value)
+  JSON.stringify(toDefinition(toEditable(current.value.definition, kind.value))) !== JSON.stringify(definition.value)
   || saveName.value.trim() !== current.value.name || saveShared.value !== current.value.shared))
 
 async function saveNew() {
   const name = saveName.value.trim()
   if (!name || empty.value) return
   try {
-    const s = await createSavedSearch({ name, definition: definition.value, shared: saveShared.value })
+    const s = await createSavedSearch({ name, kind: kind.value, definition: definition.value, shared: saveShared.value })
     await loadSavedSearches()
     openSaved(s.id)
     notify.success(t('advSearch.saved', { name }))
@@ -133,12 +141,17 @@ async function removeSaved() {
       <Select :model-value="current?.id ?? null" :options="savedOptions" option-label="label" option-value="value" size="small" filter
         :placeholder="savedSearches.length ? t('advSearch.openSaved') : t('advSearch.noSaved')" :disabled="!savedSearches.length"
         class="adv-saved-select" @update:model-value="openSaved" />
-      <Button :label="t('advSearch.new')" icon="pi pi-file" text size="small" @click="reset" />
+      <Button :label="t('advSearch.new')" icon="pi pi-file" text size="small" @click="reset()" />
     </div>
 
     <form class="card adv-form" novalidate @submit.prevent="search()">
-      <RuleGroup :group="editing" :self-id="current?.id ?? null" />
-      <p class="field-hint adv-hint">{{ t('advSearch.hint') }}</p>
+      <div class="adv-kind">
+        <span class="muted">{{ t('advSearch.searchFor') }}</span>
+        <SelectButton :model-value="kind" :options="kindOptions" option-label="label" option-value="value" :allow-empty="false" size="small"
+          :disabled="!!current" v-tooltip.bottom="current ? t('advSearch.kindLocked') : ''" @update:model-value="v => v !== kind && reset(v)" />
+      </div>
+      <RuleGroup :group="editing" :self-id="current?.id ?? null" :kind="kind" />
+      <p class="field-hint adv-hint">{{ t(kind === 'family' ? 'advSearch.hintFamily' : 'advSearch.hint') }}</p>
 
       <div class="adv-actions">
         <Button type="submit" :label="t('advSearch.search')" icon="pi pi-search" :disabled="empty" :loading="loading" />
@@ -161,7 +174,16 @@ async function removeSaved() {
     <div v-else-if="results" class="card adv-results">
       <h2 class="card-title">{{ t('advSearch.results', { n: results.total.toLocaleString(locale) }) }}</h2>
       <p v-if="!results.total" class="field-hint">{{ t('advSearch.none') }}</p>
-      <ul class="adv-list">
+      <ul v-if="results.kind === 'family'" class="adv-list">
+        <li v-for="f in results.items" :key="f.id">
+          <RecordLink type="family" :id="f.id" class="adv-person adv-family" @click="emit('open-family', f.id)">
+            <span class="adv-name">{{ f.partners.map(nameLabel).join(' + ') || t('families.noPartners') }}</span>
+            <span v-if="f.marriage" class="adv-life">⚭ {{ displayDate(f.marriage.date) }}</span>
+            <span class="adv-birthplace muted">{{ t('advSearch.childCount', { n: f.children }) }}</span>
+          </RecordLink>
+        </li>
+      </ul>
+      <ul v-else class="adv-list">
         <li v-for="p in results.items" :key="p.id">
           <RecordLink type="person" :id="p.id" :class="['adv-person', sexClass(p)]" @click="emit('open-person', p.id)">
             <span class="adv-name">{{ nameLabel(p) }}</span>
@@ -181,6 +203,8 @@ async function removeSaved() {
 .adv-saved-select { min-width: 16rem; }
 .adv-form { margin: 0; display: flex; flex-direction: column; gap: .5rem; }
 .adv-hint, .adv-use { margin: 0; }
+.adv-kind { display: flex; align-items: center; gap: .6rem; font-size: .85rem; margin-bottom: .3rem; }
+.adv-family { border-left-color: var(--color-family); }
 .adv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; margin-top: .4rem; padding-top: .8rem; border-top: 1px solid var(--color-border); }
 .adv-save { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-left: auto; }
 .adv-shared { display: inline-flex; align-items: center; gap: .35rem; font-size: .85rem; cursor: pointer; }

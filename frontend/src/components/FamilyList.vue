@@ -1,11 +1,13 @@
 <script setup>
 import RecordLink from './RecordLink.vue'
-import { watch, onMounted } from 'vue'
+import { ref, watch, onMounted } from 'vue'
 import Button from 'openvue/button'
 import IconField from 'openvue/iconfield'
 import InputIcon from 'openvue/inputicon'
 import InputText from 'openvue/inputtext'
 import { searchFamilies, deleteFamily } from '../api/families.js'
+import SavedSearchSelect from './SavedSearchSelect.vue'
+import { savedSearches } from '../composables/savedSearches.js'
 import { extractYear } from '../gedcom.js'
 import { nameLabel, sexClass } from '../format.js'
 import { useAsk, useNotify } from '../composables/feedback.js'
@@ -39,8 +41,10 @@ function toItem(f, byId) {
 }
 
 // Suche und Seiten kommen vom Server (Namen von Partnern und Kindern)
+// Filter: nur die Familien einer gespeicherten Familiensuche (erweiterte Suche)
+const filter = ref(null)
 const { query, items, total, loading, error, reload, loadMore } = usePagedSearch(async (q, opts) => {
-  const res  = await searchFamilies(q, opts)
+  const res  = await searchFamilies(q, { ...opts, filter: filter.value })
   const byId = new Map(res.persons.map(p => [Number(p.id), p]))
   return { total: res.total, items: res.families.map(f => toItem(f, byId)) }
 }, { pageSize: PAGE })
@@ -73,6 +77,11 @@ async function remove(item) {
       <span v-if="total || query" class="list-count">{{ total === 1 ? t('families.totalOne') : t('families.total', { n: total.toLocaleString() }) }}</span>
     </div>
 
+    <div v-if="savedSearches.some(s => s.kind === 'family')" class="list-filter">
+      <i class="pi pi-filter" :class="{ 'list-filter-on': filter }" aria-hidden="true" />
+      <SavedSearchSelect :model-value="filter" kind="family" class="list-filter-select" :aria-label="t('advSearch.filterLabel')"
+        @update:model-value="v => { filter = v; reload() }" />
+    </div>
     <div class="list-toolbar">
       <IconField class="list-search">
         <InputIcon :class="['pi', loading ? 'pi-spin pi-spinner' : 'pi-search']" />
