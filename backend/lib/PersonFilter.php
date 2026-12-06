@@ -20,6 +20,9 @@ declare(strict_types=1);
  *     { rule: 'descendants', person, generations?, self? }  – Nachkommen von …
  *     { rule: 'relatives',   person }                       – Blutsverwandte von … (gemeinsamer Vorfahr), sie selbst mit
  *     { rule: 'saved',       id }                           – Treffer einer gespeicherten Suche
+ *     { rule: 'source',      source, page? }                – belegt durch diese Quelle: Quellenangabe an einem Ereignis,
+ *                                                             an der Person oder an einer Familie bzw. einem Familienereignis,
+ *                                                             in der sie Partner ist (Trauung); page: Teil der Seitenangabe
  * Abstammung zählt unabhängig von der Art (leiblich, adoptiert …), wie bei Relatives.
  */
 final class PersonFilter
@@ -83,6 +86,7 @@ final class PersonFilter
             'descendants' => $this->walk($r['person'], 'children', $r['generations'], $r['self']),
             'relatives'   => $this->relatives($r['person']),
             'saved'       => $this->evaluateSaved($r['id'], $depth),
+            'source'      => $this->ruleSource($r),
         };
     }
 
@@ -140,6 +144,22 @@ final class PersonFilter
             $found[(int) $row['person_id']] = true;
         }
         return $r['has'] ? $found : array_diff_key($this->all(), $found);
+    }
+
+    private function ruleSource(array $r): array
+    {
+        $page = $r['page'] !== '' ? ' AND c.page LIKE ?' : '';
+        $one  = [$r['source'], ...($page ? ['%' . addcslashes($r['page'], '%_\\') . '%'] : [])];
+        $stmt = $this->db->prepare("
+            SELECT e.person_id FROM event_citations c JOIN person_events e ON e.id = c.event_id WHERE c.source_id = ?$page
+            UNION SELECT c.person_id FROM person_citations c WHERE c.source_id = ?$page
+            UNION SELECT m.person_id FROM family_event_citations c JOIN family_events e ON e.id = c.event_id
+                  JOIN family_members m ON m.family_id = e.family_id AND m.role <> 'CHIL' WHERE c.source_id = ?$page
+            UNION SELECT m.person_id FROM family_citations c
+                  JOIN family_members m ON m.family_id = c.family_id AND m.role <> 'CHIL' WHERE c.source_id = ?$page
+        ");
+        $stmt->execute([...$one, ...$one, ...$one, ...$one]);
+        return array_intersect_key(array_fill_keys(array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)), true), $this->all());
     }
 
     /** Vorfahren bzw. Nachkommen über bis zu $gens Generationen (null = alle) */
@@ -254,6 +274,8 @@ final class PersonFilter
                                                'generations' => $gens(), 'self' => (bool) ($r['self'] ?? false)],
                 'relatives' => ['rule' => 'relatives', 'person' => $person(), 'person_label' => $text('person_label', 200)],
                 'saved'   => ['rule' => 'saved', 'id' => (int) ($r['id'] ?? 0) ?: throw new HttpError(422, 'Bitte eine gespeicherte Suche wählen')],
+                'source'  => ['rule' => 'source', 'source' => (int) ($r['source'] ?? 0) ?: throw new HttpError(422, 'Bitte eine Quelle wählen'),
+                              'source_label' => $text('source_label', 300), 'page' => $text('page')],
                 default   => throw new HttpError(422, 'Unbekannte Regel: ' . ($r['rule'] ?? '')),
             };
         }

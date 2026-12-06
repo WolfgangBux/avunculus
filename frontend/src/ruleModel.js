@@ -16,6 +16,7 @@ export function blankRule(rule) {
     case 'descendants': return { rule, person: '', person_label: '', generations: null, self: false }
     case 'relatives':   return { rule: 'relatives', person: '', person_label: '' }
     case 'saved':       return { rule: 'saved', id: null }
+    case 'source':      return { rule: 'source', source: null, source_label: '', page: '' }
   }
   return blankRule('name')
 }
@@ -36,6 +37,7 @@ export function toEditable(def) {
                                      from: r.from ?? null, to: r.to ?? null, place: r.place ?? null,
                                      place_label: r.place_label ?? '', value: r.value ?? '', has: r.has !== false }
     if (['ancestors', 'descendants', 'relatives'].includes(r.rule)) return { ...base, ...r, person: r.person ?? '', person_label: r.person_label ?? '' }
+    if (r.rule === 'source') return { ...base, ...r, source_label: r.source_label ?? '', page: r.page ?? '' }
     return { ...base, ...r }
   }
   const g = group(def)
@@ -66,6 +68,7 @@ export function toDefinition(def) {
         return r.person ? { rule: r.rule, person: Number(r.person), person_label: r.person_label, generations: r.generations || null, self: !!r.self } : null
       case 'relatives': return r.person ? { rule: 'relatives', person: Number(r.person), person_label: r.person_label } : null
       case 'saved':     return r.id ? { rule: 'saved', id: Number(r.id) } : null
+      case 'source':    return r.source ? { rule: 'source', source: Number(r.source), source_label: r.source_label, page: r.page.trim() } : null
     }
     return null
   }

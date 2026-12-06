@@ -12,6 +12,7 @@ import Checkbox from 'openvue/checkbox'
 import PlacePicker from './PlacePicker.vue'
 import PersonPicker from './PersonPicker.vue'
 import SavedSearchSelect from './SavedSearchSelect.vue'
+import SourcePicker from './SourcePicker.vue'
 import RuleGroup from './RuleGroup.vue'
 import { t, locale } from '../i18n/index.js'
 import { EVENT_TYPE_VALUES, ATTRIBUTE_VALUES, isAttribute } from '../personModel.js'
@@ -26,7 +27,7 @@ const emit = defineEmits(['remove'])
 const MAX_DEPTH = 3
 
 const matchOptions = computed(() => ['all', 'any', 'none'].map(v => ({ value: v, label: t('advSearch.match.' + v) })))
-const RULES = ['name', 'sex', 'parents', 'event', 'ancestors', 'descendants', 'relatives', 'saved']
+const RULES = ['name', 'sex', 'parents', 'event', 'source', 'ancestors', 'descendants', 'relatives', 'saved']
 const ruleOptions = computed(() => RULES.map(v => ({ value: v, label: t('advSearch.rules.' + v) })))
 const sexOptions = computed(() => ['M', 'F', 'X', 'U'].map(v => ({ value: v, label: t('sex.' + v) })))
 const parentOptions = computed(() => [{ value: true, label: t('advSearch.parents.yes') }, { value: false, label: t('advSearch.parents.no') }])
@@ -105,6 +106,14 @@ const remove   = i => props.group.rules.splice(i, 1)
           </template>
         </template>
 
+        <!-- belegt durch Quelle -->
+        <template v-else-if="r.rule === 'source'">
+          <div class="rule-source">
+            <SourcePicker v-model:source-id="r.source" v-model:label="r.source_label" size="small" :placeholder="t('advSearch.source')" />
+          </div>
+          <InputText v-model="r.page" size="small" class="rule-value" :placeholder="t('advSearch.page')" :aria-label="t('advSearch.page')" />
+        </template>
+
         <SavedSearchSelect v-else-if="r.rule === 'saved'" v-model="r.id" :exclude="selfId" class="rule-saved" />
 
         <Button icon="pi pi-times" text rounded size="small" severity="secondary" class="rule-remove" :aria-label="t('action.remove')" @click="remove(i)" />
@@ -132,6 +141,7 @@ const remove   = i => props.group.rules.splice(i, 1)
 :deep(.rule-year) { width: 4.6rem; text-align: center; }
 .rule-place { flex: 1; min-width: 11rem; }
 .rule-value { width: 8.5rem; }
+.rule-source { flex: 1; min-width: 16rem; max-width: 30rem; }
 .rule-person { flex: 1; min-width: 14rem; max-width: 24rem; }
 .rule-saved { min-width: 16rem; }
 .rule-check { display: inline-flex; align-items: center; gap: .35rem; font-size: .85rem; cursor: pointer; }
