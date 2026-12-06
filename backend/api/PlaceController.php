@@ -136,6 +136,7 @@ class PlaceController extends TreeScopedController
         $subtree       = $index->subtree($id);
         [$place['events'], $place['event_total']] = $this->events($subtree);
         $place['other_total'] = $this->countEvents($subtree) - $place['event_total'];   // in anderen Stammbäumen
+        $place['map'] = $this->mapPoints($subtree);
         $this->json($place, $status);
     }
 
@@ -379,6 +380,35 @@ class PlaceController extends TreeScopedController
     }
 
     /** Ereignisse an diesen Orten – nur dieser Stammbaum oder ($treeId = null) alle */
+    private const MAX_MAP_POINTS = 5000;
+
+    /**
+     * Ort und Unterorte (alle Ebenen) mit Koordinaten für die Karte der Ortsansicht, höchstens MAX_MAP_POINTS:
+     * [[id, name, lat, lon, n]] – n = Zahl der Ereignisse dieses Stammbaums genau an diesem Ort.
+     * @param list<int> $placeIds  der Ort zuerst
+     */
+    private function mapPoints(array $placeIds): array
+    {
+        $in   = implode(',', array_map('intval', $placeIds));
+        $rows = $this->db->query("SELECT id, name, latitude, longitude FROM places
+                                  WHERE id IN ($in) AND latitude IS NOT NULL AND longitude IS NOT NULL
+                                  ORDER BY id = " . (int) $placeIds[0] . " DESC, id LIMIT " . self::MAX_MAP_POINTS)->fetchAll();
+        if (!$rows) return [];
+        $counts = [];
+        if ($this->treeId) {
+            $stmt = $this->db->prepare("
+                SELECT e.place_id, COUNT(*) FROM person_events e JOIN persons o ON o.id = e.person_id
+                 WHERE e.place_id IN ($in) AND o.tree_id = ? GROUP BY e.place_id
+                UNION ALL
+                SELECT e.place_id, COUNT(*) FROM family_events e JOIN families o ON o.id = e.family_id
+                 WHERE e.place_id IN ($in) AND o.tree_id = ? GROUP BY e.place_id
+            ");
+            $stmt->execute([$this->treeId, $this->treeId]);
+            foreach ($stmt->fetchAll(PDO::FETCH_NUM) as [$pid, $n]) $counts[(int) $pid] = ($counts[(int) $pid] ?? 0) + (int) $n;
+        }
+        return array_map(fn($r) => [(int) $r['id'], $r['name'], (float) $r['latitude'], (float) $r['longitude'], $counts[(int) $r['id']] ?? 0], $rows);
+    }
+
     private function countEvents(array $placeIds, ?int $treeId = null): int
     {
         if (!$placeIds) return 0;

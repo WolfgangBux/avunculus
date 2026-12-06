@@ -9,6 +9,7 @@ import Button from 'openvue/button'
 import LastChange from './LastChange.vue'
 import SaveStatus from './SaveStatus.vue'
 import PlacePicker from './PlacePicker.vue'
+import PlaceAreaMap from './PlaceAreaMap.vue'
 import CitationFields from './CitationFields.vue'
 import WikidataSearchDialog from './WikidataSearchDialog.vue'
 import { updatePlace, createPlace, mergePlace, deletePlace, fetchWikidataPlace, isParishType, placesByWikidata,
@@ -585,6 +586,11 @@ const { status, flush, discard } = useRecordAutosave({
         {{ t('place.moreEvents', { n: fmt(place.events.length), total: fmt(place.event_total) }) }}
       </p>
       <p v-if="place.other_total" class="field-hint">{{ t('place.otherTrees', { n: fmt(place.other_total) }) }}</p>
+    </fieldset>
+
+    <fieldset v-if="place.map?.length" class="place-section">
+      <legend>{{ t('place.area.title') }}</legend>
+      <PlaceAreaMap :place-id="place.id" :points="place.map" @select="id => emit('select', id)" />
     </fieldset>
 
     <fieldset v-if="canEdit" class="place-section">
