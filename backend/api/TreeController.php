@@ -63,15 +63,22 @@ class TreeController extends BaseController
         http_response_code(204);
     }
 
-    // GET /api/trees/{id}/export[?version=7.0][&media=1]  –  GEDCOM 5.5.1 bzw. 7.0 (UTF-8) als Download,
-    // mit media=1 als ZIP samt Mediendateien (bei 7.0 als GEDZIP, .gdz)
+    // GET /api/trees/{id}/export[?version=7.0][&media=1][&filter=<gespeicherte Suche>]  –  GEDCOM 5.5.1 bzw. 7.0
+    // (UTF-8) als Download, mit media=1 als ZIP samt Mediendateien (bei 7.0 als GEDZIP, .gdz). filter: nur die
+    // Treffer einer gespeicherten Suche und ihre Familien (als Partner oder Kind), dazu benutzte Quellen und Medien.
     public function export(int $id): void
     {
         $this->findOrFail($id);
         $tree    = $this->fetchTrees($id)[0];
         $version = ($_GET['version'] ?? '') === '7.0' ? '7.0' : '5.5.1';
         self::longRunning();
-        if (!empty($_GET['media'])) { $this->exportZip($id, $tree['name'], $version); return; }
+        $limit = null;
+        if ($filterId = (int) ($_GET['filter'] ?? 0)) {
+            $pf      = new PersonFilter($this->db, $id, (int) (Auth::user()['id'] ?? 0));
+            $persons = $pf->evaluateSaved($filterId);
+            $limit   = [array_keys($persons), $pf->familiesOf($persons)];
+        }
+        if (!empty($_GET['media'])) { $this->exportZip($id, $tree['name'], $version, $limit); return; }
 
         $file = GedcomExporter::fileName($tree['name']);
         $ascii = preg_replace('/[^A-Za-z0-9 ._-]/', '_', $file);
@@ -85,7 +92,9 @@ class TreeController extends BaseController
             $buffer .= $line;
             if (strlen($buffer) > 65536) { echo $buffer; $buffer = ''; }
         };
-        (new GedcomExporter($this->db, $id, $out))->version($version)->run($tree['name']);
+        $exp = (new GedcomExporter($this->db, $id, $out))->version($version);
+        if ($limit) $exp->limitTo(...$limit);
+        $exp->run($tree['name']);
         echo $buffer;
     }
 
@@ -175,15 +184,18 @@ class TreeController extends BaseController
     }
 
     /** GEDZIP-Archiv (bei 5.5.1 ein ZIP gleichen Aufbaus): gedcom.ged und die Mediendateien unter media/ (wie FILE in der GEDCOM-Datei) */
-    private function exportZip(int $id, string $treeName, string $version): void
+    private function exportZip(int $id, string $treeName, string $version, ?array $limit = null): void
     {
         $ged = tempnam(sys_get_temp_dir(), 'avunculus-export-');
         $zipFile = $ged . '.zip';
         try {
             $fh = fopen($ged, 'wb');
             fwrite($fh, "\u{FEFF}");
-            (new GedcomExporter($this->db, $id, fn(string $line) => fwrite($fh, $line)))->version($version)->run($treeName);
+            $exp = (new GedcomExporter($this->db, $id, fn(string $line) => fwrite($fh, $line)))->version($version);
+            if ($limit) $exp->limitTo(...$limit);
+            $exp->run($treeName);
             fclose($fh);
+            $onlyMedia = $limit ? array_fill_keys($exp->usedMedia(), true) : null;
 
             $zip = new ZipArchive();
             if ($zip->open($zipFile, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
@@ -193,6 +205,7 @@ class TreeController extends BaseController
             $stmt = $this->db->prepare('SELECT id, title, file_name, original_name, mime_type FROM media WHERE tree_id = ? ORDER BY id');
             $stmt->execute([$id]);
             foreach ($stmt->fetchAll() as $m) {
+                if ($onlyMedia !== null && !isset($onlyMedia[(int) $m['id']])) continue;
                 $path = MediaStore::path($id, $m['file_name']);
                 if (!is_file($path)) continue;
                 $entry = GedcomExporter::mediaPath($m);

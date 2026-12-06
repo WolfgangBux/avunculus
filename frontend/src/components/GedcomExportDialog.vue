@@ -5,6 +5,8 @@ import Button from 'openvue/button'
 import Checkbox from 'openvue/checkbox'
 import { gedcomExportUrl } from '../api/trees.js'
 import { showGedcomExport, exportFileName, canPickLocation, saveExport } from '../composables/gedcomExport.js'
+import SavedSearchSelect from './SavedSearchSelect.vue'
+import { savedSearches, savedSearchName } from '../composables/savedSearches.js'
 import { useNotify } from '../composables/feedback.js'
 import { t, locale } from '../i18n/index.js'
 
@@ -29,12 +31,16 @@ const ext        = computed(() => withMedia.value ? (version.value === '7.0' ? '
 const fileName   = computed(() => exportFileName(props.tree?.name, ext.value))
 
 const VERSIONS = ['5.5.1', '7.0']
+// Teilexport: nur die Treffer einer gespeicherten Suche mit ihren Familien (nicht gemerkt – jedes Mal neu wählen)
+const filter = ref(null)
+watch(visible, v => { if (v) filter.value = null })
 
 async function submit() {
   if (!props.tree || busy.value) return
   const params = new URLSearchParams()
   if (version.value === '7.0') params.set('version', '7.0')
   if (withMedia.value) params.set('media', '1')
+  if (filter.value) params.set('filter', String(filter.value))
   const query = params.toString()
   const url = gedcomExportUrl(props.tree.id) + (query ? '?' + query : '')
   busy.value = true
@@ -79,6 +85,12 @@ async function submit() {
         </span>
       </label>
 
+      <div v-if="savedSearches.length" class="export-filter">
+        <label for="export-filter">{{ t('gedcomExport.filter') }}</label>
+        <SavedSearchSelect v-model="filter" input-id="export-filter" size="small" />
+        <small class="muted">{{ filter ? t('gedcomExport.filterHint', { name: savedSearchName(filter) }) : t('gedcomExport.filterNone') }}</small>
+      </div>
+
       <div class="export-target">
         <div><span class="muted">{{ t('gedcomExport.file') }}</span> <strong>{{ fileName }}</strong></div>
         <small class="muted">{{ t(canPickLocation ? 'gedcomExport.pickHint' : 'gedcomExport.downloadHint') }}</small>
@@ -108,5 +120,7 @@ async function submit() {
 .export-version span, .export-media span { display: flex; flex-direction: column; gap: .1rem; }
 .export-media { display: flex; gap: .6rem; align-items: flex-start; cursor: pointer; }
 .export-media.disabled { cursor: default; color: var(--color-muted); }
+.export-filter { display: flex; flex-direction: column; gap: .3rem; }
+.export-filter label { font-weight: 600; }
 .export-target { display: flex; flex-direction: column; gap: .2rem; padding-top: .7rem; border-top: 1px solid var(--color-border); }
 </style>

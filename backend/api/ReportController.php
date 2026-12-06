@@ -155,7 +155,7 @@ class ReportController extends TreeScopedController
         ]);
     }
 
-    // GET /api/reports/list?kind=births|baptisms|deaths|burials|marriages|occupations&from=&to=&place=
+    // GET /api/reports/list?kind=births|baptisms|deaths|burials|marriages|occupations&from=&to=&place=&filter=
     public function list(): void
     {
         $kind  = (string) ($_GET['kind'] ?? '');
@@ -172,6 +172,12 @@ class ReportController extends TreeScopedController
         if ($from) { $where .= " AND $year >= ?"; $params[] = $from; }
         if ($to)   { $where .= " AND $year <= ?"; $params[] = $to; }
         if ($place !== '') { $where .= ' AND pl.full_name LIKE ?'; $params[] = '%' . addcslashes($place, '%_\\') . '%'; }
+        $only  = $this->filterIn();   // nur Treffer einer gespeicherten Suche (bei Heiraten: ein Partner)
+        if ($only !== null) {
+            $where .= $kind === 'marriages'
+                ? " AND EXISTS (SELECT 1 FROM family_members fm WHERE fm.family_id = e.family_id AND fm.role <> 'CHIL' AND fm.person_id IN ($only))"
+                : " AND e.person_id IN ($only)";
+        }
         $limit = self::LIST_LIMIT + 1;
 
         if ($kind === 'marriages') {
@@ -229,7 +235,7 @@ class ReportController extends TreeScopedController
         ]);
     }
 
-    // GET /api/reports/familybook?from=&to=&place=&surname=
+    // GET /api/reports/familybook?from=&to=&place=&surname=&filter=
     // Familienbuch: jede Familie ein Block mit Nummer; Herkunft der Partner und Familien der Kinder als Verweise.
     // Ort: Familienereignis oder Geburt/Taufe eines Kindes dort. Jahr: Heirat, ersatzweise Geburt des ersten Kindes.
     public function familyBook(): void
@@ -255,6 +261,10 @@ class ReportController extends TreeScopedController
             $where .= " AND EXISTS (SELECT 1 FROM family_members m JOIN person_names n ON n.person_id = m.person_id
                                     WHERE m.family_id = f.id AND m.role <> 'CHIL' AND n.surname LIKE ?)";
             $params[] = $like($surname);
+        }
+        // nur Familien, in denen ein Treffer einer gespeicherten Suche Partner ist
+        if (($only = $this->filterIn()) !== null) {
+            $where .= " AND EXISTS (SELECT 1 FROM family_members fp WHERE fp.family_id = f.id AND fp.role <> 'CHIL' AND fp.person_id IN ($only))";
         }
         $stmt = $this->db->prepare("SELECT f.id FROM families f WHERE f.tree_id = ? $where" . Privacy::familySql('f.id') . ' ORDER BY f.id');
         $stmt->execute($params);
@@ -610,5 +620,17 @@ class ReportController extends TreeScopedController
             }
         }
         return (object) $out;
+    }
+
+    /**
+     * filter=<gespeicherte Suche>: deren Treffer als SQL-Liste für „IN (…)“ (Zahlen, daher direkt eingesetzt);
+     * null ohne Filter bzw. für Besucher (gespeicherte Suchen gibt es nur für Angemeldete)
+     */
+    private function filterIn(): ?string
+    {
+        $id = (int) ($_GET['filter'] ?? 0);
+        if (!$id || Auth::isGuest()) return null;
+        $ids = (new PersonFilter($this->db, $this->treeId, (int) (Auth::user()['id'] ?? 0)))->evaluateSaved($id);
+        return $ids ? implode(',', array_map('intval', array_keys($ids))) : '0';
     }
 }

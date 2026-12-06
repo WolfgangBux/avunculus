@@ -16,7 +16,7 @@ CREATE TABLE settings (
     name  VARCHAR(64) NOT NULL PRIMARY KEY,
     value TEXT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-INSERT INTO settings (name, value) VALUES ('schema_version', '9');
+INSERT INTO settings (name, value) VALUES ('schema_version', '10');
 
 -- Benutzer; ohne Anmeldung ist man Besucher (sieht nur öffentliche Bäume, Lebende anonymisiert)
 CREATE TABLE users (
@@ -557,4 +557,19 @@ CREATE TABLE bookmarks (
     PRIMARY KEY (user_id, tree_id, entity_type, entity_id),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (tree_id) REFERENCES trees(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Erweiterte Suche: gespeicherte Suchen je Stammbaum (backend/api/AdvancedSearchController.php).
+CREATE TABLE saved_searches (
+    id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    tree_id    INT UNSIGNED NOT NULL,
+    user_id    INT UNSIGNED NULL     COMMENT 'wer sie angelegt hat (NULL: Benutzer gelöscht)',
+    name       VARCHAR(120) NOT NULL,
+    definition TEXT         NOT NULL COMMENT 'Regeln als JSON: { match, rules: [...] }',
+    shared     TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '1 = für alle Bearbeiter des Baums',
+    created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (tree_id) REFERENCES trees(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+    INDEX idx_tree (tree_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

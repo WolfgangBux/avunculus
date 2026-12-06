@@ -13,6 +13,8 @@ import { currentTreeId } from '../trees.js'
 import { personListNav as nav } from '../composables/personListNav.js'
 import SurnameIndex from './SurnameIndex.vue'
 import SurnameBranches from './SurnameBranches.vue'
+import SavedSearchSelect from './SavedSearchSelect.vue'
+import { savedSearches } from '../composables/savedSearches.js'
 import SelectButton from 'openvue/selectbutton'
 import IconField from 'openvue/iconfield'
 import InputIcon from 'openvue/inputicon'
@@ -26,7 +28,7 @@ const SURNAMES_FROM = 1000
 const MODE_KEY = 'avunculus.personListMode'
 
 export default defineComponent({
-  components: { IconField, InputIcon, InputText, Button, SelectButton, SurnameIndex, SurnameBranches, RecordLink },
+  components: { IconField, InputIcon, InputText, Button, SelectButton, SurnameIndex, SurnameBranches, RecordLink, SavedSearchSelect },
   props: {
     refresh:    Number,
     selectedId:     { type: [Number, String], default: null },
@@ -38,7 +40,7 @@ export default defineComponent({
     const ask = useAsk()
     // Suche und Seiten kommen vom Server – auch bei 50.000+ Personen werden nur 100 auf einmal geladen
     const { query, items: persons, total, start, loading, error, reload, loadMore, loadBefore, loadAround } =
-      usePagedSearch((q, opts) => searchPersons(q, { ...opts, surname: nav.surname }), { pageSize: PAGE })
+      usePagedSearch((q, opts) => searchPersons(q, { ...opts, surname: nav.surname, filter: nav.filter }), { pageSize: PAGE })
 
     // ── Liste oder Nachnamen-Übersicht ──
     // Neu in diesem Baum: mit gewählter Person (Adresse, Stammbaum) die Liste, sonst die gemerkte Wahl,
@@ -46,7 +48,7 @@ export default defineComponent({
     if (nav.tree !== currentTreeId.value) {
       let stored = null
       try { stored = localStorage.getItem(MODE_KEY) } catch { /* kein Storage */ }
-      Object.assign(nav, { tree: currentTreeId.value, letter: null, surname: null, show: 'persons',
+      Object.assign(nav, { tree: currentTreeId.value, letter: null, surname: null, show: 'persons', filter: null,
                            mode: props.selectedId != null ? 'list' : (stored === 'list' || stored === 'surnames' ? stored : null) })
     }
     // Von außen vorgegebene Suche (Wolke in der Auswertung) übernehmen
@@ -83,6 +85,12 @@ export default defineComponent({
     function pickSurname(s) {
       query.value = ''
       setSurname(s)
+    }
+    // Filter (gespeicherte Suche): die Liste zeigt nur ihre Treffer – in der Listenansicht
+    function setFilter(id) {
+      nav.filter = id
+      if (id && mode.value !== 'list') mode.value = 'list'
+      reload()
     }
     const showIndex    = computed(() => mode.value === 'surnames' && nav.surname === null)
     const showBranches = computed(() => nav.surname !== null && nav.show === 'branches')
@@ -134,7 +142,7 @@ export default defineComponent({
 
     return { canEdit, t, PAGE, persons, rows, total, start, rest, query, loading, error, remove, loadMore, loadBefore, emit, isSelected, listEl,
              nav, mode, modeOptions, showOptions, setSurname, pickSurname, toList, showIndex, showBranches, surnameLabel,
-             primaryNameLabel, lifeSpan, sexClass, mediaThumbUrl }
+             primaryNameLabel, lifeSpan, sexClass, mediaThumbUrl, setFilter, savedSearches }
   },
 })
 </script>
@@ -148,6 +156,13 @@ export default defineComponent({
     <span v-if="(total || query) && !showIndex && !showBranches && nav.surname === null" class="list-count">
       {{ total === 1 ? t('person.list.totalOne') : t('person.list.total', { n: total.toLocaleString() }) }}
     </span>
+  </div>
+
+  <!-- Filter: nur Treffer einer gespeicherten Suche (erweiterte Suche) -->
+  <div v-if="savedSearches.length && mode === 'list'" class="list-filter">
+    <i class="pi pi-filter" :class="{ 'list-filter-on': nav.filter }" aria-hidden="true" />
+    <SavedSearchSelect :model-value="nav.filter" class="list-filter-select" :aria-label="t('advSearch.filterLabel')"
+      @update:model-value="setFilter" />
   </div>
 
   <!-- Gewählter Nachname: Liste gefiltert oder seine Zweige -->

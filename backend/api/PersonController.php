@@ -10,7 +10,7 @@ class PersonController extends TreeScopedController
     private const VALID_NAME_TYPES = ['BIRTH', 'MARRIED', 'AKA', 'IMMIGRANT', 'FORMAL', 'PROFESSIONAL', 'RELIGIOUS'];
     private const VALID_ROLES      = GedcomTags::ASSO_ROLES;
 
-    // GET /api/persons/search?q=&limit=&offset=&exclude=1,2&around=<Person>
+    // GET /api/persons/search?q=&limit=&offset=&exclude=1,2&around=<Person>&filter=<gespeicherte Suche (nur Angemeldete)>
     public function search(): void
     {
         $limit   = max(1, min(200, (int) ($_GET['limit'] ?? 50)));
@@ -18,7 +18,11 @@ class PersonController extends TreeScopedController
         $exclude = array_filter(explode(',', (string) ($_GET['exclude'] ?? '')), 'is_numeric');
         $around  = (int) ($_GET['around'] ?? 0) ?: null;   // Seite, auf der diese Person steht (Antwort: offset)
         $surname = isset($_GET['surname']) ? trim((string) $_GET['surname']) : null;   // '' = ohne Nachnamen
-        $this->json((new PersonQuery($this->db, $this->treeId))->search((string) ($_GET['q'] ?? ''), $limit, $offset, $exclude, $around, $surname));
+        $only    = null;
+        if (($filterId = (int) ($_GET['filter'] ?? 0)) && !Auth::isGuest()) {
+            $only = (new PersonFilter($this->db, $this->treeId, (int) (Auth::user()['id'] ?? 0)))->evaluateSaved($filterId);
+        }
+        $this->json((new PersonQuery($this->db, $this->treeId))->search((string) ($_GET['q'] ?? ''), $limit, $offset, $exclude, $around, $surname, $only));
     }
 
     public function show(int $id): void

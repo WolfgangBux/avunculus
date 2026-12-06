@@ -132,6 +132,13 @@ return [
     // ── Verwandtschaftsrechner ──────────────────────────────────────────────────
     ['GET',    'relationship',                    RelationshipController::class, 'show',           $G],
 
+    // ── Erweiterte Suche und gespeicherte Suchen (nur Angemeldete) ─────────────
+    ['POST',   'search/advanced',                 AdvancedSearchController::class, 'search',       $E],   // { definition, offset, limit }
+    ['GET',    'saved-searches',                  AdvancedSearchController::class, 'savedIndex',   $E],
+    ['POST',   'saved-searches',                  AdvancedSearchController::class, 'savedStore',   $E],
+    ['PUT',    'saved-searches/{id}',             AdvancedSearchController::class, 'savedUpdate',  $E],
+    ['DELETE', 'saved-searches/{id}',             AdvancedSearchController::class, 'savedDestroy', $E],
+
     // ── Lesezeichen des angemeldeten Benutzers ─────────────────────────────────
     ['GET',    'bookmarks',                       BookmarkController::class,   'index',            $E],
     ['POST',   'bookmarks',                       BookmarkController::class,   'toggle',           $E],   // { type, id, on }

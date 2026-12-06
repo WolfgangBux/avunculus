@@ -5,6 +5,8 @@ import Button from 'openvue/button'
 import Select from 'openvue/select'
 import InputText from 'openvue/inputtext'
 import PersonPicker from './PersonPicker.vue'
+import SavedSearchSelect from './SavedSearchSelect.vue'
+import { savedSearches, savedSearchName } from '../composables/savedSearches.js'
 import { fetchFamily, fetchPersonFamilies } from '../api/families.js'
 import { fetchPerson } from '../api/persons.js'
 import { listName } from '../personModel.js'
@@ -26,6 +28,7 @@ const family      = ref(null)
 const families    = ref([])   // Familien der gewählten Person, in denen sie Partner ist
 const generations = ref(5)
 const from        = ref('')
+const filter      = ref(null)   // nur Treffer einer gespeicherten Suche (Listen, Familienbuch)
 const to          = ref('')
 const place       = ref('')
 const surname     = ref('')
@@ -97,7 +100,8 @@ function open() {
   const params = isFamily.value ? { family: family.value }
                : needsPerson.value ? { person: person.value, gen: gen.value ? generations.value : '' }
                : { from: year(from.value), to: year(to.value), place: place.value.trim(),
-                   surname: isBook.value ? surname.value.trim() : '' }
+                   surname: isBook.value ? surname.value.trim() : '',
+                   filter: filter.value ?? '', filterName: filter.value ? savedSearchName(filter.value) : '' }
   window.open(reportUrl(kind.value, params), '_blank')
 }
 </script>
@@ -152,6 +156,12 @@ function open() {
         <div class="form-group">
           <label for="report-place">{{ t('reports.placeLabel') }}</label>
           <InputText id="report-place" fluid v-model="place" :placeholder="t('reports.placePlaceholder')" @keydown.enter="open" />
+        </div>
+      </div>
+      <div v-if="savedSearches.length" class="form-row report-form-row">
+        <div class="form-group">
+          <label for="report-filter">{{ t('reports.filterLabel') }}</label>
+          <SavedSearchSelect v-model="filter" input-id="report-filter" size="" fluid />
         </div>
       </div>
       <template v-if="isBook">

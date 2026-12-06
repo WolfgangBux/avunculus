@@ -359,6 +359,10 @@ legend {
 }
 
 .list-header .card-title { margin-bottom: 0; }
+.list-filter { display: flex; align-items: center; gap: .5rem; margin: -.3rem 0 .6rem; }
+.list-filter .pi { color: var(--color-faint); font-size: .85rem; }
+.list-filter .pi.list-filter-on { color: var(--color-primary); }
+.list-filter-select { flex: 1; min-width: 0; }
 
 .list-count { font-size: .78rem; color: var(--color-muted); }
 

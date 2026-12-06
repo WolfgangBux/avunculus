@@ -85,9 +85,11 @@ final class PersonQuery
      * nach Vornamen sortiert – für die Nachnamen-Übersicht (SurnameController zählt genauso).
      * @return array{total: int, items: list<array>}
      */
-    public function search(string $q, int $limit, int $offset, array $exclude = [], ?int $around = null, ?string $surname = null): array
+    public function search(string $q, int $limit, int $offset, array $exclude = [], ?int $around = null, ?string $surname = null, ?array $only = null): array
     {
         [$where, $params] = $this->filter($q, $exclude, $surname);
+        // nur diese Personen (Treffer einer gespeicherten Suche); IDs sind Zahlen, daher direkt im SQL
+        if ($only !== null) $where .= $only ? ' AND p.id IN (' . implode(',', array_map('intval', array_keys($only))) . ')' : ' AND 0';
         $order = $surname !== null ? self::ORDER_GIVEN : self::ORDER;
 
         $count = $this->db->prepare("SELECT COUNT(*) FROM persons p WHERE p.tree_id = ? $where");

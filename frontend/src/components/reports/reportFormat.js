@@ -68,13 +68,14 @@ export function roman(n) {
 }
 
 /** Filter einer Liste als Text: „1800–1850 · Ort: Ingolstadt“ */
-export function filterText({ from, to, place, surname } = {}) {
+export function filterText({ from, to, place, surname, filterName } = {}) {
   const parts = []
   if (from && to) parts.push(`${from}–${to}`)
   else if (from)  parts.push(t('reports.fromYear', { y: from }))
   else if (to)    parts.push(t('reports.toYear', { y: to }))
   if (place)   parts.push(t('reports.placeFilter', { place }))
   if (surname) parts.push(t('reports.surnameFilter', { name: surname }))
+  if (filterName) parts.push(t('reports.searchFilter', { name: filterName }))
   return parts.join(' · ')
 }
 
