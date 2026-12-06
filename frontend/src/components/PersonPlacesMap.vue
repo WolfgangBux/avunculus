@@ -120,13 +120,12 @@ function updateArrows() {
 function draw() {
   map?.remove(); map = null; arrows = []
   if (!el.value || !places.value.length) return
-  map = L.map(el.value, { scrollWheelZoom: false, worldCopyJump: true })
+  // Mausrad zoomt, sobald der Mauszeiger über der Karte steht
+  map = L.map(el.value, { scrollWheelZoom: true, worldCopyJump: true })
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 18,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
   }).addTo(map)
-  map.on('focus click', () => map.scrollWheelZoom.enable())
-  map.on('blur mouseout', () => map.scrollWheelZoom.disable())
 
   colors = { own: css('--color-primary', '#e8641b'), family: css('--color-family', '#3b7dd8'), gen1: css('--color-gen1', '#2e9e5b'), gen2: css('--color-gen2', '#8e5cc8') }
   const surface = css('--color-surface', '#fff')
