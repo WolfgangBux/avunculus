@@ -28,3 +28,11 @@ export function fetchPedigree(rootId, generations, descendants = null) {
   if (rootId) params.set('root', String(rootId))
   return request('GET', `/pedigree?${params}`)
 }
+
+/** Beziehungsgraph: { root, truncated, limit, persons, families } */
+export function fetchGraph(rootId, { ancestors, descendants, collateral }) {
+  const params = new URLSearchParams({ ancestors: String(ancestors), descendants: String(descendants) })
+  if (collateral) params.set('collateral', '1')
+  if (rootId) params.set('root', String(rootId))
+  return request('GET', `/graph?${params}`)
+}

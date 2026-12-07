@@ -35,6 +35,7 @@ import MediaForm   from './components/MediaForm.vue'
 import StatisticsView from './components/StatisticsView.vue'
 import CalendarView from './components/CalendarView.vue'
 import FanChartView from './components/FanChartView.vue'
+import RelationshipGraphView from './components/RelationshipGraphView.vue'
 import AdvancedSearchView from './components/AdvancedSearchView.vue'
 import { showSurnameInList, showSearchInList } from './composables/personListNav.js'
 import RelativesTreeDialog from './components/RelativesTreeDialog.vue'
@@ -66,7 +67,7 @@ import { SOURCE_URL, APP_VERSION, LICENSES_URL } from './about.js'
 import { moduleViews, loadModules } from './modules.js'
 
 export default defineComponent({
-  components: { PersonForm, PersonList, SourceForm, SourceList, FamilyModal, FamilyList, FamilyEditor, RepositoryList, RepositoryForm, PlaceList, PlaceForm, PlaceOverview, MediaList, MediaForm, StatisticsView, CalendarView, FanChartView, AdvancedSearchView, RelativesTreeDialog, TreeView, Toast, UndoBar, ConfirmDialog,
+  components: { PersonForm, PersonList, SourceForm, SourceList, FamilyModal, FamilyList, FamilyEditor, RepositoryList, RepositoryForm, PlaceList, PlaceForm, PlaceOverview, MediaList, MediaForm, StatisticsView, CalendarView, FanChartView, RelationshipGraphView, AdvancedSearchView, RelativesTreeDialog, TreeView, Toast, UndoBar, ConfirmDialog,
                 Menu, TieredMenu, TreeOpenDialog, TreeNewDialog, GedcomImportDialog, LoginDialog, PasswordDialog, UserAdminDialog, ChangeLogDialog, MediaLightbox, CheckDialog, DuplicateDialog, GedcomExportDialog, RelationshipDialog, ReportDialog, GlobalSearch, EdgeSidebar, UpdateDialog, SettingsDialog },
 
   setup() {
@@ -124,6 +125,10 @@ export default defineComponent({
         fan: () => {
           fanRootId.value = (view.value === 'persons' ? editingPerson.value?.id : null) ?? treeRootId.value ?? startPersonId.value ?? null
           view.value = 'fan'
+        },
+        graph: () => {
+          graphRootId.value = (view.value === 'persons' ? editingPerson.value?.id : null) ?? treeRootId.value ?? startPersonId.value ?? null
+          view.value = 'graph'
         },
         // vorbelegt mit der gerade gezeigten Person und der Startperson
         relationship: () => openRelationship(
@@ -505,13 +510,14 @@ export default defineComponent({
       ...(analysisShown.value ? [] : [{ label: t('nav.analysis'), icon: 'pi pi-chart-line', items: analysisMenuItems.value }]),
     ])
     const moreActive = computed(() => navTabs.value.slice(navVisible.value).some(tab => tab.active)
-                                      || (!analysisShown.value && ['statistics', 'calendar', 'fan', 'search'].includes(view.value)))
+                                      || (!analysisShown.value && ['statistics', 'calendar', 'fan', 'graph', 'search'].includes(view.value)))
 
     // ── Position in der Adresse: #/<Baum>/<Ansicht>[/<ID>] (siehe composables/hashRoute.js) ──
     // Jeder Tab steht hier genau einmal: welche ID er in der Adresse merkt und wie er sie
     // wiederherstellt. Ein neuer Tab braucht nur einen weiteren Eintrag.
     const calendarId = ref(null)
     const fanRootId  = ref(null)
+    const graphRootId = ref(null)
     const advSearchId = ref(null)
     // fertiges Regelwerk (z. B. aus der Ortsansicht) in der erweiterten Suche öffnen
     function openAdvancedSearchWith(search) {
@@ -536,6 +542,7 @@ export default defineComponent({
       // Kalender: gewählter Tag, Monat und Jahr als Zahl (siehe CalendarView)
       calendar:   { id: () => calendarId.value, restore: id => { calendarId.value = id } },
       fan:        { id: () => fanRootId.value, restore: id => { fanRootId.value = id } },
+      graph:      { id: () => graphRootId.value, restore: id => { graphRootId.value = id } },
       search:     { id: () => advSearchId.value, restore: id => { advSearchId.value = id } },
     }
     const BUILTIN_VIEWS = new Set(Object.keys(TABS))
@@ -580,7 +587,7 @@ export default defineComponent({
       SOURCE_URL, APP_VERSION, LICENSES_URL,
       t, locale, setLocale, availableLocales,
       siteName, user, needsSetup, isAdmin, canEdit, userLabel, showLogin, showPassword, showUsers, showSettings, legalLinks, userMenu, userMenuItems, onLoggedIn,
-      view, calendarId, fanRootId, advSearchId, openFromSearch, treeRootId, startPersonId, openRelationship, setStartPerson, goTree, goPersons, showInTree, editFromTree, createFromTree,
+      view, calendarId, fanRootId, graphRootId, advSearchId, openFromSearch, treeRootId, startPersonId, openRelationship, setStartPerson, goTree, goPersons, showInTree, editFromTree, createFromTree,
       navTabs, tabHref, onNavClick, navEl, navItems, navVisible, navMeasuring, moreBtn, moreMenu, moreItems, moreActive, analysisShown,
       trees, currentTree, currentTreeId, showOpen, showNew, showImport, treeMenu, treeMenuItems, analysisMenu, analysisMenuItems, sourcesView,
       loadTrees, openTree, onTreeDeleted,
@@ -625,7 +632,7 @@ export default defineComponent({
       @click="onNavClick($event, tab)">{{ tab.label }}</a>
     <span :class="['nav-divider', { 'nav-hidden': !analysisShown }]" aria-hidden="true" />
     <button :ref="el => (navItems[navTabs.length] = el)"
-      :class="['nav-tab', 'nav-menu', { active: ['statistics', 'calendar', 'fan', 'search'].includes(view), 'nav-hidden': !analysisShown }]"
+      :class="['nav-tab', 'nav-menu', { active: ['statistics', 'calendar', 'fan', 'graph', 'search'].includes(view), 'nav-hidden': !analysisShown }]"
       aria-haspopup="true" aria-controls="analysis-menu"
       :aria-label="t('nav.analysis')" :title="t('nav.analysis')" @click="analysisMenu.toggle($event)">
       <i class="pi pi-chart-line nav-menu-icon" /><span class="nav-menu-label">{{ t('nav.analysis') }}</span> <i class="pi pi-angle-down" />
@@ -787,6 +794,9 @@ export default defineComponent({
 
   <FanChartView v-if="view === 'fan'" v-model:root-id="fanRootId"
     :fallback-id="Number(treeRootId ?? startPersonId) || null" @open-person="openPersonFromMedia" />
+
+  <RelationshipGraphView v-if="view === 'graph'" v-model:root-id="graphRootId"
+    :fallback-id="Number(treeRootId ?? startPersonId) || null" @open-person="openPersonFromMedia" @open-family="openFamilyEditor" />
 
   <template v-for="mv in moduleViews" :key="mv.key">
     <component :is="mv.component" v-if="view === mv.key" v-model:route-id="moduleIds[mv.key]"

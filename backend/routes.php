@@ -61,6 +61,7 @@ return [
     // ── Familien ────────────────────────────────────────────────────────────────
     ['GET',    'families/search',                 FamilyController::class,     'search',           $G],
     ['GET',    'pedigree',                        FamilyController::class,     'pedigree',         $G],
+    ['GET',    'graph',                           FamilyController::class,     'graph',            $G],
     ['GET',    'families/{id}',                   FamilyController::class,     'show',             $G],
     ['POST',   'families',                        FamilyController::class,     'store',            $E],
     ['PUT',    'families/{id}',                   FamilyController::class,     'update',           $E],

@@ -170,6 +170,116 @@ class FamilyController extends TreeScopedController
         $this->json(['root' => $root, 'total' => $pq->count(), ...$data]);
     }
 
+    /** Höchstzahl Personen im Beziehungsgraphen (Layout im Browser) */
+    private const GRAPH_LIMIT = 600;
+
+    // GET /api/graph?root=&ancestors=&descendants=&collateral=0|1
+    // Beziehungsgraph: Vorfahren über alle Elternfamilien (Ahnenschwund bleibt sichtbar, jede Person nur einmal),
+    // Nachkommen mit Partnern; mit collateral auch die Seitenlinien (Nachkommen der Vorfahren bis zur Generation
+    // der Hauptperson). Höchstens GRAPH_LIMIT Personen, darüber truncated = true.
+    public function graph(): void
+    {
+        $pq   = new PersonQuery($this->db, $this->treeId);
+        $root = (int) ($_GET['root'] ?? 0);
+        if (!$root || !$this->inTree('persons', $root)) $root = $this->startPersonId() ?? $pq->firstId();
+        if (!$root) { $this->json(['root' => null, 'truncated' => false, 'limit' => self::GRAPH_LIMIT, 'persons' => [], 'families' => []]); return; }
+        $up         = max(0, min(12, (int) ($_GET['ancestors'] ?? 4)));
+        $down       = max(0, min(12, (int) ($_GET['descendants'] ?? 2)));
+        $collateral = !empty($_GET['collateral']);
+
+        $persons   = [$root => true];
+        $families  = [];
+        $truncated = false;
+
+        // Vorfahren Generation für Generation; height = Generationen über der Hauptperson
+        $height   = [$root => 0];
+        $frontier = [$root];
+        for ($g = 1; $g <= $up && $frontier && !$truncated; $g++) {
+            $in   = implode(',', array_fill(0, count($frontier), '?'));
+            $stmt = $this->db->prepare("
+                SELECT DISTINCT fm.family_id FROM family_members fm JOIN families f ON f.id = fm.family_id
+                WHERE f.tree_id = ? AND fm.role = 'CHIL' AND fm.person_id IN ($in)
+            ");
+            $stmt->execute([$this->treeId, ...$frontier]);
+            $fams = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+            $frontier = [];
+            foreach ($this->partnersOf($fams) as $fid => $partners) {
+                if (count($persons) + count($partners) > self::GRAPH_LIMIT) { $truncated = true; break; }
+                $families[$fid] = true;
+                foreach ($partners as $pid) {
+                    if (isset($persons[$pid])) continue;
+                    $persons[$pid] = true;
+                    $height[$pid]  = $g;
+                    $frontier[]    = $pid;
+                }
+            }
+        }
+
+        // Nachkommen mit Partnern: je Person, wie viele Generationen unter ihr noch gezeigt werden
+        $todo = [$root => $down];
+        if ($collateral) foreach ($height as $pid => $h) if ($h > 0) $todo[$pid] = max($todo[$pid] ?? 0, $h);
+        $done = [];
+        while ($todo && !$truncated) {
+            $todo = array_filter($todo, fn($rest, $pid) => $rest > 0 && ($done[$pid] ?? -1) < $rest, ARRAY_FILTER_USE_BOTH);
+            if (!$todo) break;
+            foreach ($todo as $pid => $rest) $done[$pid] = $rest;
+            $in   = implode(',', array_fill(0, count($todo), '?'));
+            $stmt = $this->db->prepare("
+                SELECT fm.family_id, fm.person_id FROM family_members fm JOIN families f ON f.id = fm.family_id
+                WHERE f.tree_id = ? AND fm.role <> 'CHIL' AND fm.person_id IN ($in)
+                ORDER BY fm.family_id
+            ");
+            $stmt->execute([$this->treeId, ...array_keys($todo)]);
+            $rest = [];   // Familie → verbleibende Generationen für die Kinder
+            foreach ($stmt->fetchAll() as $r) {
+                $fid = (int) $r['family_id'];
+                $rest[$fid] = max($rest[$fid] ?? 0, $todo[(int) $r['person_id']] - 1);
+            }
+            if (!$rest) break;
+
+            $in   = implode(',', array_fill(0, count($rest), '?'));
+            $stmt = $this->db->prepare("SELECT family_id, person_id, role FROM family_members WHERE family_id IN ($in) ORDER BY family_id, FIELD(role, 'HUSB', 'WIFE', 'CHIL'), id");
+            $stmt->execute(array_keys($rest));
+            $byFamily = [];
+            foreach ($stmt->fetchAll() as $m) $byFamily[(int) $m['family_id']][] = $m;
+
+            $next = [];
+            foreach ($byFamily as $fid => $members) {
+                // Eine Familie kommt ganz oder gar nicht, damit keine Kinder ohne Eltern-Knoten entstehen
+                $new = count(array_filter($members, fn($m) => !isset($persons[(int) $m['person_id']])));
+                if (count($persons) + $new > self::GRAPH_LIMIT) { $truncated = true; continue; }
+                $families[$fid] = true;
+                foreach ($members as $m) {
+                    $pid = (int) $m['person_id'];
+                    $persons[$pid] = true;
+                    if ($m['role'] === 'CHIL') $next[$pid] = max($next[$pid] ?? 0, $rest[$fid]);
+                }
+            }
+            $todo = $next;
+        }
+
+        $ids = array_keys($families);
+        sort($ids);
+        $data = $this->familiesWithPersons($ids, array_keys($persons));
+        $this->json(['root' => $root, 'truncated' => $truncated, 'limit' => self::GRAPH_LIMIT, ...$data]);
+    }
+
+    /**
+     * Partner (HUSB/WIFE) je Familie
+     * @param int[] $familyIds
+     * @return array<int, int[]>
+     */
+    private function partnersOf(array $familyIds): array
+    {
+        if (!$familyIds) return [];
+        $in   = implode(',', array_fill(0, count($familyIds), '?'));
+        $stmt = $this->db->prepare("SELECT family_id, person_id FROM family_members WHERE role <> 'CHIL' AND family_id IN ($in) ORDER BY family_id, FIELD(role, 'HUSB', 'WIFE'), id");
+        $stmt->execute($familyIds);
+        $out = array_fill_keys($familyIds, []);
+        foreach ($stmt->fetchAll() as $r) $out[(int) $r['family_id']][] = (int) $r['person_id'];
+        return $out;
+    }
+
     /**
      * Familien (Mitglieder + Ereignisse) und die schlanken Personen dazu.
      * @param int[]      $familyIds
