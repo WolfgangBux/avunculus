@@ -177,12 +177,9 @@ final class GedcomExporter
                 if ($p['restriction']) $this->line(1, 'RESN', $this->v7 ? strtoupper($p['restriction']) : strtolower($p['restriction']));
 
                 foreach ($events[$id] ?? [] as $e) {
-                    // 7.0: Kennung mit URI als Art (aus EXID importiert) wieder als EXID, solange nichts daran hängt
-                    if ($this->v7 && self::isExid($e) && !isset($assos[$e['id']]) && !isset($evCits[$e['id']]) && !isset($evMedia[$e['id']])) {
-                        $this->line(1, 'EXID', $e['event_value']);
-                        $this->line(2, 'TYPE', $e['event_descriptor']);
-                        continue;
-                    }
+                    // Kennungen aus EXID, _FSFTID und REFN wieder als solche, solange nichts daran hängt
+                    if (self::isPlainId($e) && !isset($assos[$e['id']]) && !isset($evCits[$e['id']]) && !isset($evMedia[$e['id']])
+                        && $this->identifier($e)) continue;
                     $this->event(1, $e, [
                         'AGE' => $this->age($e['age']),
                     ]);
@@ -458,17 +455,38 @@ final class GedcomExporter
 
     // ── Bausteine ─────────────────────────────────────────
 
-    /**
-     * Kennnummer (IDNO), die sich als GEDCOM-7-EXID schreiben lässt: Art ist eine URI (so übernimmt der Import
-     * EXID), Wert einzeilig, keine weiteren Angaben
-     */
-    private static function isExid(array $e): bool
+    /** Kennnummer (IDNO) mit einzeiligem Wert und ohne weitere Angaben (Datum, Ort, Notiz …) */
+    private static function isPlainId(array $e): bool
     {
         $value = (string) ($e['event_value'] ?? '');
-        return $e['event_type'] === 'IDNO' && preg_match('#^https?://\S+$#i', (string) ($e['event_descriptor'] ?? ''))
-            && $value !== '' && !str_contains($value, "\n")
+        return $e['event_type'] === 'IDNO' && $value !== '' && !str_contains($value, "\n")
             && !array_filter([$e['event_date'] ?? null, $e['event_place'] ?? null, $e['cause'] ?? null, $e['agency'] ?? null,
                               $e['religion'] ?? null, $e['notes'] ?? null, $e['age'] ?? null]);
+    }
+
+    /**
+     * Kennnummer als die Angabe, aus der sie importiert wurde: „Referenznummer (Art)“ → REFN + TYPE;
+     * URI als Art → 7.0 EXID + TYPE, in 5.5.1 die FamilySearch-Kennung als _FSFTID. false: als IDNO schreiben.
+     */
+    private function identifier(array $e): bool
+    {
+        $descriptor = (string) ($e['event_descriptor'] ?? '');
+        if (($type = GedcomTags::refnType($descriptor)) !== null) {
+            $this->line(1, 'REFN', $e['event_value']);
+            if ($type !== '') $this->line(2, 'TYPE', $type);
+            return true;
+        }
+        if (!preg_match('#^https?://\S+$#i', $descriptor)) return false;
+        if ($this->v7) {
+            $this->line(1, 'EXID', $e['event_value']);
+            $this->line(2, 'TYPE', $descriptor);
+            return true;
+        }
+        if ($descriptor === GedcomTags::EXID_FAMILYSEARCH) {
+            $this->line(1, '_FSFTID', $e['event_value']);
+            return true;
+        }
+        return false;
     }
 
     /** Ereignis/Merkmal mit Wert, Art, Datum, Ort und Details */

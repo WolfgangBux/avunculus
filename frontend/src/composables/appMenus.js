@@ -18,7 +18,8 @@ import { openReports } from './reports.js'
  */
 export function useTreeMenu({ currentTree, relativesFrom, on }) {
   return computed(() => [
-    { label: t('file.open'),         icon: 'pi pi-folder-open', command: on.open },
+    // Admins können dort auch umbenennen, löschen und freigeben
+    { label: t(isAdmin.value ? 'file.manage' : 'file.open'), icon: 'pi pi-folder-open', command: on.open },
     { label: t('file.new'),          icon: 'pi pi-plus',        visible: isAdmin.value, command: on.new },
     { separator: true, visible: canEdit.value },
     { label: t('file.importGedcom'), icon: 'pi pi-upload',      visible: isAdmin.value, command: on.import },

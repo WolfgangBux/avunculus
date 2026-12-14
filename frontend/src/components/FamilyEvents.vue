@@ -15,7 +15,7 @@ import { displayDate, assoRole } from '../format.js'
 import { citationMediaFromApi, citationToApi, citationFromApi } from '../personModel.js'
 
 // muss zu FamilyController::EVENT_TYPES im Backend passen
-const FAMILY_EVENT_TYPES =['MARR', 'MARB', 'MARC', 'MARL', 'ENGA', 'DIV', 'DIVF', 'ANUL', 'CENS', 'RESI', 'EVEN']
+const FAMILY_EVENT_TYPES =['MARR', 'MARB', 'MARC', 'MARL', 'MARS', 'ENGA', 'DIV', 'DIVF', 'ANUL', 'CENS', 'RESI', 'EVEN']
 
 const props = defineProps({
   family: { type: Object, required: true },
@@ -75,7 +75,7 @@ const otherEvents = computed(() => events.value
   .map(ev => ({ event_type: ev.event_type, title: eventTitle(ev), citations: (ev.citations ?? []).map(citationFromApi) })))
 
 function icon(type) {
-  if (['MARR', 'MARB', 'MARC', 'MARL', 'ENGA'].includes(type)) return 'pi pi-heart'
+  if (['MARR', 'MARB', 'MARC', 'MARL', 'MARS', 'ENGA'].includes(type)) return 'pi pi-heart'
   if (['DIV', 'DIVF', 'ANUL'].includes(type))                 return 'pi pi-ban'
   return 'pi pi-calendar'
 }

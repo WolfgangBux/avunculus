@@ -40,7 +40,7 @@ final class GedcomImporter
     ];
 
     /** Familienereignisse, die übernommen werden (siehe FamilyController::EVENT_TYPES) */
-    private const FAMILY_EVENTS = ['MARR', 'MARB', 'MARC', 'MARL', 'ENGA', 'DIV', 'DIVF', 'ANUL', 'CENS', 'RESI', 'EVEN'];
+    private const FAMILY_EVENTS = ['MARR', 'MARB', 'MARC', 'MARL', 'MARS', 'ENGA', 'DIV', 'DIVF', 'ANUL', 'CENS', 'RESI', 'EVEN'];
 
     /** Ereignisse, die es nur einmal gibt: abweichende Daten sind ein Widerspruch, kein zweites Ereignis */
     private const UNIQUE_PERSON_EVENTS = ['BIRT', 'DEAT', 'BURI', 'CREM', 'BAPM'];
@@ -71,7 +71,10 @@ final class GedcomImporter
         'EVENT'   => ['TYPE' => '', 'DATE' => 'DATE', 'PLAC' => 'PLAC', 'AGE' => '', 'CAUS' => '', 'AGNC' => '', 'RELI' => '',
                       'NOTE' => 'NOTE', 'SOUR' => 'CIT', 'OBJE' => 'OBJE', 'ASSO' => 'ASSO', '_ASSO' => 'ASSO',
                       '_WITN' => 'NAMEDP', '_WITNESS' => 'NAMEDP', '_GODP' => 'NAMEDP', '_GODPARENT' => 'NAMEDP',
-                      'CHAN' => '-', '_UPD' => '-', 'RIN' => '-'],
+                      'FAMC' => 'EVFAMC', 'CHAN' => '-', '_UPD' => '-', 'RIN' => '-'],
+        // Familie, in die eine Person geboren bzw. adoptiert wurde (BIRT/CHR/ADOP.FAMC): bei ADOP wird die Kindschaft
+        // „adoptiert“ (applyPedigree), wer adoptiert hat, kommt in die Notiz des Ereignisses (eventNotes)
+        'EVFAMC'  => ['ADOP' => ''],
         'FEVENT'  => ['HUSB' => 'PARTNER', 'WIFE' => 'PARTNER'],   // zusätzlich zu EVENT
         'PARTNER' => ['AGE' => ''],
         'NAMEDP'  => ['NOTE' => 'NOTE'],
@@ -105,6 +108,12 @@ final class GedcomImporter
         'LOCNAME' => ['DATE' => '', 'LANG' => ''],
         'LOCTYPE' => ['_GOVTYPE' => '-'],
         'EXID'    => ['TYPE' => ''],
+        // Kopf: was die Datei beschreibt (Programm, Datum, Dateiname, Zeichensatz, Version, Erweiterungs-Schema),
+        // wird bewusst übergangen; gemeldet werden Urheberrechtsvermerk, Notiz und Sprache. Der Einsender selbst
+        // (SUBM-Datensatz) wird als ganzer Datensatz gemeldet.
+        'HEAD'    => ['SOUR' => '-', 'DEST' => '-', 'DATE' => '-', 'SUBM' => '-', 'SUBN' => '-', 'FILE' => '-',
+                      'GEDC' => '-', 'CHAR' => '-', 'SCHMA' => '-', 'PLAC' => 'HEADPLAC'],
+        'HEADPLAC'=> ['FORM' => ''],
     ];
 
     private array $notes     = [];   // NOTE-xref  → Text
@@ -150,6 +159,8 @@ final class GedcomImporter
     private int   $treeId       = 0;
     private ?ZipArchive $zip    = null;   // hochgeladenes ZIP-Archiv (Quelle der Mediendateien)
     private ?array $zipIndex    = null;   // Pfadende (klein) → Eintragsname
+    private ?string $mediaDir   = null;   // Ordner auf dem Webspace mit Mediendateien (Import aus data/import)
+    private ?array $dirIndex    = null;   // Pfadende (klein) → Pfad der Datei in $mediaDir
     private array $objes        = [];   // OBJE-xref → Datensatz (Knoten)
     private array $mediaIds     = [];   // OBJE-xref bzw. Inline-Schlüssel → media.id | false
     private array $mediaMime    = [];   // media.id → MIME-Typ
@@ -227,7 +238,13 @@ final class GedcomImporter
      * @param bool  $merge   true = Import in einen bestehenden Baum (Quellen wiederverwenden, Familien zusammenführen)
      * @return array{stats: array, skipped: array, warnings: array, conflicts: array, header: array}
      */
-    public function import(string $raw, int $treeId, array $mapping = [], bool $merge = false, ?string $zipPath = null): array
+    /**
+     * @param ?string $zipPath  hochgeladenes ZIP-Archiv mit den Mediendateien
+     * @param ?string $mediaDir Ordner, in dem Mediendateien außerdem gesucht werden (samt Unterordnern) –
+     *                          beim Import einer Datei aus data/import dieser Ordner
+     */
+    public function import(string $raw, int $treeId, array $mapping = [], bool $merge = false, ?string $zipPath = null,
+                           ?string $mediaDir = null): array
     {
         $header = $this->load($raw);
         unset($raw);   // nur die Kopie in diesem Aufruf; die Datensätze stehen in $recTexts
@@ -238,6 +255,7 @@ final class GedcomImporter
             $zip = new ZipArchive();
             if ($zip->open($zipPath) === true) $this->zip = $zip;
         }
+        if ($mediaDir !== null && is_dir($mediaDir)) $this->mediaDir = $mediaDir;
 
         $this->merge   = $merge;
         $this->mapping = $mapping;
@@ -270,10 +288,14 @@ final class GedcomImporter
 
         $this->countUnused();
         if ($this->mediaMissing > 0) {
-            $this->warnings[] = $zipPath === null
-                ? "Die Datei verweist auf {$this->mediaMissing} Medien (OBJE). Medien werden nur übernommen, wenn sie "
-                  . 'zusammen mit der GEDCOM-Datei als ZIP-Archiv hochgeladen werden.'
-                : "{$this->mediaMissing} Medien wurden nicht übernommen, weil ihre Datei im ZIP-Archiv fehlt.";
+            $this->warnings[] = match (true) {
+                $this->mediaDir !== null => "{$this->mediaMissing} Medien wurden nicht übernommen, weil ihre Datei "
+                                            . ($this->zip ? 'weder im ZIP-Archiv noch im Ordner data/import liegt.' : 'nicht im Ordner data/import liegt.'),
+                $zipPath !== null        => "{$this->mediaMissing} Medien wurden nicht übernommen, weil ihre Datei im ZIP-Archiv fehlt.",
+                default                  => "Die Datei verweist auf {$this->mediaMissing} Medien (OBJE). Medien werden nur übernommen, "
+                                            . 'wenn sie mit der GEDCOM-Datei in einem ZIP-Archiv liegen – oder wenn Sie die GEDCOM-Datei '
+                                            . 'mit den Mediendateien in den Ordner data/import laden und „Vom Webspace“ importieren.',
+            };
         }
 
         if ($this->stats['invalid_dates'] > 0) {
@@ -488,6 +510,12 @@ final class GedcomImporter
             }
         }
         $named = implode("\n", array_map(fn($label, $names) => "$label: " . implode(', ', $names), array_keys($lines), $lines));
+        // Adoption: von wem (ADOP.FAMC.ADOP HUSB/WIFE/BOTH)
+        if ($event['tag'] === 'ADOP') {
+            $by = strtoupper($this->value($this->child($this->child($event, 'FAMC'), 'ADOP')));
+            $who = ['HUSB' => 'vom Vater', 'WIFE' => 'von der Mutter', 'BOTH' => 'von beiden Eltern'][$by] ?? null;
+            if ($who !== null) $named = trim("Adoptiert $who" . ($named !== '' ? "\n$named" : ''));
+        }
         $notes = $this->notesOf($event);
         if ($named === '') return $notes;
         return $notes === null ? $named : "$notes\n\n$named";
@@ -513,8 +541,8 @@ final class GedcomImporter
 
     /**
      * Zählt alle Tags der Datei, die nicht übernommen werden – auf jeder Ebene, mit Fundstelle
-     * (z. B. INDI.BIRT.SOUR). Was wo ausgewertet wird, beschreibt CONTEXTS. Kopf- und Einsenderdaten
-     * werden nicht geprüft; unter einem nicht übernommenen Tag wird nicht weiter gezählt.
+     * (z. B. INDI.BIRT.SOUR). Was wo ausgewertet wird, beschreibt CONTEXTS; unter einem nicht übernommenen
+     * Tag wird nicht weiter gezählt.
      */
     private function countUnused(): void
     {
@@ -526,6 +554,8 @@ final class GedcomImporter
                 // eine Quelle hat nur ein Archiv mit Signatur – weitere REPO gehen verloren
                 if ($context === 'SOUR' && $c['tag'] === 'REPO' && $repos++ > 0) $sub = null;
                 if ($sub === 'OBJE' && preg_match('/^@[^@]+@$/', $this->value($c))) $sub = 'OBJELINK';
+                // Maidenhead-Locator (Gitterfeld) ergibt sich aus den Koordinaten – nur ohne sie geht etwas verloren
+                if ($context === '_LOC' && $c['tag'] === '_MAIDENHEAD' && $this->child($node, 'MAP')) $sub = '-';
                 if ($sub === null) { $this->skip($c['tag'], $path); continue; }
                 if ($sub === '-') continue;
                 $next = "$path.{$c['tag']}";
@@ -538,7 +568,7 @@ final class GedcomImporter
         };
         foreach ($this->records() as $r) {
             $tag = $r['tag'];
-            if (in_array($tag, ['HEAD', 'TRLR', 'SUBM', 'SUBN'], true)) continue;
+            if ($tag === 'TRLR') continue;
             if (isset($ctx[$tag])) $walk($r, $tag, $tag);
             else                   $this->skip($tag, '');
         }
@@ -625,33 +655,42 @@ final class GedcomImporter
         return $this->mediaIds[$key] ?: null;
     }
 
-    /** Datei aus dem ZIP-Archiv in die Mediathek übernehmen (gleiche Datei im Baum wird wiederverwendet) */
+    /**
+     * Datei zu einem Medium in die Mediathek übernehmen – aus dem ZIP-Archiv, sonst aus dem Ordner auf dem
+     * Webspace (gleiche Datei im Baum wird wiederverwendet); null, wenn keine Datei gefunden wird
+     */
     private function createMedia(array $rec): ?int
     {
-        if (!$this->zip) return null;
+        if (!$this->zip && $this->mediaDir === null) return null;
         foreach ($this->children($rec, 'FILE') as $file) {
-            $entry = $this->zipEntry($this->value($file));
-            if ($entry === null) continue;
+            $path = $this->value($file);
+            $tmp  = null;
+            if ($this->zip && ($entry = $this->lookup($this->zipIndex(), $path)) !== null) {
+                $tmp = tempnam(sys_get_temp_dir(), 'avunculus-obje-');
+                $in  = $this->zip->getStream($entry);
+                $out = fopen($tmp, 'wb');
+                if (!$in || !$out) { @unlink($tmp); continue; }
+                stream_copy_to_stream($in, $out);
+                fclose($in); fclose($out);
+                $source = $tmp;
+            } elseif ($this->mediaDir !== null && ($source = $this->lookup($this->dirIndex(), $path)) !== null) {
+                $entry = $source;   // bleibt liegen: wird kopiert, nicht verschoben
+            } else {
+                continue;
+            }
 
-            $tmp = tempnam(sys_get_temp_dir(), 'avunculus-obje-');
-            $in  = $this->zip->getStream($entry);
-            $out = fopen($tmp, 'wb');
-            if (!$in || !$out) { @unlink($tmp); continue; }
-            stream_copy_to_stream($in, $out);
-            fclose($in); fclose($out);
-
-            $checksum = sha1_file($tmp);
+            $checksum = sha1_file($source);
             $stmt = $this->db->prepare('SELECT id, mime_type FROM media WHERE tree_id = ? AND checksum = ? LIMIT 1');
             $stmt->execute([$this->treeId, $checksum]);
             if ($found = $stmt->fetch()) {
-                @unlink($tmp);
+                if ($tmp) @unlink($tmp);
                 $this->stats['media_reused']++;
                 $this->mediaMime[(int) $found['id']] = $found['mime_type'];
                 return (int) $found['id'];
             }
 
             $name   = basename(str_replace('\\', '/', $entry));
-            $stored = MediaStore::store($this->treeId, $tmp, $name);
+            $stored = MediaStore::store($this->treeId, $source, $name, $tmp !== null);
             $title  = $this->fullText($this->child($file, 'TITL') ?? $this->child($rec, 'TITL') ?? []);
             $date   = $this->value($this->child($rec, 'DATE')) ?: $this->value($this->child($rec, '_DATE'));
             $this->db->prepare('
@@ -670,24 +709,58 @@ final class GedcomImporter
         return null;
     }
 
-    /**
-     * Eintrag im ZIP-Archiv zu einem FILE-Pfad. Programme schreiben absolute Windows-Pfade
-     * („C:\Fotos\Oma.jpg“), relative Pfade oder URLs – gesucht wird daher über das Pfadende,
-     * vom längsten zum kürzesten (zuletzt nur der Dateiname).
-     */
-    private function zipEntry(string $path): ?string
+    /** Pfadende (klein) → Eintragsname im ZIP-Archiv, für jeden Eintrag alle Enden („a/b/c.jpg“, „b/c.jpg“, „c.jpg“) */
+    private function zipIndex(): array
     {
         if ($this->zipIndex === null) {
             $this->zipIndex = [];
             for ($i = 0; $i < $this->zip->numFiles; $i++) {
                 $name = (string) $this->zip->getNameIndex($i);
                 if (str_ends_with($name, '/') || str_starts_with($name, '__MACOSX/') || str_contains($name, '/._')) continue;
-                $parts = explode('/', mb_strtolower(str_replace('\\', '/', $name)));
-                for ($k = 0, $n = count($parts); $k < $n; $k++) {
-                    $this->zipIndex[implode('/', array_slice($parts, $k))] ??= $name;
-                }
+                self::addTails($this->zipIndex, str_replace('\\', '/', $name), $name);
             }
         }
+        return $this->zipIndex;
+    }
+
+    /**
+     * Pfadende (klein) → Pfad, für alle Dateien im Medienordner samt Unterordnern. Versteckte Dateien und
+     * symbolische Links werden übergangen – übernommen wird nur, was wirklich in diesem Ordner liegt.
+     */
+    private function dirIndex(): array
+    {
+        if ($this->dirIndex === null) {
+            $this->dirIndex = [];
+            $root = rtrim(str_replace('\\', '/', (string) realpath($this->mediaDir)), '/');
+            $it = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(
+                new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS | FilesystemIterator::UNIX_PATHS),
+                fn(SplFileInfo $f) => !str_starts_with($f->getFilename(), '.') && !$f->isLink()
+            ));
+            foreach ($it as $f) {
+                if (!$f->isFile()) continue;
+                $abs = str_replace('\\', '/', $f->getPathname());
+                self::addTails($this->dirIndex, substr($abs, strlen($root) + 1), $abs);
+            }
+        }
+        return $this->dirIndex;
+    }
+
+    /** Alle Enden eines relativen Pfads (klein geschrieben) als Schlüssel auf $target eintragen; das erste gewinnt */
+    private static function addTails(array &$index, string $relative, string $target): void
+    {
+        $parts = explode('/', mb_strtolower($relative));
+        for ($k = 0, $n = count($parts); $k < $n; $k++) {
+            $index[implode('/', array_slice($parts, $k))] ??= $target;
+        }
+    }
+
+    /**
+     * Eintrag zu einem FILE-Pfad. Programme schreiben absolute Windows-Pfade („C:\Fotos\Oma.jpg“),
+     * relative Pfade oder URLs – gesucht wird daher über das Pfadende, vom längsten zum kürzesten
+     * (zuletzt nur der Dateiname).
+     */
+    private function lookup(array $index, string $path): ?string
+    {
         $path = trim($path);
         if ($path === '') return null;
         foreach (array_unique([$path, rawurldecode($path)]) as $p) {
@@ -695,7 +768,7 @@ final class GedcomImporter
             $parts = array_values(array_filter(explode('/', mb_strtolower($p)), fn($x) => $x !== '' && $x !== '.'));
             for ($k = 0, $n = count($parts); $k < $n; $k++) {
                 $tail = implode('/', array_slice($parts, $k));
-                if (isset($this->zipIndex[$tail])) return $this->zipIndex[$tail];
+                if (isset($index[$tail])) return $index[$tail];
             }
         }
         return null;
@@ -1640,6 +1713,14 @@ final class GedcomImporter
                                 WHERE family_id = ? AND person_id = ? AND role = 'CHIL' AND pedigree IS NULL")
                 ->execute([$pedigree, $familyId, $personId]);
         }
+        // Adoptionsereignis mit der Familie, die adoptiert hat (ADOP.FAMC) – nach PEDI, das Vorrang hat
+        foreach ($this->children($r, 'ADOP') as $adop) {
+            $familyId = $this->famIds[$this->value($this->child($adop, 'FAMC'))] ?? null;
+            if (!$familyId) continue;
+            $this->db->prepare("UPDATE family_members SET pedigree = 'ADOPTED'
+                                WHERE family_id = ? AND person_id = ? AND role = 'CHIL' AND pedigree IS NULL")
+                ->execute([$familyId, $personId]);
+        }
     }
 
     private function citationInsert(string $table, string $ownerCol = 'event_id'): PDOStatement
@@ -1707,7 +1788,7 @@ final class GedcomImporter
 
     /**
      * INDI vereinheitlichen: Militärdienst-Erweiterungen → Sonstiges Ereignis mit Art „Militärdienst“,
-     * _INTE (Bestattung/interment) → Begräbnis, EXID → Kennnummer (IDNO)
+     * _INTE (Bestattung/interment) → Begräbnis, EXID/_FSFTID/REFN → Kennnummer (IDNO)
      */
     private function normalizeIndi(array $r): array
     {
@@ -1716,6 +1797,21 @@ final class GedcomImporter
             // GEDCOM 7: externe Kennung (z. B. FamilySearch, Wikidata) → Kennnummer mit der URI als Art;
             // der 7.0-Export schreibt sie wieder als EXID
             if ($c['tag'] === 'EXID') { $c['tag'] = 'IDNO'; continue; }
+            // FamilySearch-Kennung → wie EXID mit der Art aus der GEDCOM-Registry
+            if ($c['tag'] === '_FSFTID') {
+                $c = ['tag' => 'IDNO', 'xref' => null, 'value' => $c['value'],
+                      'children' => [['tag' => 'TYPE', 'xref' => null, 'value' => GedcomTags::EXID_FAMILYSEARCH, 'children' => []],
+                                     ...$c['children']]];
+                continue;
+            }
+            // eigene Referenznummer → Kennnummer „Referenznummer (Art)“; der Export schreibt wieder REFN
+            if ($c['tag'] === 'REFN') {
+                $type = $this->value($this->child($c, 'TYPE'));
+                $c = ['tag' => 'IDNO', 'xref' => null, 'value' => $c['value'],
+                      'children' => [['tag' => 'TYPE', 'xref' => null, 'value' => GedcomTags::refnDescriptor($type), 'children' => []],
+                                     ...array_filter($c['children'], fn($k) => $k['tag'] !== 'TYPE')]];
+                continue;
+            }
             if (!in_array($c['tag'], self::MILITARY_TAGS, true)) continue;
             $c['tag'] = 'EVEN';
             if (!$this->child($c, 'TYPE')) {

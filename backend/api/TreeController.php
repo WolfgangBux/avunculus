@@ -331,7 +331,7 @@ class TreeController extends BaseController
             try {
                 $analysis = (new GedcomImporter($this->db))->analyze($this->readGedcom($file), $targetId);
             } catch (InvalidArgumentException $e) {
-                @unlink($file);
+                $this->discardUpload($file);
                 $this->json(['error' => $e->getMessage()], 422); return;
             }
             $this->json(['upload' => $token, 'tree' => $this->fetchTrees($targetId)[0], ...$analysis]);
@@ -341,7 +341,7 @@ class TreeController extends BaseController
         try {
             $raw = $this->readGedcom($file);
         } catch (InvalidArgumentException $e) {
-            @unlink($file);
+            $this->discardUpload($file);
             $this->json(['error' => $e->getMessage()], 422); return;
         }
 
@@ -352,7 +352,7 @@ class TreeController extends BaseController
         try {
             $this->db->prepare('INSERT INTO trees (name) VALUES (?)')->execute([$name]);
             $treeId = (int) $this->db->lastInsertId();
-            $result = (new GedcomImporter($this->db))->import($raw, $treeId, [], false, $this->zipPath($file));
+            $result = (new GedcomImporter($this->db))->import($raw, $treeId, [], false, $this->zipPath($file), $this->mediaDir($file));
             $this->db->commit();
         } catch (InvalidArgumentException $e) {
             $this->db->rollBack();
@@ -363,7 +363,7 @@ class TreeController extends BaseController
             MediaStore::discardWritten();
             throw $e;
         } finally {
-            @unlink($file);
+            $this->discardUpload($file);
         }
 
         $this->json(['tree' => $this->fetchTrees($treeId)[0], ...$result], 201);
@@ -407,7 +407,7 @@ class TreeController extends BaseController
         self::longRunning();
         $this->db->beginTransaction();
         try {
-            $result = (new GedcomImporter($this->db))->import($raw, $targetId, $mapping, true, $this->zipPath($file));
+            $result = (new GedcomImporter($this->db))->import($raw, $targetId, $mapping, true, $this->zipPath($file), $this->mediaDir($file));
             $this->db->commit();
             Privacy::markStale($this->db, $targetId);
         } catch (InvalidArgumentException $e) {
@@ -419,7 +419,7 @@ class TreeController extends BaseController
             MediaStore::discardWritten();
             throw $e;
         }
-        @unlink($file);
+        $this->discardUpload($file);
 
         $this->json(['tree' => $this->fetchTrees($targetId)[0], ...$result]);
     }
@@ -471,8 +471,25 @@ class TreeController extends BaseController
             $this->json(['error' => 'Die Datei konnte nicht gelesen werden – bitte die Zugriffsrechte prüfen.'], 500); return;
         }
         if (!$this->checkSize($file)) return;
+        touch($file . self::FROM_SERVER);   // Mediendateien auch im Ordner data/import suchen (mediaDir)
         $this->processUpload($token, $file, isset($data['target']) ? (int) $data['target'] : null,
                              (string) ($data['name'] ?? '') ?: preg_replace('/\.(ged|gedcom|zip|gdz)$/i', '', $name));
+    }
+
+    /** Begleitdatei zu einem Upload: die Datei kam aus data/import, ihre Medien können daneben liegen */
+    private const FROM_SERVER = '.server';
+
+    /** Ordner, in dem Mediendateien zur hochgeladenen Datei außerdem gesucht werden: data/import beim Import von dort */
+    private function mediaDir(string $file): ?string
+    {
+        return is_file($file . self::FROM_SERVER) ? self::importDir() : null;
+    }
+
+    /** Upload samt Begleitdatei entfernen */
+    private function discardUpload(string $file): void
+    {
+        @unlink($file);
+        @unlink($file . self::FROM_SERVER);
     }
 
     /** Pfad der hochgeladenen Datei, wenn sie ein ZIP-Archiv ist (Quelle für Mediendateien), sonst null */
@@ -548,7 +565,10 @@ class TreeController extends BaseController
     private function collectGarbage(): void
     {
         foreach (glob(sys_get_temp_dir() . '/avunculus-import-*.ged') ?: [] as $f) {
-            if (filemtime($f) < time() - 86400) @unlink($f);
+            if (filemtime($f) < time() - 86400) $this->discardUpload($f);
+        }
+        foreach (glob(sys_get_temp_dir() . '/avunculus-import-*.ged' . self::FROM_SERVER) ?: [] as $f) {
+            if (!is_file(substr($f, 0, -strlen(self::FROM_SERVER)))) @unlink($f);
         }
     }
 

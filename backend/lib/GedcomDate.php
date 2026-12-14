@@ -155,7 +155,7 @@ final class GedcomDate
 
     /** Rangfolge bei gleichem oder fehlendem Datum: Geburt vor Taufe … Tod vor Begräbnis */
     private const LIFE_ORDER = [
-        'BIRT' => 1, 'CHR' => 2, 'BAPM' => 2, 'ENGA' => 3, 'MARB' => 3, 'MARC' => 3, 'MARL' => 3, 'MARR' => 4,
+        'BIRT' => 1, 'CHR' => 2, 'BAPM' => 2, 'ENGA' => 3, 'MARB' => 3, 'MARC' => 3, 'MARL' => 3, 'MARS' => 3, 'MARR' => 4,
         'DIVF' => 6, 'DIV' => 7, 'ANUL' => 7,
         'DEAT' => 10, 'CREM' => 11, 'BURI' => 11, 'PROB' => 12,
     ];

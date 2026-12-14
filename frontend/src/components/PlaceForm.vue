@@ -358,7 +358,7 @@ async function loadEvents(more = false) {
 watch(evType, () => loadEvents())
 
 // „Als erweiterte Suche“: Ereignisse (dieser Art) an diesem Ort samt Unterorten – Heiraten usw. als Familiensuche
-const FAMILY_ONLY = ['MARR', 'MARB', 'MARC', 'MARL', 'ENGA', 'DIV', 'DIVF', 'ANUL']
+const FAMILY_ONLY = ['MARR', 'MARB', 'MARC', 'MARL', 'MARS', 'ENGA', 'DIV', 'DIVF', 'ANUL']
 function asAdvancedSearch() {
   const kind = FAMILY_ONLY.includes(evType.value) ? 'family' : 'person'
   emit('advanced-search', { kind, definition: { match: 'all', rules: [

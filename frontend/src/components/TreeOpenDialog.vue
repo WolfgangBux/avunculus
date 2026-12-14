@@ -86,7 +86,7 @@ function formatDate(s) {
 </script>
 
 <template>
-  <Dialog v-model:visible="visible" modal :draggable="false" :header="t('file.openTitle')"
+  <Dialog v-model:visible="visible" modal :draggable="false" :header="t(isAdmin ? 'file.manageTitle' : 'file.openTitle')"
     :style="{ width: '38rem' }" :breakpoints="{ '700px': '95vw' }">
 
     <p v-if="loading && !trees.length" class="muted">{{ t('common.loading') }}</p>

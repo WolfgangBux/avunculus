@@ -6,7 +6,7 @@ import { ATTRIBUTE_VALUES } from './personModel.js'
 export const ANY = 'any'
 
 /** Familienereignisse (wie FamilyFilter::EVENT_TYPES bzw. FamilyController im Backend) */
-export const FAMILY_EVENT_TYPES = ['MARR', 'MARB', 'MARC', 'MARL', 'ENGA', 'DIV', 'DIVF', 'ANUL', 'CENS', 'RESI', 'EVEN']
+export const FAMILY_EVENT_TYPES = ['MARR', 'MARB', 'MARC', 'MARL', 'MARS', 'ENGA', 'DIV', 'DIVF', 'ANUL', 'CENS', 'RESI', 'EVEN']
 
 /** Regeln je Art der Suche (Reihenfolge im Baukasten) */
 export const RULES = {

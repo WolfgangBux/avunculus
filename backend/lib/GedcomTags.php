@@ -28,6 +28,22 @@ final class GedcomTags
     public const MEDIA_TYPES = ['AUDIO', 'BOOK', 'CARD', 'ELECTRONIC', 'FICHE', 'FILM', 'MAGAZINE', 'MANUSCRIPT',
                                 'MAP', 'NEWSPAPER', 'PHOTO', 'TOMBSTONE', 'VIDEO', 'OTHER'];
 
+    /** EXID-Art für FamilySearch-Personenkennungen (GEDCOM-Registry); so wird auch _FSFTID übernommen */
+    public const EXID_FAMILYSEARCH = 'https://gedcom.io/exid-type/FamilySearch-PersonId';
+
+    /** Art einer Kennnummer (IDNO), die aus REFN stammt: „Referenznummer“ bzw. „Referenznummer (Art)“ */
+    public static function refnDescriptor(string $type): string
+    {
+        $type = trim($type);
+        return $type === '' ? 'Referenznummer' : "Referenznummer ($type)";
+    }
+
+    /** Umkehrung von refnDescriptor(): die REFN-Art ('' ohne Art), null wenn die Kennnummer keine REFN ist */
+    public static function refnType(?string $descriptor): ?string
+    {
+        return preg_match('/^Referenznummer(?: \((.*)\))?$/s', (string) $descriptor, $m) ? ($m[1] ?? '') : null;
+    }
+
     /** Abstammungsart eines Kindes in einer Familie (PEDI) */
     public const PEDIGREES = ['BIRTH', 'ADOPTED', 'FOSTER', 'SEALED', 'OTHER'];
 

@@ -105,7 +105,12 @@ Hochgeladene Dateien (GEDCOM-Dateien, Medien) werden in kleinen Stücken gesende
 
 Medien speichert Avunculus in `data/media/`. PHP braucht dort Schreibrechte; der Ordner wird beim ersten Hochladen angelegt. Große GEDCOM-Dateien oder ZIP-Archive können Sie (per FTP oder mit dem Dateimanager Ihres Hosters) in `data/import/` legen und mit **GEDCOM importieren… → Vom Webspace** importieren. Dieser Ordner wird angelegt, wenn Sie diese Möglichkeit zum ersten Mal öffnen. Wie alles unter `data/` ist er aus dem Web nie abrufbar.
 
-Mediendateien kommen bei einem GEDCOM-Import nur mit, wenn sie im selben Archiv liegen: entweder in einer GEDZIP-Datei (`.gdz`, GEDCOM 7) oder in einem gewöhnlichen ZIP-Archiv, das die `.ged`-Datei und die Mediendateien enthält. Die Ordnerstruktur im Archiv spielt keine Rolle. Jeder `FILE`-Pfad in der GEDCOM-Datei wird über sein Ende mit den Dateien im Archiv abgeglichen, bis hinunter zum bloßen Dateinamen. So werden auch absolute Windows-Pfade wie `C:\Fotos\Oma.jpg` gefunden. Mediendateien selbst nach `data/media/` zu kopieren, bewirkt nichts, weil Avunculus seine Medien in der Datenbank verwaltet.
+Mediendateien kommen auf zwei Wegen mit einem GEDCOM-Import:
+
+- **In einem Archiv** mit der GEDCOM-Datei: als GEDZIP-Datei (`.gdz`, GEDCOM 7) oder als gewöhnliches ZIP-Archiv, das die `.ged`-Datei und die Mediendateien enthält.
+- **Im Ordner `data/import/`**: Legen Sie die GEDCOM-Datei und ihre Mediendateien (per FTP, gern auch in Unterordnern) dort ab und importieren Sie mit **Vom Webspace**. Avunculus kopiert die benötigten Mediendateien und lässt die Originale liegen. Importieren Sie von dort ein ZIP-Archiv, werden Dateien, die im Archiv fehlen, im Ordner gesucht.
+
+Die Ordnerstruktur spielt in beiden Fällen keine Rolle. Jeder `FILE`-Pfad in der GEDCOM-Datei wird über sein Ende mit den vorhandenen Dateien abgeglichen, bis hinunter zum bloßen Dateinamen. So werden auch absolute Windows-Pfade wie `C:\Fotos\Oma.jpg` gefunden. Mediendateien selbst nach `data/media/` zu kopieren, bewirkt nichts, weil Avunculus seine Medien in der Datenbank verwaltet.
 
 Die Datei `.htaccess` schickt jede Anfrage über `router.php`. Das liefert nur die Oberfläche und die Programmschnittstelle aus, nie `backend/.env`, Mediendateien oder Quelltext. Ist `mod_rewrite` nicht verfügbar, sperrt die `.htaccess` lieber jeden Zugriff, als etwas preiszugeben. Bis Version 1.7.0 verwendete die Umleitungsregel die Angabe `[END]`. Bei Hostern, die PHP per FastCGI über eine interne Weiterleitung ausführen, etwa Strato, liefert das für jede Adresse „404 Not Found“. Ersetzen Sie dort die Zeile `RewriteRule ^ router.php [END]` von Hand durch `RewriteRule !^router\.php$ router.php [L]`. Spätere Versionen bringen diese Regel mit.
 
@@ -165,13 +170,13 @@ Wie viele Webanwendungen nennt sich die Seite außerdem in einem `<meta name="ge
 
 ## GEDCOM-Kompatibilität
 
-- **Import**: GEDCOM 5.5, 5.5.1 und 7.0 in UTF-8, UTF-16 oder ANSI (ANSEL näherungsweise), als einfache Datei, ZIP-Archiv oder GEDZIP (`.gdz`). Aus GEDCOM 7 liest Avunculus `SNOTE`, `ASSO` mit `ROLE`/`PHRASE` (auch unter Ereignissen), `CROP`, `PHRASE` an Datumsangaben und `EXID` an Personen. Eine `EXID` an einer Person wird zur Kennnummer (`IDNO`) mit der URI als Art.
+- **Import**: GEDCOM 5.5, 5.5.1 und 7.0 in UTF-8, UTF-16 oder ANSI (ANSEL näherungsweise), als einfache Datei, ZIP-Archiv oder GEDZIP (`.gdz`). Aus GEDCOM 7 liest Avunculus `SNOTE`, `ASSO` mit `ROLE`/`PHRASE` (auch unter Ereignissen), `CROP`, `PHRASE` an Datumsangaben und `EXID` an Personen. Eine `EXID` an einer Person wird zur Kennnummer (`IDNO`) mit der URI als Art, ebenso die FamilySearch-Kennung `_FSFTID` und `REFN` (mit der Art *Referenznummer*); der Export schreibt sie so zurück, wie sie kamen. Bei einer Adoption (`ADOP` mit `FAMC`) wird das Kind in dieser Familie als adoptiert eingetragen, und wer adoptiert hat, steht in der Notiz des Ereignisses.
 - **GEDCOM-L und verbreitete Erweiterungen**:
   - `_GOV` und `_LOC`-Ortsdatensätze: Namen mit Zeitraum und Sprache, Art, GOV-Kennung, Koordinaten, Oberorte, Notiz, `EXID` für GOV und Wikidata,
   - `_ASSO`/`RELA`, `_RUFNAME`, `_MARNM`, `_AKA`, `_FREL`/`_MREL` und `_PRIM`,
   - einige Herstellererweiterungen, etwa von MyHeritage.
 - **Orte**: Die Ortshierarchie ergibt sich aus den durch Kommas getrennten Teilen von `PLAC`. `PLAC.FORM` oder `HEAD.PLAC.FORM` legen die Ortsarten fest, wenn die Zahl der Teile übereinstimmt, und Notizen an `PLAC` werden zu Ortsnotizen.
-- **Was nicht übernommen wird**, steht nach dem Import in einer Liste, je Tag mit den Stellen, an denen er vorkommt (z. B. `NOTE in INDI.BIRT.SOUR`). Ohne Eintrag in der Liste entfallen nur Änderungsdaten (`CHAN`, `_UPD`), interne Satznummern (`RIN`) und Angaben, die sich aus anderen Daten ergeben (Dateiformat von Medien, Verwandte, die auch über Familien angegeben sind).
+- **Was nicht übernommen wird**, steht nach dem Import in einer Liste, je Tag mit den Stellen, an denen er vorkommt (z. B. `NOTE in INDI.BIRT.SOUR`). Ohne Eintrag in der Liste entfallen nur Änderungsdaten (`CHAN`, `_UPD`), interne Satznummern (`RIN`), was der Kopf über die Datei selbst sagt (Programm, Datum, Dateiname, Zeichensatz) und Angaben, die sich aus anderen Daten ergeben (Dateiformat von Medien, Verwandte, die auch über Familien angegeben sind).
 - **Export**: GEDCOM 5.5.1 (mit `_ASSO`/`RELA` und `_GOV`) oder GEDCOM 7.0 (`ASSO`/`ROLE`, `CROP`, `EXID`), auf Wunsch als ZIP oder GEDZIP mit den Mediendateien.
 
 ## Technische Einzelheiten

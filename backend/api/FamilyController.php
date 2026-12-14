@@ -7,7 +7,7 @@ class FamilyController extends TreeScopedController
     use MergeHelpers;
 
     private const VALID_ROLES  = ['HUSB', 'WIFE', 'CHIL'];
-    public  const EVENT_TYPES  = ['MARR', 'MARB', 'MARC', 'MARL', 'ENGA', 'DIV', 'DIVF', 'ANUL', 'CENS', 'RESI', 'EVEN'];
+    public  const EVENT_TYPES  = ['MARR', 'MARB', 'MARC', 'MARL', 'MARS', 'ENGA', 'DIV', 'DIVF', 'ANUL', 'CENS', 'RESI', 'EVEN'];
 
     // GET /api/persons/{id}/families
     public function personFamilies(int $personId): void

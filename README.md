@@ -78,7 +78,12 @@ Uploads (GEDCOM files, media) are sent in small pieces, so the host's upload lim
 
 Avunculus stores media files in `data/media/`. PHP needs write permission there; the folder is created on the first upload. Large GEDCOM files or ZIP archives can be put into `data/import/` (by FTP or your host's file manager) and imported with **Import GEDCOM → From web space**; the folder is created the first time that option is opened. Like everything under `data/`, it is never served to the web.
 
-Media files come along with a GEDCOM import only if they are in the same archive: either a GEDZIP file (`.gdz`, GEDCOM 7) or an ordinary ZIP archive containing the `.ged` file and the media files. The archive's folder structure does not matter. Each `FILE` path in the GEDCOM file is matched against the files in the archive by its end, down to the bare file name, so absolute Windows paths such as `C:\Photos\Grandma.jpg` are found too. Copying media files into `data/media/` yourself has no effect, because Avunculus keeps track of its media in the database.
+Media files come along with a GEDCOM import in two ways:
+
+- **In an archive** with the GEDCOM file: a GEDZIP file (`.gdz`, GEDCOM 7) or an ordinary ZIP archive containing the `.ged` file and the media files.
+- **In `data/import/`**: copy the GEDCOM file and its media files there (by FTP, also in subfolders) and import with **From web space**. Avunculus copies the media files it needs and leaves the originals where they are. If you import a ZIP archive from there, files missing from the archive are looked for in the folder.
+
+The folder structure does not matter in either case. Each `FILE` path in the GEDCOM file is matched against the available files by its end, down to the bare file name, so absolute Windows paths such as `C:\Photos\Grandma.jpg` are found too. Copying media files into `data/media/` yourself has no effect, because Avunculus keeps track of its media in the database.
 
 The `.htaccess` file sends every request through `router.php`, which only serves the user interface and the API, never `backend/.env`, media files or source code. If `mod_rewrite` is not available, the `.htaccess` file blocks all access rather than exposing anything. Up to version 1.7.0, the rewrite rule used the `[END]` flag, which gives "404 Not Found" for every address on hosts that run PHP through FastCGI with an internal redirect, such as Strato. There, replace the line `RewriteRule ^ router.php [END]` with `RewriteRule !^router\.php$ router.php [L]` by hand; later releases ship that rule.
 
@@ -134,10 +139,10 @@ The page also names itself in a `<meta name="generator">` tag (e.g. "Avunculus 1
 
 ## GEDCOM compatibility
 
-- **Import**: GEDCOM 5.5, 5.5.1 and 7.0 in UTF-8, UTF-16 or ANSI (ANSEL approximately), as a plain file, a ZIP archive or GEDZIP (`.gdz`). From GEDCOM 7, Avunculus reads `SNOTE`, `ASSO` with `ROLE`/`PHRASE` (also below events), `CROP`, `PHRASE` on dates and `EXID` on people. An `EXID` on a person becomes an identification number (`IDNO`) with the URI as its type.
+- **Import**: GEDCOM 5.5, 5.5.1 and 7.0 in UTF-8, UTF-16 or ANSI (ANSEL approximately), as a plain file, a ZIP archive or GEDZIP (`.gdz`). From GEDCOM 7, Avunculus reads `SNOTE`, `ASSO` with `ROLE`/`PHRASE` (also below events), `CROP`, `PHRASE` on dates and `EXID` on people. An `EXID` on a person becomes an identification number (`IDNO`) with the URI as its type, and so do the FamilySearch ID `_FSFTID` and `REFN` (as type *Referenznummer*); the export writes them back as they came. For an adoption (`ADOP` with `FAMC`), the child is marked as adopted in that family, and who adopted goes into the event's note.
 - **GEDCOM-L and common extensions**: `_GOV` and `_LOC` place records (names with date and language, type, GOV ID, coordinates, parent places, note, `EXID` for GOV and Wikidata), `_ASSO`/`RELA`, `_RUFNAME`, `_MARNM`, `_AKA`, `_FREL`/`_MREL`, `_PRIM`, plus some vendor extensions from MyHeritage and others.
 - **Places**: the place hierarchy comes from the comma-separated parts of `PLAC`. `PLAC.FORM` or `HEAD.PLAC.FORM` set the place types when the number of parts matches, and notes on `PLAC` become place notes.
-- **What is not imported** is listed after the import, by tag and with the places where it occurs (e.g. `NOTE in INDI.BIRT.SOUR`). Only change dates (`CHAN`, `_UPD`), internal record numbers (`RIN`) and information that follows from other data (file format of media, relatives that are also given through families) are left out without being listed.
+- **What is not imported** is listed after the import, by tag and with the places where it occurs (e.g. `NOTE in INDI.BIRT.SOUR`). Only change dates (`CHAN`, `_UPD`), internal record numbers (`RIN`), what the header says about the file itself (program, date, file name, character set) and information that follows from other data (file format of media, relatives that are also given through families) are left out without being listed.
 - **Export**: GEDCOM 5.5.1 (with `_ASSO`/`RELA` and `_GOV`) or GEDCOM 7.0 (`ASSO`/`ROLE`, `CROP`, `EXID`), optionally as ZIP or GEDZIP with the media files.
 
 ## Technical architecture
