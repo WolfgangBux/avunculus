@@ -2,6 +2,8 @@
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)](LICENSE)
 [![CI](https://github.com/WolfgangBux/avunculus/actions/workflows/ci.yml/badge.svg)](https://github.com/WolfgangBux/avunculus/actions/workflows/ci.yml)
 
+[Deutsch](README.de.md) · **English**
+
 # Avunculus — online collaborative genealogy
 
 Avunculus is a web application for recording, researching and sharing family history. It runs on an ordinary web hosting package with PHP and MariaDB, works in any modern browser, and exchanges data with other genealogy programs through GEDCOM. It is built for large family trees (in use with more than 50,000 people in a single tree) and for several people working on the same data.
@@ -18,8 +20,9 @@ Avunculus is a web application for recording, researching and sharing family his
 - **Families** with partners, children in order of birth (including pedigree such as adoption), family events and their own citations.
 - **Tree view** with ancestors, siblings and descendants, and a map of each person's places with their course of life, optionally with parents and grandparents.
 - **Fan chart** of a person's ancestors, descendants or both (ancestors above, descendants below), over 2 to 8 generations and a fan of 180°, 270° or 360°. Clicking a person puts them in the centre.
+- **Relationship graph** (under *More*): people and families as a graph laid out with Graphviz, with ancestors over all parent families, so pedigree collapse shows as one person with several lines and is marked. The number of generations of ancestors and descendants can be chosen, collateral lines (siblings, uncles, aunts, cousins …) added, and the direction is top-down or left-to-right. The graph can be moved and zoomed and saved as SVG or as a Graphviz file (DOT). It shows at most 600 people.
 - **Sources and repositories**, with a list of every event that cites a source.
-- **Place hierarchy** (village → municipality → district …) with alternative names and spellings, each with its own citations ("Waltkirchen" as written in a church book), coordinates, GOV identifiers and Wikidata matching. Names taken over from Wikidata cite it as their source. Each place shows a map of itself and all places within it with coordinates, those with events in the tree highlighted, and an approximate outline of the area.
+- **Place hierarchy** (village → municipality → district …) with alternative names and spellings, each with its own citations ("Waltkirchen" as written in a church book), coordinates, GOV identifiers and Wikidata matching. Names taken over from Wikidata cite it as their source. Each place shows a map of itself and all places within it with coordinates, those with events in the tree highlighted, and an approximate outline of the area. Coordinates are set by clicking the map or dragging the marker, and a place without sub-places shows its neighbours. Each place lists its events by date, filtered by type, and the list can be turned into an advanced search. Without a selected place, an overview counts the places without coordinates, without parent place, without a GOV or Wikidata link and those not used in this tree or in any tree; clicking a count filters the list.
 - **Religious units** (parish, congregation, Jewish community …): besides its political parent, a place can belong to one or more religious units – e.g. a Catholic and a Protestant parish, or only for a period of years if it changed. Sub-places without their own entry inherit this from their parent, and places listed under a parish in the place hierarchy belong to it. The unit is itself a place and lists the places that belong to it; a parish in turn can belong to a deanery, diocese or regional church. When taking data from Wikidata, its ecclesiastical units (P5607, P708) are assigned too – units not yet in the database can be created with one click. Sources such as church books name their unit.
 - **Bookmarks and notes** in tabs on the right edge of the window that open when the mouse moves over them: bookmarked people, families, sources, repositories, places and media, and a notepad with a heading and simply formatted text (bold, italic, lists, links) per note – private per user and tree, or shared with all editors.
 - **Merging duplicates**: people, families, sources, repositories and places entered twice can be merged. People and families are first shown side by side, with differing details marked; names, events, citations, media, relations and family roles move to the record that is kept, duplicates are dropped.
@@ -31,7 +34,7 @@ Avunculus is a web application for recording, researching and sharing family his
 - **Calendar**: all events on a day, in a month, a year or at a place, freely combined – every 4th, every August, August 1723, 2 August 1723, 2 August in all years. A place includes the places within it; the list can be filtered by sex and event type.
 - **Statistics** with charts, a map and word clouds of surnames, given names and places that can be saved as PNG or SVG.
 - **Reports for printing or PDF**: ancestor list with Kekulé numbers (Ahnenliste), pedigree chart, descendant report, family group sheet, individual sheet, a family book in the style of a German *Ortsfamilienbuch* (numbered families with cross-references and an index of names), and lists of births, baptisms, deaths, marriages, occupations and cemeteries. Godparents and witnesses appear in the family book, the family group sheet and the individual sheet. Family book and lists can be limited to years and a place, the family book also to a surname. Each report opens as a print view in a new tab; the browser saves it as a PDF.
-- **Users and privacy**: administrators and editors. Visitors who are not logged in only see trees that an administrator has published (tree menu → *Make public*), with living people hidden.
+- **Users and privacy**: administrators and editors. Visitors who are not logged in only see trees that an administrator has published (tree menu → *Publish*), with living people hidden.
 - **Change log**: who changed what and when, down to individual fields ("Birth – date: 1788 → ABT 1788").
 - **Relationship calculator**: names how two people are related (great-uncle, second cousin once removed, half-sister, brother-in-law, stepmother …) and draws the path through their closest common ancestors – in German with the usual terms (Onkel 2. Grades, Ururgroßvater). Pedigree collapse shows every way they are related.
 - **Error search**: finds implausible dates such as a mother who is too young or too old, a child born after a parent's death, death before birth or a marriage after death. Approximate dates (about, before, between) never cause false alarms.
@@ -75,7 +78,9 @@ Uploads (GEDCOM files, media) are sent in small pieces, so the host's upload lim
 
 Avunculus stores media files in `data/media/`. PHP needs write permission there; the folder is created on the first upload. Large GEDCOM files or ZIP archives can be put into `data/import/` (by FTP or your host's file manager) and imported with **Import GEDCOM → From web space**; the folder is created the first time that option is opened. Like everything under `data/`, it is never served to the web.
 
-The `.htaccess` file sends every request through `router.php`, which only serves the user interface and the API, never `backend/.env`, media files or source code. If `mod_rewrite` is not available, the `.htaccess` file blocks all access rather than exposing anything.
+Media files come along with a GEDCOM import only if they are in the same archive: either a GEDZIP file (`.gdz`, GEDCOM 7) or an ordinary ZIP archive containing the `.ged` file and the media files. The archive's folder structure does not matter. Each `FILE` path in the GEDCOM file is matched against the files in the archive by its end, down to the bare file name, so absolute Windows paths such as `C:\Photos\Grandma.jpg` are found too. Copying media files into `data/media/` yourself has no effect, because Avunculus keeps track of its media in the database.
+
+The `.htaccess` file sends every request through `router.php`, which only serves the user interface and the API, never `backend/.env`, media files or source code. If `mod_rewrite` is not available, the `.htaccess` file blocks all access rather than exposing anything. Up to version 1.7.0, the rewrite rule used the `[END]` flag, which gives "404 Not Found" for every address on hosts that run PHP through FastCGI with an internal redirect, such as Strato. There, replace the line `RewriteRule ^ router.php [END]` with `RewriteRule !^router\.php$ router.php [L]` by hand; later releases ship that rule.
 
 ### Configuration
 
@@ -126,6 +131,14 @@ Map tiles are loaded by the browser from OpenStreetMap. The place matching tool 
 - **Installing an update**: the release archive is downloaded from GitHub when an administrator installs it.
 
 The page also names itself in a `<meta name="generator">` tag (e.g. "Avunculus 1.0.4"), like many web applications.
+
+## GEDCOM compatibility
+
+- **Import**: GEDCOM 5.5, 5.5.1 and 7.0 in UTF-8, UTF-16 or ANSI (ANSEL approximately), as a plain file, a ZIP archive or GEDZIP (`.gdz`). From GEDCOM 7, Avunculus reads `SNOTE`, `ASSO` with `ROLE`/`PHRASE` (also below events), `CROP`, `PHRASE` on dates and `EXID` on people. An `EXID` on a person becomes an identification number (`IDNO`) with the URI as its type.
+- **GEDCOM-L and common extensions**: `_GOV` and `_LOC` place records (names with date and language, type, GOV ID, coordinates, parent places, note, `EXID` for GOV and Wikidata), `_ASSO`/`RELA`, `_RUFNAME`, `_MARNM`, `_AKA`, `_FREL`/`_MREL`, `_PRIM`, plus some vendor extensions from MyHeritage and others.
+- **Places**: the place hierarchy comes from the comma-separated parts of `PLAC`. `PLAC.FORM` or `HEAD.PLAC.FORM` set the place types when the number of parts matches, and notes on `PLAC` become place notes.
+- **What is not imported** is listed after the import, by tag and with the places where it occurs (e.g. `NOTE in INDI.BIRT.SOUR`). Only change dates (`CHAN`, `_UPD`), internal record numbers (`RIN`) and information that follows from other data (file format of media, relatives that are also given through families) are left out without being listed.
+- **Export**: GEDCOM 5.5.1 (with `_ASSO`/`RELA` and `_GOV`) or GEDCOM 7.0 (`ASSO`/`ROLE`, `CROP`, `EXID`), optionally as ZIP or GEDZIP with the media files.
 
 ## Technical architecture
 

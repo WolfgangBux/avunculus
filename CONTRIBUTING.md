@@ -131,6 +131,8 @@ To test the updater without publishing a release, point `UPDATE_API` in `backend
 
 The user interface texts are in `frontend/src/i18n/` (`de.js`, `en.js`). To add a language, copy `en.js`, translate it and register it in `frontend/src/i18n/index.js` (`LOCALES` and `availableLocales`). Some error messages from the server are still German only.
 
+The README exists in English (`README.md`) and German (`README.de.md`). The German one covers everything users and people installing Avunculus need: features, installation, configuration, upgrading, external services and GEDCOM compatibility. The technical part is English only. When you change one of those sections, change it in both files.
+
 ## License
 
 By contributing, you agree that your contributions are licensed under the [GNU Affero General Public License v3 or later](LICENSE), like the rest of the project.
