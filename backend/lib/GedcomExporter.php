@@ -177,6 +177,12 @@ final class GedcomExporter
                 if ($p['restriction']) $this->line(1, 'RESN', $this->v7 ? strtoupper($p['restriction']) : strtolower($p['restriction']));
 
                 foreach ($events[$id] ?? [] as $e) {
+                    // 7.0: Kennung mit URI als Art (aus EXID importiert) wieder als EXID, solange nichts daran hängt
+                    if ($this->v7 && self::isExid($e) && !isset($assos[$e['id']]) && !isset($evCits[$e['id']]) && !isset($evMedia[$e['id']])) {
+                        $this->line(1, 'EXID', $e['event_value']);
+                        $this->line(2, 'TYPE', $e['event_descriptor']);
+                        continue;
+                    }
                     $this->event(1, $e, [
                         'AGE' => $this->age($e['age']),
                     ]);
@@ -451,6 +457,19 @@ final class GedcomExporter
     }
 
     // ── Bausteine ─────────────────────────────────────────
+
+    /**
+     * Kennnummer (IDNO), die sich als GEDCOM-7-EXID schreiben lässt: Art ist eine URI (so übernimmt der Import
+     * EXID), Wert einzeilig, keine weiteren Angaben
+     */
+    private static function isExid(array $e): bool
+    {
+        $value = (string) ($e['event_value'] ?? '');
+        return $e['event_type'] === 'IDNO' && preg_match('#^https?://\S+$#i', (string) ($e['event_descriptor'] ?? ''))
+            && $value !== '' && !str_contains($value, "\n")
+            && !array_filter([$e['event_date'] ?? null, $e['event_place'] ?? null, $e['cause'] ?? null, $e['agency'] ?? null,
+                              $e['religion'] ?? null, $e['notes'] ?? null, $e['age'] ?? null]);
+    }
 
     /** Ereignis/Merkmal mit Wert, Art, Datum, Ort und Details */
     private function event(int $level, array $e, array $extra): void

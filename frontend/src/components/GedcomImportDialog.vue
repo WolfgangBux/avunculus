@@ -217,7 +217,9 @@ const skippedRows = computed(() =>
   Object.entries(result.value?.skipped ?? {}).map(([tag, n]) => {
     const key   = 'gedcom.tags.' + tag.replace(/^FAM\./, '')
     const label = t(key)
-    return { tag, n, label: label === key ? (tag.replace(/^FAM\./, '').startsWith('_') ? t('gedcom.tags.vendor') : '') : label }
+    // wo der Tag steht (z. B. „INDI.BIRT“, „_LOC“), die häufigsten Stellen zuerst
+    const where = Object.keys(result.value?.skipped_in?.[tag] ?? {}).join(', ')
+    return { tag, n, where, label: label === key ? (tag.replace(/^FAM\./, '').startsWith('_') ? t('gedcom.tags.vendor') : '') : label }
   }))
 
 function openTree() {
@@ -393,6 +395,7 @@ function openTree() {
           <li v-for="r in skippedRows" :key="r.tag">
             <code>{{ r.tag }}</code>
             <span v-if="r.label" class="muted"> – {{ r.label }}</span>
+            <span v-if="r.where" class="muted"> ({{ t('gedcom.skippedIn', { where: r.where }) }})</span>
             <span class="import-skipped-n">{{ r.n.toLocaleString() }}×</span>
           </li>
         </ul>

@@ -46,32 +46,66 @@ final class GedcomImporter
     private const UNIQUE_PERSON_EVENTS = ['BIRT', 'DEAT', 'BURI', 'CREM', 'BAPM'];
     private const UNIQUE_FAMILY_EVENTS = ['MARR', 'DIV', 'ANUL'];
 
-    /** Tags, die in INDI bewusst anders verarbeitet werden und nicht als „übersprungen“ zählen */
-    private const INDI_HANDLED = ['NAME', '_AKA', '_MARNM', '_MARNM_SURN', 'ALIA', ...self::IGNORED_INDI, 'SEX', 'NOTE', 'FAMC', 'FAMS', 'CHAN', 'RIN', '_UID', 'UID', 'RESN', 'SOUR', 'OBJE', 'ASSO', '_ASSO'];
-    private const FAM_HANDLED  = ['HUSB', 'WIFE', 'CHIL', 'NOTE', 'CHAN', 'RIN', '_UID', 'UID', 'NCHI', 'SOUR', 'OBJE', '_UPD'];
     /**
-     * Bewusst übergangen (nicht als „übersprungen“ gemeldet): Änderungszeitpunkt (_UPD), direkte
-     * Eltern-/Geschwisterverweise aus „Mein Stammbaum“ (die Familien stehen per FAMC/FAMS darin)
+     * Was der Import an welcher Stelle auswertet – Kontext → [Tag → Kontext seiner Unter-Tags].
+     * '' = wird übernommen, hat aber keine ausgewerteten Unter-Tags (vorhandene werden gemeldet);
+     * '-' = bewusst übergangen samt Unterbaum: Änderungszeitpunkte (CHAN, _UPD), interne Satznummern (RIN)
+     * und was sich aus anderen Angaben ergibt (Dateiformat FORM, GOV-Typnummer, Verwandte aus „Mein Stammbaum“,
+     * die per FAMC/FAMS ohnehin in den Familien stehen).
+     * Alles, was hier nicht steht, wird mit Fundstelle in „skipped“ gemeldet (countUnused) – die Liste muss
+     * daher zu dem passen, was die Import-Funktionen tatsächlich speichern.
+     * Ereignisse (EVENT/FEVENT) und INDI/FAM ergänzt contexts() um die Ereignistypen.
      */
-    private const IGNORED_INDI = ['_UPD', 'FATH', 'MOTH', 'BROT', 'SIST'];
-
-    /**
-     * Unter-Tags, die der Import auswertet (oder bewusst übergeht) – unterhalb der Datensatz-Ebene.
-     * Alles andere wird mit Anzahl in „skipped“ gemeldet.
-     */
-    private const KNOWN_SUBTAGS = [
-        'ABBR', 'ADDR', 'ADR1', 'ADR2', 'ADR3', 'AGE', 'AGNC', 'ASSO', '_ASSO', 'AUTH', 'CALN', 'CAUS', 'CHAN',
-        'CHIL', 'CITY', 'CTRY', 'DATA', 'DATE', 'EMAIL', 'FAMC', 'FAMS', 'FAX', 'GIVN', '_GOV', '_GOVTYPE', 'HUSB', 'LANG', 'LATI',
-        '_AKA', '_LINK', '_LOC', 'LONG', 'MAP', '_MARNM', '_MARNM_SURN', 'MEDI', 'NAME', 'NICK', 'NOTE', 'NPFX', 'NSFX', 'OBJE', 'PAGE', 'PEDI', 'PHON',
-        'PHRASE', 'PLAC', 'POST', 'PUBL', 'RELA', 'RELI', 'REPO', 'RESN', 'RIN', 'ROLE', 'SEX', 'SOUR', 'SPFX', 'SURN',
-        'TEXT', 'TIME', 'TITL', 'TYPE', '_UID', 'UID', 'WIFE', 'WWW', ...self::NAMED_PERSON_TAGS,
-        'QUAY', '_RUFNAME', '_FORMERNAME', '_FREL', '_MREL',
-        // bewusst übergangen: Bundesland (Adressen an Ereignissen werden nicht gespeichert), Änderungszeitpunkt,
-        // MyHeritage-Interna (EVEN/ROLE an Quellenangaben, _TYPE/_MEDI an Quellen, PRIN an Notizen)
-        'STAE', '_UPD', 'EVEN', '_TYPE', '_MEDI', 'PRIN',
+    private const CONTEXTS = [
+        'INDI'    => ['NAME' => 'NAME', '_AKA' => 'NAME', '_MARNM' => 'NAME', '_MARNM_SURN' => 'NAME', '_FORMERNAME' => '',
+                      'ALIA' => 'ALIA',
+                      'SEX' => '', 'RESN' => '', 'NOTE' => 'NOTE', 'SOUR' => 'CIT', 'OBJE' => 'OBJE', 'ASSO' => 'ASSO',
+                      '_ASSO' => 'ASSO', 'FAMC' => 'FAMC', 'FAMS' => '',
+                      'CHAN' => '-', '_UPD' => '-', 'RIN' => '-', 'FATH' => '-', 'MOTH' => '-', 'BROT' => '-', 'SIST' => '-'],
+        'FAM'     => ['HUSB' => '', 'WIFE' => '', 'CHIL' => 'CHIL', 'NOTE' => 'NOTE', 'SOUR' => 'CIT', 'OBJE' => 'OBJE',
+                      'CHAN' => '-', '_UPD' => '-', 'RIN' => '-'],
+        'NAME'    => ['GIVN' => '', 'SURN' => '', 'NPFX' => '', 'NSFX' => '', 'SPFX' => '', 'NICK' => '', '_RUFNAME' => '',
+                      'TYPE' => 'NAMETYPE', '_MARNM' => 'NAME', '_MARNM_SURN' => 'NAME', '_AKA' => 'NAME', '_FORMERNAME' => ''],
+        'NAMETYPE'=> ['PHRASE' => ''],
+        'ALIA'    => ['NOTE' => 'NOTE'],
+        'EVENT'   => ['TYPE' => '', 'DATE' => 'DATE', 'PLAC' => 'PLAC', 'AGE' => '', 'CAUS' => '', 'AGNC' => '', 'RELI' => '',
+                      'NOTE' => 'NOTE', 'SOUR' => 'CIT', 'OBJE' => 'OBJE', 'ASSO' => 'ASSO', '_ASSO' => 'ASSO',
+                      '_WITN' => 'NAMEDP', '_WITNESS' => 'NAMEDP', '_GODP' => 'NAMEDP', '_GODPARENT' => 'NAMEDP',
+                      'CHAN' => '-', '_UPD' => '-', 'RIN' => '-'],
+        'FEVENT'  => ['HUSB' => 'PARTNER', 'WIFE' => 'PARTNER'],   // zusätzlich zu EVENT
+        'PARTNER' => ['AGE' => ''],
+        'NAMEDP'  => ['NOTE' => 'NOTE'],
+        'DATE'    => ['TIME' => '', 'PHRASE' => ''],
+        'PLAC'    => ['MAP' => 'MAP', '_GOV' => '', '_LOC' => '', 'NOTE' => 'NOTE', 'FORM' => ''],
+        'MAP'     => ['LATI' => '', 'LONG' => ''],
+        'CIT'     => ['PAGE' => '', 'DATA' => 'CITDATA', 'TEXT' => '', 'WWW' => '', '_LINK' => '', 'OBJE' => 'OBJE', 'QUAY' => ''],
+        'CITDATA' => ['TEXT' => ''],
+        'OBJE'    => ['FILE' => 'FILE', 'TITL' => '', 'DATE' => '', '_DATE' => '', 'NOTE' => 'NOTE', '_PRIM' => '',
+                      'CROP' => 'CROP', 'CHAN' => '-', 'RIN' => '-'],
+        'OBJELINK'=> ['_PRIM' => '', 'CROP' => 'CROP'],   // Verweis „OBJE @O1@“
+        'FILE'    => ['TITL' => '', 'FORM' => '-'],
+        'CROP'    => ['TOP' => '', 'LEFT' => '', 'HEIGHT' => '', 'WIDTH' => ''],
+        'NOTE'    => ['CHAN' => '-', 'RIN' => '-'],
+        'ASSO'    => ['ROLE' => 'ROLE', 'RELA' => '', 'NOTE' => 'NOTE'],
+        'ROLE'    => ['PHRASE' => ''],
+        'FAMC'    => ['PEDI' => '', '_FREL' => '', '_MREL' => ''],
+        'CHIL'    => ['_FREL' => '', '_MREL' => ''],
+        'SOUR'    => ['TITL' => '', 'ABBR' => '', 'AUTH' => '', 'PUBL' => '', 'TEXT' => '', 'REPO' => 'SREPO',
+                      'NOTE' => 'NOTE', 'OBJE' => 'OBJE', 'CHAN' => '-', '_UPD' => '-', 'RIN' => '-'],
+        'SREPO'   => ['CALN' => 'CALN', 'MEDI' => ''],
+        'CALN'    => ['MEDI' => ''],
+        'REPO'    => ['NAME' => '', 'ADDR' => 'ADDR', 'PHON' => '', 'EMAIL' => '', 'WWW' => '', 'FAX' => '', 'NOTE' => 'NOTE',
+                      'CHAN' => '-', '_UPD' => '-', 'RIN' => '-'],
+        'ADDR'    => ['ADR1' => '', 'ADR2' => '', 'ADR3' => '', 'CITY' => '', 'POST' => '', 'CTRY' => '',
+                      'PHON' => '', 'EMAIL' => '', 'WWW' => '', 'FAX' => ''],
+        // GEDCOM-L-Ortsdatensatz (siehe importPlaces/applyLoc): bei den übergeordneten Orten gilt der zuletzt
+        // genannte – ihre Art (politisch, kirchlich) und ihre Zeiträume werden daher gemeldet
+        '_LOC'    => ['NAME' => 'LOCNAME', 'TYPE' => 'LOCTYPE', '_GOV' => '', 'MAP' => 'MAP', '_LOC' => '',
+                      'NOTE' => 'NOTE', 'EXID' => 'EXID', 'CHAN' => '-', '_UPD' => '-'],
+        'LOCNAME' => ['DATE' => '', 'LANG' => ''],
+        'LOCTYPE' => ['_GOVTYPE' => '-'],
+        'EXID'    => ['TYPE' => ''],
     ];
-    /** Tags, deren Unterbaum nicht geprüft wird (CHAN wird übergangen, OBJE meldet Fehlschläge selbst) */
-    private const OPAQUE_TAGS = ['CHAN', 'OBJE'];
 
     private array $notes     = [];   // NOTE-xref  → Text
     private array $repos     = [];   // REPO-xref  → Datensatz (Knoten)
@@ -80,6 +114,7 @@ final class GedcomImporter
     private array $sources   = [];   // SOUR-xref  → id
     private array $persons   = [];   // INDI-xref  → id
     private array $skipped   = [];   // Tag → Anzahl
+    private array $skippedIn = [];   // Tag → [Fundstelle (z. B. INDI.BIRT, _LOC) → Anzahl]
 
     // Datensätze der Datei als Rohtext, je Datensatz eine Zeichenkette. Zerlegt wird erst bei Bedarf
     // (record()), sonst bräuchte ein Baum mit 50.000 Personen weit über 1 GB Speicher.
@@ -106,6 +141,8 @@ final class GedcomImporter
     private array $famIds       = [];   // FAM-xref  → Familien-ID (für FAMC/PEDI)
     private array $placeInfo    = [];   // Ortsangabe → [lat, lon, gov, _LOC-xref] aus PLAC.MAP/_GOV/_LOC
     private array $locs         = [];   // _LOC-xref → Datensatz (GEDCOM-L-Ortsdatensatz)
+    private string $headPlaceForm = '';   // HEAD.PLAC.FORM: Arten der Ebenen einer Ortsangabe („Ort, Kreis, Land“)
+    private array $placeForms   = [];   // Ortsangabe → PLAC.FORM bzw. HEAD.PLAC.FORM (nur wenn eine angegeben ist)
     private ?PlaceIndex $placeIndex = null;   // Ortsangabe → places.id (fehlende Orte werden angelegt)
     private array $childPedigree = [];  // „FAM-xref|INDI-xref“ → Abstammungsart aus FAM.CHIL._FREL/_MREL
     private array $pendingAssos = [];   // [Tabelle, Besitzer-ID, INDI-xref, ROLE/RELA, PHRASE, Notiz] – nach allen Personen auflösen
@@ -249,6 +286,7 @@ final class GedcomImporter
         return [
             'stats'     => $this->stats,
             'skipped'   => $this->skipped,
+            'skipped_in'=> $this->skippedPlaces(),
             'warnings'  => $this->warnings,
             'conflicts' => array_slice($this->conflicts, 0, 500),
             'header'    => $header,
@@ -271,6 +309,7 @@ final class GedcomImporter
         $this->recTags = $this->parsed = [];
         foreach ($this->recTexts as $i => $chunk) {
             $this->recTags[$i] = preg_match('/^\s*0\s+(?:@[^@\s]+@\s+)?([A-Za-z0-9_]+)/', $chunk, $m) ? strtoupper($m[1]) : '';
+            if ($this->recTags[$i] === 'SNOTE') $this->recTags[$i] = 'NOTE';   // GEDCOM 7: gemeinsame Notiz
         }
 
         $first = array_key_first(array_filter($this->recTags, fn($t) => $t !== ''));
@@ -285,6 +324,7 @@ final class GedcomImporter
                          ?: $this->value($this->child($head, 'SOUR')),
             'charset' => $charset,
         ];
+        $this->headPlaceForm = $this->value($this->child($this->child($head, 'PLAC'), 'FORM'));
 
         foreach ($this->records('NOTE', 'REPO', '_LOC', 'OBJE') as $r) {
             if (!$r['xref']) continue;
@@ -371,6 +411,7 @@ final class GedcomImporter
             $level = min((int) $m[1], count($stack));   // Ebenensprünge abfangen
             $xref  = $m[2] !== '' ? $m[2] : null;
             $tag   = strtoupper($m[3]);
+            if ($tag === 'SNOTE') $tag = 'NOTE';   // GEDCOM 7: gemeinsame Notiz (Datensatz bzw. Verweis darauf) wie NOTE @N1@
             $value = $m[4] ?? '';
             if (str_starts_with($value, '@@')) $value = substr($value, 1);   // maskiertes „@“
 
@@ -458,32 +499,48 @@ final class GedcomImporter
         return $parts ? implode("\n\n", $parts) : null;
     }
 
+    /** CONTEXTS samt Ereignissen: INDI/FAM → ihre Ereignistypen, FEVENT erbt von EVENT */
+    private static function contexts(): array
+    {
+        static $ctx = null;
+        if ($ctx !== null) return $ctx;
+        $ctx = self::CONTEXTS;
+        foreach (GedcomTags::personTypes() as $t) $ctx['INDI'][$t] ??= 'EVENT';
+        foreach (self::FAMILY_EVENTS as $t)        $ctx['FAM'][$t]  ??= 'FEVENT';
+        $ctx['FEVENT'] += $ctx['EVENT'];
+        return $ctx;
+    }
+
     /**
-     * Zählt alle Tags der Datei, die nicht übernommen werden – auf jeder Ebene.
-     * Direkt unter INDI/FAM gelten die dort verarbeiteten Tags, darunter KNOWN_SUBTAGS.
-     * Kopf- und Einsenderdaten werden nicht geprüft; unter einem nicht übernommenen Tag wird nicht weiter gezählt.
+     * Zählt alle Tags der Datei, die nicht übernommen werden – auf jeder Ebene, mit Fundstelle
+     * (z. B. INDI.BIRT.SOUR). Was wo ausgewertet wird, beschreibt CONTEXTS. Kopf- und Einsenderdaten
+     * werden nicht geprüft; unter einem nicht übernommenen Tag wird nicht weiter gezählt.
      */
     private function countUnused(): void
     {
-        $sub  = array_flip(self::KNOWN_SUBTAGS);
-        $indi = array_flip([...GedcomTags::personTypes(), ...self::INDI_HANDLED]);
-        $fam  = array_flip([...self::FAMILY_EVENTS, ...self::FAM_HANDLED]);
-
-        $walk = function (array $node, array $known) use (&$walk, $sub): void {
+        $ctx  = self::contexts();
+        $walk = function (array $node, string $context, string $path) use (&$walk, $ctx): void {
+            $repos = 0;
             foreach ($node['children'] as $c) {
-                if (!isset($known[$c['tag']]))                         $this->skip($c['tag']);
-                elseif (!in_array($c['tag'], self::OPAQUE_TAGS, true)) $walk($c, $sub);
+                $sub = $ctx[$context][$c['tag']] ?? null;
+                // eine Quelle hat nur ein Archiv mit Signatur – weitere REPO gehen verloren
+                if ($context === 'SOUR' && $c['tag'] === 'REPO' && $repos++ > 0) $sub = null;
+                if ($sub === 'OBJE' && preg_match('/^@[^@]+@$/', $this->value($c))) $sub = 'OBJELINK';
+                if ($sub === null) { $this->skip($c['tag'], $path); continue; }
+                if ($sub === '-') continue;
+                $next = "$path.{$c['tag']}";
+                if ($sub === '') {
+                    foreach ($c['children'] as $k) $this->skip($k['tag'], $next);
+                } else {
+                    $walk($c, $sub, $next);
+                }
             }
         };
         foreach ($this->records() as $r) {
-            match ($r['tag']) {
-                'HEAD', 'TRLR', 'SUBM', 'SUBN'         => null,
-                'INDI'                                 => $walk($r, $indi),
-                'FAM'                                  => $walk($r, $fam),
-                'NOTE', 'REPO', 'SOUR', '_LOC'         => $walk($r, $sub),
-                'OBJE'                                 => null,   // Fehlschläge meldet mediaFor()
-                default                                => $this->skip($r['tag']),
-            };
+            $tag = $r['tag'];
+            if (in_array($tag, ['HEAD', 'TRLR', 'SUBM', 'SUBN'], true)) continue;
+            if (isset($ctx[$tag])) $walk($r, $tag, $tag);
+            else                   $this->skip($tag, '');
         }
     }
 
@@ -644,9 +701,22 @@ final class GedcomImporter
         return null;
     }
 
-    private function skip(string $tag): void
+    /** Nicht übernommenen Tag zählen; $path: wo er steht (z. B. INDI.BIRT), leer für ganze Datensätze */
+    private function skip(string $tag, string $path = ''): void
     {
         $this->skipped[$tag] = ($this->skipped[$tag] ?? 0) + 1;
+        if ($path !== '') $this->skippedIn[$tag][$path] = ($this->skippedIn[$tag][$path] ?? 0) + 1;
+    }
+
+    /** Fundstellen je übersprungenem Tag, die häufigsten zuerst (höchstens 5) */
+    private function skippedPlaces(): array
+    {
+        $out = [];
+        foreach ($this->skippedIn as $tag => $paths) {
+            arsort($paths);
+            $out[$tag] = array_slice($paths, 0, 5, true);
+        }
+        return $out;
     }
 
     private static function cut(?string $s, int $max): ?string
@@ -667,8 +737,13 @@ final class GedcomImporter
                 'lon' => self::coordinate($this->value($this->child($map, 'LONG')), 'E', 'W'),
                 'gov' => self::cut($this->value($this->child($plac, '_GOV')), 60),
                 'loc' => $this->value($this->child($plac, '_LOC')) ?: null,
+                'note' => $this->notesOf($plac ?? []),
             ];
             if (array_filter($info)) $this->placeInfo[$place] = $info;
+        }
+        if ($place !== null && !isset($this->placeForms[$place])) {
+            $form = $this->value($this->child($plac, 'FORM')) ?: $this->headPlaceForm;
+            if ($form !== '') $this->placeForms[$place] = $form;
         }
         return $place;
     }
@@ -696,6 +771,12 @@ final class GedcomImporter
      */
     private function importPlaces(int $treeId): void
     {
+        $this->importPlaceInfo();
+        $this->applyPlaceForms();   // danach: die Art aus einem _LOC-Datensatz ist genauer
+    }
+
+    private function importPlaceInfo(): void
+    {
         if (!$this->placeInfo) return;
         $index = $this->placeIndex;
         $fill  = $this->db->prepare('UPDATE places SET latitude = COALESCE(latitude, ?), longitude = COALESCE(longitude, ?),
@@ -707,6 +788,10 @@ final class GedcomImporter
             if ($id === null) continue;
             $hasMap = $info['lat'] !== null && $info['lon'] !== null;
             $fill->execute([$hasMap ? $info['lat'] : null, $hasMap ? $info['lon'] : null, $info['gov'], null, $id]);
+            if ($info['note'] !== null) {
+                $this->db->prepare("UPDATE places SET notes = ? WHERE id = ? AND (notes IS NULL OR notes = '')")
+                         ->execute([self::cut($info['note'], 65000), $id]);
+            }
 
             // _LOC-Kette nach oben gehen und den Teilen der Ortsangabe über den Namen zuordnen;
             // Ebenen, die in der Ortsangabe fehlen (z. B. Regierungsbezirk), werden übersprungen
@@ -732,14 +817,55 @@ final class GedcomImporter
         }
     }
 
+    /**
+     * Ortsarten aus PLAC.FORM bzw. HEAD.PLAC.FORM („Ort, Kreis, Land“): jede Ebene der Ortsangabe bekommt
+     * die Art an derselben Stelle – nur wenn die Zahl der Teile übereinstimmt (leere Teile zählen mit,
+     * „, Kreis, Land“), und nur für Orte ohne Art.
+     */
+    private function applyPlaceForms(): void
+    {
+        $fill = $this->db->prepare("UPDATE places SET place_type = ? WHERE id = ? AND (place_type IS NULL OR place_type = '')");
+        $done = [];
+        foreach ($this->placeForms as $place => $form) {
+            $types = array_map('trim', explode(',', $form));
+            $parts = array_map('trim', explode(',', (string) $place));
+            if (count($types) !== count($parts)) continue;
+            $pairs = [];   // vom Größten zum Kleinsten, wie path()
+            foreach (array_reverse(array_keys($parts)) as $k) if ($parts[$k] !== '') $pairs[] = $types[$k];
+            $id = $this->placeIndex->resolve((string) $place, false);
+            if ($id === null) continue;
+            $path = $this->placeIndex->path($id);
+            if (count($path) !== count($pairs)) continue;
+            foreach ($path as $k => $node) {
+                if ($pairs[$k] === '' || isset($done[$node['id']])) continue;
+                $done[$node['id']] = true;
+                $fill->execute([self::cut($pairs[$k], 60), $node['id']]);
+            }
+        }
+    }
+
     private function applyLoc(array $rec, int $placeId, PDOStatement $fill, int $matched): void
     {
         $map  = $this->child($rec, 'MAP');
         $lat  = self::coordinate($this->value($this->child($map, 'LATI')), 'N', 'S');
         $lon  = self::coordinate($this->value($this->child($map, 'LONG')), 'E', 'W');
         $type = preg_replace('/^\d+\s+/', '', $this->value($this->child($rec, 'TYPE')));   // GOV-Typnummer („39 Ort“) weglassen
+        // GEDCOM 7: externe Kennungen – GOV und Wikidata haben eigene Felder
+        $gov = $this->value($this->child($rec, '_GOV'));
+        $wd  = null;
+        foreach ($this->children($rec, 'EXID') as $x) {
+            $uri = mb_strtolower($this->value($this->child($x, 'TYPE')));
+            $id  = $this->value($x);
+            if (str_contains($uri, 'gov.genealogy.net')) $gov = $gov ?: $id;
+            elseif (str_contains($uri, 'wikidata.org') && preg_match('/^Q\d+$/i', $id)) $wd ??= strtoupper($id);
+        }
         $fill->execute([$lat !== null && $lon !== null ? $lat : null, $lat !== null && $lon !== null ? $lon : null,
-                        self::cut($this->value($this->child($rec, '_GOV')), 60), self::cut($type, 60), $placeId]);
+                        self::cut($gov, 60), self::cut($type, 60), $placeId]);
+        $notes = $this->notesOf($rec);
+        if ($notes !== null || $wd !== null) {
+            $this->db->prepare("UPDATE places SET notes = COALESCE(NULLIF(notes, ''), ?), wikidata_id = COALESCE(wikidata_id, ?) WHERE id = ?")
+                     ->execute([self::cut($notes, 65000), $wd, $placeId]);
+        }
 
         $stmt = $this->db->prepare('SELECT LOWER(name) FROM place_names WHERE place_id = ?');
         $stmt->execute([$placeId]);
@@ -1336,6 +1462,8 @@ final class GedcomImporter
         $isPtr    = (bool) preg_match('/^@[^@]+@$/', $v);
         $sourceId = $isPtr ? ($this->sources[$v] ?? null) : null;
         $text     = $this->fullText($this->child($this->child($s, 'DATA'), 'TEXT') ?? []);
+        $own      = $this->fullText($this->child($s, 'TEXT') ?? []);   // 5.5.1: TEXT direkt an der Quellenangabe
+        if ($own !== '') $text = trim($text . ($text !== '' ? "\n" : '') . $own);
         if (!$isPtr && $v !== '') $text = trim($v . ($text !== '' ? "\n" . $text : ''));   // Quelle als Freitext
         $page = $this->value($this->child($s, 'PAGE'));
         $url  = $this->value($this->child($s, 'WWW')) ?: $this->value($this->child($s, '_LINK'));
@@ -1579,12 +1707,15 @@ final class GedcomImporter
 
     /**
      * INDI vereinheitlichen: Militärdienst-Erweiterungen → Sonstiges Ereignis mit Art „Militärdienst“,
-     * _INTE (Bestattung/interment) → Begräbnis
+     * _INTE (Bestattung/interment) → Begräbnis, EXID → Kennnummer (IDNO)
      */
     private function normalizeIndi(array $r): array
     {
         foreach ($r['children'] as &$c) {
             if ($c['tag'] === '_INTE') { $c['tag'] = 'BURI'; continue; }
+            // GEDCOM 7: externe Kennung (z. B. FamilySearch, Wikidata) → Kennnummer mit der URI als Art;
+            // der 7.0-Export schreibt sie wieder als EXID
+            if ($c['tag'] === 'EXID') { $c['tag'] = 'IDNO'; continue; }
             if (!in_array($c['tag'], self::MILITARY_TAGS, true)) continue;
             $c['tag'] = 'EVEN';
             if (!$this->child($c, 'TYPE')) {
