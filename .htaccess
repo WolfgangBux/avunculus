@@ -11,7 +11,9 @@ DirectoryIndex router.php
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
-    RewriteRule ^ router.php [END]
+    # Alles außer router.php selbst – so gibt es keine Schleife, auch ohne [END]. [END] führt bei Hostern,
+    # die PHP per FastCGI über eine interne Weiterleitung ausführen (z. B. Strato), zu „404 Not Found“.
+    RewriteRule !^router\.php$ router.php [L]
 </IfModule>
 
 # Ohne mod_rewrite lieber gar nichts ausliefern als Zugangsdaten
