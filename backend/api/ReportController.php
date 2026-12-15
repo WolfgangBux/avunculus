@@ -129,7 +129,7 @@ class ReportController extends TreeScopedController
         $stmt = $this->db->prepare("
             SELECT e.id, e.event_type, e.event_date, pl.full_name AS place, e.event_value, e.event_descriptor
             FROM family_events e LEFT JOIN places pl ON pl.id = e.place_id
-            WHERE e.family_id = ?" . Privacy::familySql('e.family_id') . " ORDER BY e.sort_order, e.id
+            WHERE e.family_id = ?" . Privacy::familySql('e.family_id') . Privacy::eventSql() . " ORDER BY e.sort_order, e.id
         ");
         $stmt->execute([$id]);
         $events = GedcomDate::sortEvents($this->withAssociations('family_event_associations', $stmt->fetchAll()));
@@ -184,7 +184,7 @@ class ReportController extends TreeScopedController
                        (SELECT person_id FROM family_members WHERE family_id = e.family_id AND role = 'HUSB' ORDER BY id LIMIT 1) AS husband_id,
                        (SELECT person_id FROM family_members WHERE family_id = e.family_id AND role = 'WIFE' ORDER BY id LIMIT 1) AS wife_id
                 FROM family_events e JOIN families f ON f.id = e.family_id LEFT JOIN places pl ON pl.id = e.place_id
-                WHERE f.tree_id = ? AND $where" . Privacy::familySql('e.family_id') . "
+                WHERE f.tree_id = ? AND $where" . Privacy::familySql('e.family_id') . Privacy::eventSql() . "
                 ORDER BY $year IS NULL, $year, e.id LIMIT $limit
             ");
             $stmt->execute([$this->treeId, ...$params]);
@@ -203,7 +203,7 @@ class ReportController extends TreeScopedController
             $stmt = $this->db->prepare("
                 SELECT e.person_id, e.event_type, e.event_date, pl.full_name AS place, e.event_value, e.agency
                 FROM person_events e JOIN persons p ON p.id = e.person_id LEFT JOIN places pl ON pl.id = e.place_id
-                WHERE p.tree_id = ? AND $where" . Privacy::personSql('p') . "
+                WHERE p.tree_id = ? AND $where" . Privacy::personSql('p') . Privacy::eventSql() . "
                 ORDER BY $order, e.id LIMIT $limit
             ");
             $stmt->execute([$this->treeId, ...$params]);
@@ -248,11 +248,11 @@ class ReportController extends TreeScopedController
         $params = [$this->treeId];
         if ($place !== '') {
             $where .= " AND (EXISTS (SELECT 1 FROM family_events e JOIN places pl ON pl.id = e.place_id
-                                     WHERE e.family_id = f.id AND pl.full_name LIKE ?)
+                                     WHERE e.family_id = f.id AND pl.full_name LIKE ?" . Privacy::eventSql() . ")
                           OR EXISTS (SELECT 1 FROM family_members c JOIN person_events e ON e.person_id = c.person_id
                                      JOIN places pl ON pl.id = e.place_id
                                      WHERE c.family_id = f.id AND c.role = 'CHIL' AND e.event_type IN ('BIRT', 'CHR', 'BAPM')
-                                       AND pl.full_name LIKE ?))";
+                                       AND pl.full_name LIKE ?" . Privacy::eventSql() . "))";
             array_push($params, $like($place), $like($place));
         }
         if ($surname !== '') {
@@ -302,7 +302,7 @@ class ReportController extends TreeScopedController
             $stmt = $this->db->prepare("
                 SELECT e.id, e.family_id, e.event_type, e.event_date, pl.full_name AS place, e.event_value, e.event_descriptor
                 FROM family_events e LEFT JOIN places pl ON pl.id = e.place_id
-                WHERE e.family_id IN ($in) ORDER BY e.family_id, e.sort_order, e.id
+                WHERE e.family_id IN ($in)" . Privacy::eventSql() . " ORDER BY e.family_id, e.sort_order, e.id
             ");
             $stmt->execute($ids);
             foreach ($this->withAssociations('family_event_associations', $stmt->fetchAll()) as $r) {
@@ -499,7 +499,7 @@ class ReportController extends TreeScopedController
         foreach (array_chunk(array_values(array_unique($ids)), 1000) as $chunk) {
             $in   = implode(',', array_fill(0, count($chunk), '?'));
             $stmt = $this->db->prepare("SELECT person_id, event_type, event_date FROM person_events
-                                        WHERE person_id IN ($in) AND event_type IN ('BIRT', 'CHR', 'BAPM')
+                                        WHERE person_id IN ($in) AND event_type IN ('BIRT', 'CHR', 'BAPM')" . Privacy::eventSql('person_events') . "
                                         ORDER BY event_type = 'BIRT' DESC, sort_order, id");
             $stmt->execute($chunk);
             foreach ($stmt->fetchAll() as $r) {
@@ -519,7 +519,7 @@ class ReportController extends TreeScopedController
         $stmt = $this->db->prepare("
             SELECT e.family_id, e.event_date, pl.full_name AS place
             FROM family_events e LEFT JOIN places pl ON pl.id = e.place_id
-            WHERE e.event_type = 'MARR' AND e.family_id IN ($in)" . Privacy::familySql('e.family_id') . "
+            WHERE e.event_type = 'MARR' AND e.family_id IN ($in)" . Privacy::familySql('e.family_id') . Privacy::eventSql() . "
             ORDER BY e.family_id, e.sort_order, e.id
         ");
         $stmt->execute($familyIds);
@@ -543,7 +543,8 @@ class ReportController extends TreeScopedController
 
     /**
      * Beteiligte Personen je Ereignis (Pate, Trauzeuge …) mit Namen „Nachname, Vorname“ – für Besucher anonymisiert.
-     * @return array<int, list<array{person_id: int, display_name: string, role: ?string, role_phrase: ?string}>>
+     * Beteiligte nur mit Namen (_WITN, _GODP) haben keine person_id.
+     * @return array<int, list<array{person_id: ?int, display_name: string, role: ?string, role_phrase: ?string}>>
      */
     private function associations(string $table, array $eventIds): array
     {
@@ -552,15 +553,20 @@ class ReportController extends TreeScopedController
         foreach (array_chunk($eventIds, 1000) as $chunk) {
             $in   = implode(',', array_fill(0, count($chunk), '?'));
             $stmt = $this->db->prepare("
-                SELECT a.event_id, a.person_id, a.role, a.role_phrase,
+                SELECT a.event_id, a.person_id, a.name, a.role, a.role_phrase,
                        (SELECT CONCAT_WS(', ', NULLIF(TRIM(CONCAT_WS(' ', n.surname_prefix, n.surname)), ''), NULLIF(n.given_name, ''))
                         FROM person_names n WHERE n.person_id = a.person_id ORDER BY n.sort_order, n.id LIMIT 1) AS display_name
-                FROM $table a JOIN persons p ON p.id = a.person_id
-                WHERE p.tree_id = ? AND a.event_id IN ($in)
+                FROM $table a LEFT JOIN persons p ON p.id = a.person_id
+                WHERE (p.tree_id = ? OR a.person_id IS NULL) AND a.event_id IN ($in)
                 ORDER BY a.event_id, a.sort_order, a.id
             ");
             $stmt->execute([$this->treeId, ...$chunk]);
             foreach ($stmt->fetchAll() as $r) {
+                if ($r['person_id'] === null) {
+                    $out[(int) $r['event_id']][] = ['person_id' => null, 'display_name' => $r['name'] ?: '–',
+                                                    'role' => $r['role'], 'role_phrase' => $r['role_phrase']];
+                    continue;
+                }
                 $out[(int) $r['event_id']][] = Privacy::maskRef([
                     'person_id'    => (int) $r['person_id'],
                     'display_name' => $r['display_name'] ?: '–',
@@ -591,7 +597,7 @@ class ReportController extends TreeScopedController
             $stmt = $this->db->prepare("
                 SELECT e.id, e.person_id, e.event_type, e.event_date, pl.full_name AS place, e.event_value
                 FROM person_events e LEFT JOIN places pl ON pl.id = e.place_id
-                WHERE e.person_id IN ($in) AND e.event_type IN ('CHR', 'BAPM', 'BURI', 'CREM', 'OCCU')
+                WHERE e.person_id IN ($in) AND e.event_type IN ('CHR', 'BAPM', 'BURI', 'CREM', 'OCCU')" . Privacy::eventSql() . "
                 ORDER BY e.person_id, e.sort_order, e.id
             ");
             $stmt->execute($visible);

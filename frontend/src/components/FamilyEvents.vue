@@ -12,10 +12,8 @@ import { useAsk, useNotify } from '../composables/feedback.js'
 import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
 import { displayDate, assoRole } from '../format.js'
-import { citationMediaFromApi, citationToApi, citationFromApi } from '../personModel.js'
-
-// muss zu FamilyController::EVENT_TYPES im Backend passen
-const FAMILY_EVENT_TYPES =['MARR', 'MARB', 'MARC', 'MARL', 'MARS', 'ENGA', 'DIV', 'DIVF', 'ANUL', 'CENS', 'RESI', 'EVEN']
+import { citationMediaFromApi, citationToApi, citationFromApi, citationDetails, eventExtraView, EVENT_EXTRA_FIELDS,
+  FAMILY_EVENT_VALUES as FAMILY_EVENT_TYPES } from '../personModel.js'
 
 const props = defineProps({
   family: { type: Object, required: true },
@@ -30,7 +28,8 @@ const notify = useNotify()
 const editing = ref(null)   // { id|null, event_type, event_date, event_place, citations: [] }
 
 
-const DETAIL_KEYS  = ['event_value', 'event_descriptor', 'husb_age', 'wife_age', 'cause', 'agency', 'religion', 'event_time', 'notes']
+const DETAIL_KEYS  = ['event_value', 'event_descriptor', 'husb_age', 'wife_age', 'cause', 'agency', 'religion', 'event_time', 'notes',
+                      ...EVENT_EXTRA_FIELDS]
 const blankDetails = () => Object.fromEntries(DETAIL_KEYS.map(k => [k, '']))
 
 /** Titel einer Ereigniszeile: bei „Sonstiges Ereignis“ die genauere Art, falls angegeben */
@@ -48,13 +47,14 @@ const toggle   = id => { expanded.value = { ...expanded.value, [id]: !expanded.v
 function viewFields(ev) {
   const f = (label, value, key = '') => value ? [{ key, label, value }] : []
   return [
-    ...(ev.event_type === 'EVEN' ? f(t('person.eventFields.descriptor'), ev.event_descriptor) : []),
+    ...f(t('person.eventFields.descriptor'), ev.event_descriptor),
     ...f(t('person.eventFields.' + (ev.event_type === 'EVEN' ? 'description' : 'value')), ev.event_value),
     ...f(t('person.eventFields.dateLabel'), ev.event_date && displayDate(ev.event_date) + (ev.event_time ? ', ' + ev.event_time : ''), 'date'),
     ...f(t('person.eventFields.placeLabel'), ev.event_place),
     ...f(t('family.events.husbAge'), ev.husb_age), ...f(t('family.events.wifeAge'), ev.wife_age),
     ...f(t('person.eventFields.cause'), ev.cause), ...f(t('person.eventFields.agency'), ev.agency),
     ...f(t('person.eventFields.religion'), ev.religion),
+    ...eventExtraView(ev),
     ...f(t('person.eventFields.notes'), ev.notes, 'notes'),
   ]
 }
@@ -77,6 +77,8 @@ const otherEvents = computed(() => events.value
 function icon(type) {
   if (['MARR', 'MARB', 'MARC', 'MARL', 'MARS', 'ENGA'].includes(type)) return 'pi pi-heart'
   if (['DIV', 'DIVF', 'ANUL'].includes(type))                 return 'pi pi-ban'
+  if (type === 'NCHI')                                        return 'pi pi-users'
+  if (type === 'SLGS')                                        return 'pi pi-building-columns'
   return 'pi pi-calendar'
 }
 
@@ -95,11 +97,12 @@ function startEdit(ev) {
     // mit IDs: das Backend gleicht ab, vorhandene Quellenangaben/Beteiligte behalten ihre ID
     citations: (ev.citations ?? []).map(c => ({
       id: c.id ?? null, source_id: c.source_id, source_label: c.source_abbreviation || c.source_title || '', page: c.page ?? '', url: c.url ?? '', transcription: c.transcription ?? '', quality: c.quality ?? null,
-      media: citationMediaFromApi(c),
+      ...citationDetails(c), media: citationMediaFromApi(c),
     })),
     media: (ev.media ?? []).map(m => ({ id: m.id, title: m.title ?? '', mime_type: m.mime_type })),
     associations: (ev.associations ?? []).map(a => ({
-      id: a.id ?? null, person_id: a.person_id ?? '', person_label: a.display_name ?? '', role: a.role ?? '', role_phrase: a.role_phrase ?? '',
+      id: a.id ?? null, person_id: a.person_id ?? '', person_label: a.person_id ? (a.display_name ?? '') : '', name: a.name ?? '',
+      role: a.role ?? '', role_phrase: a.role_phrase ?? '', notes: a.notes ?? '',
     })),
   }
   error.value   = ''
@@ -119,10 +122,13 @@ async function save() {
       ...Object.fromEntries(DETAIL_KEYS.map(k => [k, e[k]])),
       citations:  e.citations.map(citationToApi),
       media:      e.media.map(m => ({ id: m.id })),
+      // Beteiligte als Person oder nur mit Namen
       associations: e.associations
-        .filter(a => a.person_id !== '' && a.person_id !== null)
-        .map(a => ({ id: a.id ?? null, person_id: Number(a.person_id), role: a.role || null,
-                     role_phrase: a.role === 'OTHER' ? (a.role_phrase.trim() || null) : null })),
+        .map(a => ({ ...a, has: a.person_id !== '' && a.person_id !== null }))
+        .filter(a => a.has || String(a.name ?? '').trim())
+        .map(a => ({ id: a.id ?? null, person_id: a.has ? Number(a.person_id) : null, name: a.has ? null : String(a.name).trim(),
+                     role: a.role || null, role_phrase: a.role === 'OTHER' ? (String(a.role_phrase ?? '').trim() || null) : null,
+                     notes: String(a.notes ?? '').trim() || null })),
     }
     if (e.id) await updateFamilyEvent(props.family.id, e.id, data)
     else      await addFamilyEvent(props.family.id, data)
@@ -197,6 +203,7 @@ async function remove(ev) {
                   :disabled="!personLinks || !a.person_id" @click="emit('go-person', a.person_id)">
                   <span class="rel-name">{{ a.display_name || '–' }}</span>
                   <span v-if="assoRole(a)" class="rel-years">{{ assoRole(a) }}</span>
+                  <i v-if="a.notes" class="pi pi-comment rel-note" v-tooltip.top="a.notes" />
                 </button>
               </div>
             </div>

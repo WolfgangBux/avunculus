@@ -67,12 +67,12 @@ final class StatisticsController extends TreeScopedController
                                     WHEN e.event_type IN ('DEAT','BURI','CREM') THEN 'D' ELSE 'O' END AS kind,
                    $dec AS decade, COUNT(*) AS n
             FROM person_events e JOIN persons p ON p.id = e.person_id
-            WHERE p.tree_id = ? AND e.place_id IS NOT NULL" . Privacy::personSql() . "
+            WHERE p.tree_id = ? AND e.place_id IS NOT NULL" . Privacy::personSql() . Privacy::eventSql() . "
             GROUP BY e.place_id, kind, decade
             UNION ALL
             SELECT e.place_id, CASE WHEN e.event_type = 'MARR' THEN 'M' ELSE 'O' END, $dec, COUNT(*)
             FROM family_events e JOIN families f ON f.id = e.family_id
-            WHERE f.tree_id = ? AND e.place_id IS NOT NULL" . Privacy::familySql('f.id') . "
+            WHERE f.tree_id = ? AND e.place_id IS NOT NULL" . Privacy::familySql('f.id') . Privacy::eventSql() . "
             GROUP BY e.place_id, 2, 3", [$this->treeId, $this->treeId]);
 
         $places = [];   // place_id → Index in der Ausgabe
@@ -138,7 +138,7 @@ final class StatisticsController extends TreeScopedController
         $stmt  = $this->db->prepare("
             SELECT e.person_id, e.event_type, e.event_date
             FROM person_events e JOIN persons p ON p.id = e.person_id
-            WHERE p.tree_id = ? AND e.event_type IN ($types) AND e.event_date IS NOT NULL" . Privacy::personSql());
+            WHERE p.tree_id = ? AND e.event_type IN ($types) AND e.event_date IS NOT NULL" . Privacy::personSql() . Privacy::eventSql());
         $stmt->execute([$this->treeId]);
         while ($e = $stmt->fetch()) {
             $id = (int) $e['person_id'];
@@ -158,20 +158,23 @@ final class StatisticsController extends TreeScopedController
 
     private function counts(): array
     {
-        $priv = Privacy::personSql();
+        $priv  = Privacy::personSql();
+        $event = Privacy::eventSql();
         return [
             'persons'      => $this->scalar("SELECT COUNT(*) FROM persons p WHERE p.tree_id = ?$priv"),
             'families'     => $this->scalar('SELECT COUNT(*) FROM families f WHERE f.tree_id = ?' . Privacy::familySql('f.id')),
-            'events'       => $this->scalar("SELECT COUNT(*) FROM person_events e JOIN persons p ON p.id = e.person_id WHERE p.tree_id = ?$priv")
+            'events'       => $this->scalar("SELECT COUNT(*) FROM person_events e JOIN persons p ON p.id = e.person_id WHERE p.tree_id = ?$priv$event")
                             + $this->scalar('SELECT COUNT(*) FROM family_events e JOIN families f ON f.id = e.family_id WHERE f.tree_id = ?'
-                                            . Privacy::familySql('f.id')),
+                                            . Privacy::familySql('f.id') . $event),
             'sources'      => $this->scalar('SELECT COUNT(*) FROM sources WHERE tree_id = ?'),
             'repositories' => $this->scalar('SELECT COUNT(*) FROM repositories WHERE tree_id = ?'),
             'citations'    => $this->scalar("SELECT COUNT(*) FROM event_citations c JOIN person_events e ON e.id = c.event_id
-                                             JOIN persons p ON p.id = e.person_id WHERE p.tree_id = ?$priv")
-                            + $this->scalar("SELECT COUNT(*) FROM person_citations c JOIN persons p ON p.id = c.person_id WHERE p.tree_id = ?$priv"),
+                                             JOIN persons p ON p.id = e.person_id WHERE p.tree_id = ?$priv$event")
+                            + $this->scalar("SELECT COUNT(*) FROM person_citations c JOIN persons p ON p.id = c.person_id WHERE p.tree_id = ?$priv")
+                            + $this->scalar("SELECT COUNT(*) FROM person_name_citations c JOIN person_names n ON n.id = c.name_id
+                                             JOIN persons p ON p.id = n.person_id WHERE p.tree_id = ?$priv"),
             'places'       => $this->scalar("SELECT COUNT(DISTINCT e.place_id) FROM person_events e JOIN persons p ON p.id = e.person_id
-                                             WHERE p.tree_id = ? AND e.place_id IS NOT NULL$priv"),
+                                             WHERE p.tree_id = ? AND e.place_id IS NOT NULL$priv$event"),
             'media'        => $this->scalar('SELECT COUNT(*) FROM media m WHERE m.tree_id = ?' . Privacy::mediaSql('m')),
             'surnames'     => $this->scalar("SELECT COUNT(DISTINCT n.surname) FROM person_names n JOIN persons p ON p.id = n.person_id
                                              WHERE p.tree_id = ? AND n.surname <> ''$priv"),
@@ -249,7 +252,7 @@ final class StatisticsController extends TreeScopedController
             FROM family_events e
             JOIN families f        ON f.id = e.family_id
             JOIN family_members fm ON fm.family_id = f.id AND fm.role IN ('HUSB', 'WIFE')
-            WHERE f.tree_id = ? AND e.event_type = 'MARR' AND e.event_date IS NOT NULL");
+            WHERE f.tree_id = ? AND e.event_type = 'MARR' AND e.event_date IS NOT NULL" . Privacy::eventSql());
         $stmt->execute([$this->treeId]);
         $first = [];   // Person → früheste Heirat
         while ($r = $stmt->fetch()) {
@@ -284,7 +287,7 @@ final class StatisticsController extends TreeScopedController
         return array_map(fn($r) => ['label' => $r['label'], 'count' => (int) $r['n']], $this->rows("
             SELECT TRIM(CONCAT_WS(' ', NULLIF(n.surname_prefix, ''), n.surname)) AS label, COUNT(DISTINCT n.person_id) AS n
             FROM person_names n JOIN persons p ON p.id = n.person_id
-            WHERE p.tree_id = ? AND n.surname IS NOT NULL AND n.surname <> '' AND n.name_type = 'BIRTH'" . Privacy::personSql() . "
+            WHERE p.tree_id = ? AND n.surname IS NOT NULL AND n.surname <> '' AND n.name_type IN ('BIRTH', 'MAIDEN')" . Privacy::personSql() . "
             GROUP BY label ORDER BY n DESC, label LIMIT " . self::TOP));
     }
 
@@ -344,13 +347,13 @@ final class StatisticsController extends TreeScopedController
                 SELECT place_id, COUNT(DISTINCT pid) AS n FROM (
                     SELECT e.place_id, e.person_id AS pid
                     FROM person_events e JOIN persons p ON p.id = e.person_id
-                    WHERE p.tree_id = ? AND e.place_id IS NOT NULL" . Privacy::personSql() . "
+                    WHERE p.tree_id = ? AND e.place_id IS NOT NULL" . Privacy::personSql() . Privacy::eventSql() . "
                     UNION ALL
                     SELECT e.place_id, m.person_id
                     FROM family_events e JOIN families f ON f.id = e.family_id
                     JOIN family_members m ON m.family_id = f.id AND m.role IN ('HUSB', 'WIFE')
                     JOIN persons p ON p.id = m.person_id
-                    WHERE f.tree_id = ? AND e.place_id IS NOT NULL" . Privacy::familySql('f.id') . Privacy::personSql() . "
+                    WHERE f.tree_id = ? AND e.place_id IS NOT NULL" . Privacy::familySql('f.id') . Privacy::personSql() . Privacy::eventSql() . "
                 ) ev GROUP BY place_id ORDER BY n DESC, place_id LIMIT $limit
             ) x
             JOIN places pl ON pl.id = x.place_id
@@ -372,7 +375,7 @@ final class StatisticsController extends TreeScopedController
         return array_map(fn($r) => ['label' => $r['name'], 'title' => $r['full_name'], 'count' => (int) $r['n']], $this->rows("
             SELECT pl.name, pl.full_name, COUNT(DISTINCT e.person_id) AS n
             FROM person_events e JOIN persons p ON p.id = e.person_id JOIN places pl ON pl.id = e.place_id
-            WHERE p.tree_id = ? AND e.event_type IN ($in)" . Privacy::personSql() . "
+            WHERE p.tree_id = ? AND e.event_type IN ($in)" . Privacy::personSql() . Privacy::eventSql() . "
             GROUP BY pl.id ORDER BY n DESC, pl.name LIMIT " . self::TOP));
     }
 
@@ -381,7 +384,7 @@ final class StatisticsController extends TreeScopedController
         return array_map(fn($r) => ['label' => $r['label'], 'count' => (int) $r['n']], $this->rows("
             SELECT TRIM(e.event_value) AS label, COUNT(DISTINCT e.person_id) AS n
             FROM person_events e JOIN persons p ON p.id = e.person_id
-            WHERE p.tree_id = ? AND e.event_type = 'OCCU' AND e.event_value IS NOT NULL AND TRIM(e.event_value) <> ''" . Privacy::personSql() . "
+            WHERE p.tree_id = ? AND e.event_type = 'OCCU' AND e.event_value IS NOT NULL AND TRIM(e.event_value) <> ''" . Privacy::personSql() . Privacy::eventSql() . "
             GROUP BY label ORDER BY n DESC, label LIMIT " . self::TOP));
     }
 
@@ -391,10 +394,10 @@ final class StatisticsController extends TreeScopedController
         $rows = [
             ...array_map(fn($r) => [...$r, 'scope' => 'person'], $this->rows("
                 SELECT e.event_type AS type, COUNT(*) AS n FROM person_events e JOIN persons p ON p.id = e.person_id
-                WHERE p.tree_id = ?" . Privacy::personSql() . ' GROUP BY e.event_type')),
+                WHERE p.tree_id = ?" . Privacy::personSql() . Privacy::eventSql() . ' GROUP BY e.event_type')),
             ...array_map(fn($r) => [...$r, 'scope' => 'family'], $this->rows("
                 SELECT e.event_type AS type, COUNT(*) AS n FROM family_events e JOIN families f ON f.id = e.family_id
-                WHERE f.tree_id = ?" . Privacy::familySql('f.id') . ' GROUP BY e.event_type')),
+                WHERE f.tree_id = ?" . Privacy::familySql('f.id') . Privacy::eventSql() . ' GROUP BY e.event_type')),
         ];
         usort($rows, fn($a, $b) => $b['n'] <=> $a['n']);
         return array_map(fn($r) => ['type' => $r['type'], 'scope' => $r['scope'], 'count' => (int) $r['n']], $rows);
@@ -415,13 +418,14 @@ final class StatisticsController extends TreeScopedController
             AND NOT EXISTS (SELECT 1 FROM family_members m WHERE m.person_id = p.id)");
         $noSource  = $this->scalar("SELECT COUNT(*) FROM persons p WHERE p.tree_id = ?$priv
             AND NOT EXISTS (SELECT 1 FROM person_citations c WHERE c.person_id = p.id)
+            AND NOT EXISTS (SELECT 1 FROM person_name_citations c JOIN person_names n ON n.id = c.name_id WHERE n.person_id = p.id)
             AND NOT EXISTS (SELECT 1 FROM event_citations c JOIN person_events e ON e.id = c.event_id WHERE e.person_id = p.id)");
         $noSex     = $this->scalar("SELECT COUNT(*) FROM persons p WHERE p.tree_id = ? AND p.sex = 'U'$priv");
 
         // Datumsangaben, die nicht dem GEDCOM-Format entsprechen
         $invalid = 0;
         $stmt = $this->db->prepare("SELECT e.event_date FROM person_events e JOIN persons p ON p.id = e.person_id
-                                    WHERE p.tree_id = ? AND e.event_date IS NOT NULL AND e.event_date <> ''$priv");
+                                    WHERE p.tree_id = ? AND e.event_date IS NOT NULL AND e.event_date <> ''$priv" . Privacy::eventSql());
         $stmt->execute([$this->treeId]);
         while (($d = $stmt->fetchColumn()) !== false) if (!GedcomDate::isValid((string) $d)) $invalid++;
 

@@ -9,7 +9,7 @@ import LastChange from './LastChange.vue'
 import SaveStatus from './SaveStatus.vue'
 import MediaThumb from './MediaThumb.vue'
 import MediaRegions from './MediaRegions.vue'
-import { updateMedia, deleteMedia, mediaFileUrl } from '../api/media.js'
+import { updateMedia, deleteMedia, mediaFileUrl, uploadMedia } from '../api/media.js'
 import { onMediaLinkClick } from '../composables/lightbox.js'
 import { toGedcomDate, isValidGedcomDate } from '../gedcom.js'
 import { displayDate } from '../format.js'
@@ -17,6 +17,17 @@ import { useNotify, useAsk } from '../composables/feedback.js'
 import { useRecordAutosave } from '../composables/autosave.js'
 import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
+import Select from 'openvue/select'
+import CitationFields from './CitationFields.vue'
+import IdentifierList from './IdentifierList.vue'
+import { identifiersFromApi, identifiersToApi, filledIdentifiers, adoptIdentifiers } from '../identifiers.js'
+import { citationFromApi, isFilledCitation, citationDetails } from '../personModel.js'
+
+// GEDCOM-Medientypen (FILE.FORM.TYPE bzw. MEDI), siehe GedcomTags::MEDIA_TYPES
+const MEDIA_TYPES = ['PHOTO', 'BOOK', 'MANUSCRIPT', 'FILM', 'FICHE', 'ELECTRONIC', 'NEWSPAPER', 'MAGAZINE',
+                     'CARD', 'MAP', 'TOMBSTONE', 'AUDIO', 'VIDEO', 'OTHER']
+const mediaTypeOptions = computed(() => MEDIA_TYPES.map(v => ({ value: v, label: t('source.media.' + v) })))
+const blankCitation = () => ({ id: null, source_id: null, source_label: '', page: '', url: '', transcription: '', quality: null, ...citationDetails(), media: [] })
 
 /** Ein Medium: Vorschau, Titel/Datum/Beschreibung, Dateiangaben und wo es verwendet wird */
 const props = defineProps({ media: { type: Object, required: true } })
@@ -24,7 +35,9 @@ const emit  = defineEmits(['saved', 'deleted', 'open-person', 'open-family', 'op
 const notify = useNotify()
 const ask    = useAsk()
 
-const form  = ref({ title: '', media_date: '', notes: '' })
+const form  = ref({ title: '', media_date: '', notes: '', media_type: null, citations: [], identifiers: [], files: [] })
+// Quellenangaben am Medium haben keine eigenen Originale
+const citationToApi = ({ source_label, media, ...c }) => ({ ...c, source_id: c.source_id || null })
 const error = ref('')
 
 // Datum in GEDCOM-Form („12.3.1890“ → „12 MAR 1890“) – zum Speichern schon beim Tippen, im Feld beim Verlassen
@@ -34,10 +47,23 @@ const { status, flush, discard } = useRecordAutosave({
   record:  () => props.media,
   enabled: () => canEdit.value,
   load(m) {
-    form.value  = { title: m.title ?? '', media_date: m.media_date ?? '', notes: m.notes ?? '' }
+    form.value  = { title: m.title ?? '', media_date: m.media_date ?? '', notes: m.notes ?? '', media_type: m.media_type ?? null,
+                    citations: (m.citations ?? []).map(c => ({ ...citationFromApi(c), media: [] })),
+                    identifiers: identifiersFromApi(m.identifiers),
+                    files: (m.files ?? []).map(f => ({ id: f.id, title: f.title ?? '', media_type: f.media_type ?? null })) }
     error.value = ''
   },
-  payload: f => ({ ...f, media_date: gedcomDate(f) }),
+  payload: f => ({ ...f, media_date: gedcomDate(f), citations: f.citations.filter(isFilledCitation).map(citationToApi),
+                   identifiers: identifiersToApi(f.identifiers),
+                   files: f.files.map(x => ({ id: x.id, title: x.title.trim() || null, media_type: x.media_type })) }),
+  // neue Quellenangaben und Kennungen bekommen ihre IDs aus der Antwort
+  before: f => ({ citations: f.citations.filter(isFilledCitation), identifiers: filledIdentifiers(f.identifiers) }),
+  adopt(rows, data, m) {
+    const saved = m.citations ?? []
+    if (rows.citations.length !== saved.length) return false
+    rows.citations.forEach((c, i) => { c.id = data.citations[i].id = saved[i].id })
+    return adoptIdentifiers(rows.identifiers, data.identifiers, m.identifiers)
+  },
   validate(f, { current }) {
     const d  = gedcomDate(f)
     const ok = !d || isValidGedcomDate(d)
@@ -53,7 +79,8 @@ const { status, flush, discard } = useRecordAutosave({
 })
 
 const mime    = computed(() => props.media.mime_type ?? '')
-const kind    = computed(() => mime.value.startsWith('image/') && !/tiff|heic/.test(mime.value) ? 'image'
+const kind    = computed(() => props.media.url ? 'url' : props.media.missing ? 'missing'
+  : mime.value.startsWith('image/') && !/tiff|heic/.test(mime.value) ? 'image'
   : mime.value === 'application/pdf' ? 'pdf'
   : mime.value.startsWith('video/') ? 'video'
   : mime.value.startsWith('audio/') ? 'audio' : 'other')
@@ -62,12 +89,49 @@ const fileUrl = computed(() => mediaFileUrl(props.media.id))
 const lightboxOpts = () => kind.value === 'image' && canEdit.value
   ? { marks: { persons: 'all', onSaved: m => emit('saved', m) } } : {}
 
+// Datei hochladen für dieses Medium: fehlende Hauptdatei ({}), weitere Datei ({ add: true }) oder fehlende weitere
+// Datei ({ fileId }). Erst Ausstehendes speichern – das Formular übernimmt danach den Stand vom Server.
+const fileInput  = ref(null)
+const extraInput = ref(null)
+const attaching  = ref(0)      // Fortschritt 0–1; 0 = nicht aktiv
+const attachTo   = ref({})     // Ziel des nächsten Uploads
+function pickFile(target, input) { attachTo.value = target; input.click() }
+async function attachFile(e) {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  if (!file) return
+  attaching.value = 0.01
+  try {
+    await flush()
+    const m = await uploadMedia(file, p => { attaching.value = Math.max(0.01, p) }, undefined, { mediaId: props.media.id, ...attachTo.value })
+    notify.success(t(attachTo.value.add ? 'media.files.added' : 'media.fileAttached'))
+    emit('saved', m)
+  } catch (err) {
+    notify.error(err?.error || err?.message || t('media.fileAttachFailed'))
+  } finally {
+    attaching.value = 0
+  }
+}
+
+// weitere Dateien (GEDCOM: weitere FILE im OBJE) – Anzeige aus dem Datensatz, Titel und Art im Formular
+const extraFiles = computed(() => form.value.files.map(x => {
+  const f = (props.media.files ?? []).find(y => y.id === x.id) ?? {}
+  return { form: x, file: f, thumb: { ...f, id: props.media.id, file_id: f.id },
+           info: f.missing || f.url ? (f.url || f.file_ref || '') : [f.original_name, formatSize(f.file_size ?? 0),
+                 f.width && f.height ? `${f.width} × ${f.height} px` : null].filter(Boolean).join(' · ') }
+}))
+async function removeFile(i) {
+  const f = extraFiles.value[i]
+  if (!(await ask(t('media.files.removeConfirm', { title: f.form.title || f.file.original_name || f.file.file_ref || '' })))) return
+  form.value.files.splice(i, 1)
+}
+
 function formatSize(bytes) {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
-const fileInfo = computed(() => [
+const fileInfo = computed(() => kind.value === 'missing' || kind.value === 'url' ? props.media.original_name : [
   props.media.original_name,
   formatSize(props.media.file_size ?? 0),
   props.media.width && props.media.height ? `${props.media.width} × ${props.media.height} px` : null,
@@ -111,6 +175,18 @@ function openLink(l) {
       <iframe v-else-if="kind === 'pdf'" :src="fileUrl" :title="form.title || media.original_name" />
       <video v-else-if="kind === 'video'" :src="fileUrl" controls preload="metadata" />
       <audio v-else-if="kind === 'audio'" :src="fileUrl" controls preload="metadata" />
+      <div v-else-if="kind === 'missing'" class="media-preview-missing">
+        <MediaThumb :media="media" size="lg" />
+        <p><strong>{{ t('media.missingFile') }}</strong></p>
+        <p v-if="media.file_ref" class="muted media-file-ref">{{ media.file_ref }}</p>
+        <p class="field-hint">{{ t('media.missingFileHint') }}</p>
+        <Button v-if="canEdit" :label="attaching ? t('media.attaching', { n: Math.round(attaching * 100) }) : t('media.attachFile')" icon="pi pi-upload"
+          :loading="!!attaching" size="small" @click="pickFile({}, fileInput)" />
+      </div>
+      <div v-else-if="kind === 'url'" class="media-preview-missing">
+        <MediaThumb :media="media" size="lg" />
+        <a :href="media.url" target="_blank" rel="noopener noreferrer" class="media-file-ref">{{ media.url }}</a>
+      </div>
       <div v-else class="media-preview-icon"><MediaThumb :media="media" size="lg" /></div>
     </div>
 
@@ -118,11 +194,16 @@ function openLink(l) {
       <span class="muted">{{ fileInfo }}</span>
       <span class="media-file-actions">
         <BookmarkButton type="media" :id="media.id" />
+        <template v-if="kind !== 'missing' && kind !== 'url'">
         <Button as="a" :href="fileUrl" target="_blank" rel="noopener" icon="pi pi-external-link" :label="t('media.open')" text size="small"
           @click="onMediaLinkClick($event, media, lightboxOpts())" />
         <Button as="a" :href="mediaFileUrl(media.id, { download: true })" icon="pi pi-download" :label="t('media.download')" text size="small" />
+        </template>
       </span>
     </div>
+
+    <input v-if="canEdit" ref="fileInput" type="file" hidden @change="attachFile" />
+    <input v-if="canEdit" ref="extraInput" type="file" hidden @change="attachFile" />
 
     <form :class="{ 'read-only': !canEdit }" novalidate @submit.prevent="flush">
       <fieldset>
@@ -143,6 +224,55 @@ function openLink(l) {
           <label for="media-notes">{{ t('media.fields.notes') }}</label>
           <Textarea id="media-notes" v-model="form.notes" rows="3" auto-resize :placeholder="t('media.fields.notesPlaceholder')" fluid />
         </div>
+        <div class="form-group">
+          <label for="media-type">{{ t('media.fields.mediaType') }}</label>
+          <Select input-id="media-type" v-model="form.media_type" :options="mediaTypeOptions" option-label="label" option-value="value"
+            :placeholder="t('source.fields.mediaNone')" show-clear fluid />
+        </div>
+      </fieldset>
+
+      <fieldset v-if="form.files.length || canEdit">
+        <legend>{{ t('media.files.title') }}</legend>
+        <p v-if="!form.files.length" class="field-hint">{{ t('media.files.hint') }}</p>
+        <div v-for="(x, i) in extraFiles" :key="x.form.id" class="media-extra-file">
+          <a v-if="!x.file.missing" :href="x.file.url || mediaFileUrl(media.id, { file: x.file.id })" target="_blank" rel="noopener"
+            :title="t('media.open')"><MediaThumb :media="x.thumb" size="sm" /></a>
+          <MediaThumb v-else :media="x.thumb" size="sm" />
+          <div class="media-extra-fields">
+            <InputText v-model="x.form.title" :placeholder="x.file.original_name || t('media.fields.title')" :aria-label="t('media.fields.title')" size="small" fluid />
+            <Select v-model="x.form.media_type" :options="mediaTypeOptions" option-label="label" option-value="value"
+              :placeholder="t('source.fields.mediaNone')" :aria-label="t('media.fields.mediaType')" show-clear size="small" fluid />
+            <small class="muted media-file-ref">
+              <template v-if="x.file.missing">{{ t('media.missingFile') }} · </template>{{ x.info }}
+            </small>
+          </div>
+          <span v-if="canEdit" class="media-extra-actions">
+            <button v-if="x.file.missing" type="button" class="icon-btn" :title="t('media.attachFile')" :aria-label="t('media.attachFile')"
+              :disabled="!!attaching" @click="pickFile({ fileId: x.file.id }, extraInput)"><i class="pi pi-upload" /></button>
+            <a v-else-if="!x.file.url" class="icon-btn" :href="mediaFileUrl(media.id, { file: x.file.id, download: true })"
+              :title="t('media.download')" :aria-label="t('media.download')"><i class="pi pi-download" /></a>
+            <button type="button" class="icon-btn danger" :title="t('action.remove')" :aria-label="t('action.remove')"
+              @click="removeFile(i)"><i class="pi pi-times" /></button>
+          </span>
+        </div>
+        <Button v-if="canEdit" type="button" :label="attaching && attachTo.add ? t('media.attaching', { n: Math.round(attaching * 100) }) : t('media.files.add')"
+          icon="pi pi-plus" text size="small" :loading="!!attaching && !!attachTo.add" @click="pickFile({ add: true }, extraInput)" />
+      </fieldset>
+
+      <fieldset>
+        <legend>{{ t('media.sections.citations') }}</legend>
+        <div v-for="(cit, ci) in form.citations" :key="cit.id ?? 'n' + ci" class="sub-card">
+          <CitationFields :citation="cit" :id-prefix="`mc${ci}_`" no-media @remove="form.citations.splice(ci, 1)" />
+        </div>
+        <p v-if="!form.citations.length" class="field-hint">{{ t('media.citationsHint') }}</p>
+        <Button v-if="canEdit" type="button" :label="t('person.citations.add')" icon="pi pi-book" text size="small"
+          @click="form.citations.push(blankCitation())" />
+      </fieldset>
+
+      <fieldset>
+        <legend>{{ t('identifiers.title') }}</legend>
+        <IdentifierList :rows="form.identifiers" id-prefix="media_idn" />
+        <p v-if="!form.identifiers.length" class="field-hint">{{ t('identifiers.hint') }}</p>
       </fieldset>
 
       <fieldset>

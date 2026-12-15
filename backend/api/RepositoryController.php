@@ -6,15 +6,16 @@ declare(strict_types=1);
 class RepositoryController extends TreeScopedController
 {
     private const FIELDS = [
-        'name' => 300, 'address' => 65000, 'postal_code' => 20, 'city' => 120, 'country' => 120,
-        'phone' => 60, 'email' => 200, 'website' => 500, 'notes' => 65000,
+        'name' => 300, 'address' => 65000, 'postal_code' => 20, 'city' => 120, 'state' => 120, 'country' => 120,
+        'phone' => 60, 'email' => 200, 'fax' => 250, 'website' => 500, 'notes' => 65000,
     ];
 
     // GET /api/repositories  –  mit Anzahl der Quellen
     public function index(): void
     {
         $stmt = $this->db->prepare('
-            SELECT r.*, (SELECT COUNT(*) FROM sources s WHERE s.repository_id = r.id) AS source_count
+            SELECT r.*, (SELECT COUNT(*) FROM sources s WHERE s.repository_id = r.id
+                          OR EXISTS (SELECT 1 FROM source_repositories x WHERE x.source_id = s.id AND x.repository_id = r.id)) AS source_count
             FROM repositories r
             WHERE r.tree_id = ?
             ORDER BY r.name
@@ -29,32 +30,42 @@ class RepositoryController extends TreeScopedController
         $repo = $this->findOrFail($id);
         $stmt = $this->db->prepare('
             SELECT id, title, abbreviation, author, call_number, media_type
-            FROM sources WHERE repository_id = ? ORDER BY title
+            FROM sources WHERE repository_id = ?
+            UNION ALL
+            SELECT s.id, s.title, s.abbreviation, s.author, x.call_number, x.media_type
+            FROM source_repositories x JOIN sources s ON s.id = x.source_id WHERE x.repository_id = ?
+            ORDER BY title, id
         ');
-        $stmt->execute([$id]);
+        $stmt->execute([$id, $id]);
         $repo['sources'] = array_map(fn($s) => [...$s, 'id' => (int) $s['id']], $stmt->fetchAll());
+        $repo['identifiers'] = (new Identifiers($this->db))->fetch('repository', [$id])[$id] ?? [];
         $this->json($repo, $status);
     }
 
     public function store(): void
     {
-        $params = $this->params($this->body());
+        $data   = $this->body();
+        $params = $this->params($data);
         if ($params === null) return;
         $cols = array_keys($params);
         $this->db->prepare('INSERT INTO repositories (tree_id, ' . implode(', ', $cols) . ') VALUES (?, '
                          . implode(', ', array_fill(0, count($cols), '?')) . ')')
             ->execute([$this->treeId, ...array_values($params)]);
-        $this->show((int) $this->db->lastInsertId(), 201);
+        $id = (int) $this->db->lastInsertId();
+        if (array_key_exists('identifiers', $data)) (new Identifiers($this->db))->save('repository', $id, $data['identifiers']);
+        $this->show($id, 201);
     }
 
     public function update(int $id): void
     {
         $this->findOrFail($id);
-        $params = $this->params($this->body());
+        $data   = $this->body();
+        $params = $this->params($data);
         if ($params === null) return;
         $this->db->prepare('UPDATE repositories SET ' . implode(', ', array_map(fn($c) => "$c = ?", array_keys($params)))
                          . ' WHERE id = ?')
             ->execute([...array_values($params), $id]);
+        if (array_key_exists('identifiers', $data)) (new Identifiers($this->db))->save('repository', $id, $data['identifiers']);
         $this->show($id);
     }
 
@@ -88,7 +99,8 @@ class RepositoryController extends TreeScopedController
         }
         $this->db->beginTransaction();
         try {
-            foreach ([['sources', 'repository_id'], ...Modules::references('repositories')] as [$table, $col]) {
+            (new Identifiers($this->db))->move('repository', $id, $target);
+            foreach ([['sources', 'repository_id'], ['source_repositories', 'repository_id'], ...Modules::references('repositories')] as [$table, $col]) {
                 $this->db->prepare("UPDATE $table SET $col = ? WHERE $col = ?")->execute([$target, $id]);
             }
             $this->db->prepare('UPDATE repositories SET ' . implode(', ', array_map(fn($c) => "$c = ?", array_keys($set)))

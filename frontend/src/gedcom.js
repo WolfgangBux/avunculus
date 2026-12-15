@@ -29,17 +29,23 @@ function isDateValue(s) {
 /** Uppercase + collapse whitespace. */
 export function normalizeGedcomDate(raw) {
   if (!raw?.trim()) return ''
-  return raw.trim().toUpperCase().replace(/\s+/g, ' ')
+  // Freitext in Klammern („INT 1794 (3. Brumaire III)“) bleibt, wie er ist
+  const m  = raw.trim().match(/^([^(]*)(\(.*\))?(.*)$/s)
+  const up = x => (x ?? '').toUpperCase().replace(/\s+/g, ' ')
+  return (up(m[1]) + (m[2] ?? '') + up(m[3])).trim()
 }
 
 /** Returns true if the string is a valid (or empty) GEDCOM date. */
 export function isValidGedcomDate(raw) {
   if (!raw?.trim()) return true
-  const s = normalizeGedcomDate(raw)
+  // Kalender-Kennung (@#DJULIAN@ …) vor einem Datum gehört dazu
+  const s = normalizeGedcomDate(raw).replace(/@#D[A-Z ]+@\s*/g, '').trim()
+  if (/^\(.+\)$/s.test(s)) return true   // nur Freitext (DATE_PHRASE)
 
   if (isDateValue(s)) return true
 
   let m
+  if ((m = s.match(/^INT (.+?) \(.+\)$/s)))           return isDateValue(m[1])   // gedeutetes Datum mit Wortlaut
   if ((m = s.match(/^(?:ABT|EST|CAL) (.+)$/)))           return isDateValue(m[1])
   if ((m = s.match(/^(?:BEF|AFT) (.+)$/)))               return isDateValue(m[1])
   if ((m = s.match(/^BET (.+?) AND (.+)$/)))              return isDateValue(m[1]) && isDateValue(m[2])

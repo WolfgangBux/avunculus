@@ -40,7 +40,7 @@ final class PersonQuery
                     SELECT e.person_id, e.event_type, e.event_date, e.place_id,
                            ROW_NUMBER() OVER (PARTITION BY e.person_id, e.event_type ORDER BY e.sort_order, e.id) AS rn
                     FROM person_events e JOIN persons p ON p.id = e.person_id
-                    WHERE p.tree_id = ? $in AND e.event_type IN ('BIRT', 'DEAT')
+                    WHERE p.tree_id = ? $in AND e.event_type IN ('BIRT', 'DEAT')" . Privacy::eventSql() . "
                 ) y WHERE rn = 1
             )
             SELECT p.id, p.sex, p.restriction,
@@ -55,7 +55,8 @@ final class PersonQuery
                    b.event_date AS birth_date, bp.full_name AS birth_place,
                    d.event_date AS death_date, dp.full_name AS death_place,
                    (SELECT CONCAT_WS(',', pm.media_id, pm.crop_left, pm.crop_top, pm.crop_width, pm.crop_height)
-                    FROM person_media pm WHERE pm.person_id = p.id AND pm.is_primary = 1 LIMIT 1) AS photo
+                    FROM person_media pm JOIN media pmm ON pmm.id = pm.media_id AND pmm.file_name IS NOT NULL
+                    WHERE pm.person_id = p.id AND pm.is_primary = 1 LIMIT 1) AS photo
             FROM persons p
             LEFT JOIN fn      ON fn.person_id = p.id
             LEFT JOIN ev b    ON b.person_id = p.id AND b.event_type = 'BIRT'
@@ -207,10 +208,11 @@ final class PersonQuery
             // (als abgeleitete Tabelle: so wird die Liste einmal berechnet – mit OR zweier IN prüft MariaDB je Person neu)
             $where .= " AND p.id IN (SELECT x.person_id FROM (
                               SELECT e.person_id FROM person_events e
-                               WHERE e.place_id IN (SELECT pl.id FROM places pl WHERE $match)
+                               WHERE e.place_id IN (SELECT pl.id FROM places pl WHERE $match)" . Privacy::eventSql() . "
                               UNION
                               SELECT fm.person_id FROM family_members fm JOIN family_events fe ON fe.family_id = fm.family_id
-                               WHERE fm.role IN ('HUSB', 'WIFE') AND fe.place_id IN (SELECT pl.id FROM places pl WHERE $match)
+                               WHERE fm.role IN ('HUSB', 'WIFE') AND fe.place_id IN (SELECT pl.id FROM places pl WHERE $match)"
+                               . Privacy::eventSql('fe') . Privacy::familySql('fe.family_id') . "
                           ) x)";
             array_push($params, ...$likes, ...$likes);
         }
@@ -221,7 +223,7 @@ final class PersonQuery
             $like = '%' . addcslashes($tok, '%_\\') . '%';
             if (preg_match('/^\d{3,4}$/', $tok)) {
                 $where .= " AND EXISTS (SELECT 1 FROM person_events e WHERE e.person_id = p.id
-                                        AND e.event_type IN ('BIRT', 'BAPM', 'DEAT') AND e.event_date LIKE ?)";
+                                        AND e.event_type IN ('BIRT', 'BAPM', 'DEAT') AND e.event_date LIKE ?" . Privacy::eventSql() . ")";
                 $params[] = $like;
             } elseif (count($nameTerms) === 1) {
                 $where .= " AND EXISTS (SELECT 1 FROM person_names n WHERE n.person_id = p.id AND $fullName LIKE ?)";
@@ -233,10 +235,11 @@ final class PersonQuery
                                   SELECT n.person_id FROM person_names n WHERE $fullName LIKE ?
                                   UNION
                                   SELECT e.person_id FROM person_events e
-                                   WHERE e.place_id IN (SELECT pl.id FROM places pl WHERE pl.full_name LIKE ?)
+                                   WHERE e.place_id IN (SELECT pl.id FROM places pl WHERE pl.full_name LIKE ?)" . Privacy::eventSql() . "
                                   UNION
                                   SELECT fm.person_id FROM family_members fm JOIN family_events fe ON fe.family_id = fm.family_id
-                                   WHERE fm.role IN ('HUSB', 'WIFE') AND fe.place_id IN (SELECT pl.id FROM places pl WHERE pl.full_name LIKE ?)
+                                   WHERE fm.role IN ('HUSB', 'WIFE') AND fe.place_id IN (SELECT pl.id FROM places pl WHERE pl.full_name LIKE ?)"
+                                   . Privacy::eventSql('fe') . Privacy::familySql('fe.family_id') . "
                               ) x)";
                 array_push($params, $like, $like, $like);
             }

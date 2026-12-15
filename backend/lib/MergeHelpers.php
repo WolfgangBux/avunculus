@@ -76,7 +76,7 @@ trait MergeHelpers
     {
         $load = $this->db->prepare("SELECT * FROM $table WHERE $col = ? ORDER BY sort_order, id");
         $load->execute([$to]);
-        $sig   = fn(array $r) => implode('|', array_map(fn($f) => trim((string) ($r[$f] ?? '')), ['source_id', 'page', 'url', 'transcription']));
+        $sig   = fn(array $r) => implode('|', array_map(fn($f) => trim((string) ($r[$f] ?? '')), ['source_id', 'page', 'url', 'transcription', 'entry_date', 'cited_event', 'cited_role', 'notes']));
         $have  = array_flip(array_map($sig, $load->fetchAll()));
         $order = count($have);
         $load->execute([$from]);

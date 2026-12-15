@@ -107,6 +107,18 @@ final class PlaceIndex
         return $parent;
     }
 
+    /**
+     * Ort $name direkt unter $parentId (null = oberste Ebene); fehlt er, wird er angelegt. Kommas im Namen werden
+     * zu Leerzeichen (sie trennen die Ebenen). null bei leerem Namen oder unbekanntem Oberort.
+     */
+    public function child(?int $parentId, string $name): ?int
+    {
+        $this->load();
+        $name = mb_substr(trim((string) preg_replace('/\s*,\s*/u', ' ', $name)), 0, 200);
+        if ($name === '' || ($parentId !== null && !isset($this->nodes[$parentId]))) return null;
+        return $this->index[self::key($parentId, $name)] ?? $this->insert($parentId, $name);
+    }
+
     /** place_id aus einer Eingabe: gültige Orts-ID, sonst die Ortsangabe als Text (wird angelegt) */
     public function fromInput(mixed $placeId, ?string $text): ?int
     {
@@ -162,6 +174,8 @@ final class PlaceIndex
         $rows = $this->db->query('SELECT place_id FROM person_events WHERE place_id IS NOT NULL
                                   UNION SELECT place_id FROM family_events WHERE place_id IS NOT NULL')->fetchAll(PDO::FETCH_COLUMN);
         $rows = [...$rows, ...(new Parishes($this->db))->usedAsParish()];   // Pfarreien gelten als benutzt
+        // ebenso Orte, denen ein anderer Ort (zeitweise) angehört
+        $rows = [...$rows, ...$this->db->query('SELECT DISTINCT parent_id FROM place_jurisdictions')->fetchAll(PDO::FETCH_COLUMN)];
         foreach ($rows as $id) {
             for ($p = (int) $id; $p !== null && isset($this->nodes[$p]) && !isset($used[$p]); $p = $this->nodes[$p]['parent_id']) $used[$p] = true;
         }
@@ -253,6 +267,9 @@ final class PlaceIndex
         if ((new Parishes($this->db))->references($id)) {
             throw new PlaceConflict('Der Ort ist als Pfarrei eingetragen (bei Orten oder Quellen, ggf. in einem anderen Stammbaum).');
         }
+        $stmt = $this->db->prepare('SELECT 1 FROM place_jurisdictions WHERE parent_id = ? AND place_id <> ? LIMIT 1');
+        $stmt->execute([$id, $id]);
+        if ($stmt->fetch()) throw new PlaceConflict('Andere Orte gehören (zeitweise) zu diesem Ort – siehe ihre Zugehörigkeiten.');
         $this->db->prepare('DELETE FROM places WHERE id = ?')->execute([$id]);
         unset($this->index[self::key($this->nodes[$id]['parent_id'], $this->nodes[$id]['name'])], $this->nodes[$id]);
     }
@@ -306,9 +323,25 @@ final class PlaceIndex
         (new Parishes($this->db))->merge($src, $dst);
 
         // Angaben ergänzen; Namen übernehmen, der alte Name wird anderer Name des Ziels
+        // Ortsart: hat das Ziel eine andere, wird die des alten Orts eine weitere Ortsart (samt Zeitraum und Quellen)
+        $stmt = $this->db->prepare('SELECT place_type, type_date FROM places WHERE id = ?');
+        $stmt->execute([$src]);
+        $srcType = $stmt->fetch();
+        $stmt->execute([$dst]);
+        $dstType = $stmt->fetch();
+        if ($srcType && $dstType && trim((string) $srcType['place_type']) !== '' && trim((string) $dstType['place_type']) !== ''
+            && mb_strtolower(trim($srcType['place_type'])) !== mb_strtolower(trim($dstType['place_type']))) {
+            $this->db->prepare("INSERT INTO place_facts (place_id, fact, value, date_period, sort_order) VALUES (?, 'TYPE', ?, ?, 0)")
+                     ->execute([$src, $srcType['place_type'], $srcType['type_date']]);
+            $this->db->prepare("UPDATE place_citations SET part = 'FACT', fact_id = ? WHERE place_id = ? AND part = 'TYPE'")
+                     ->execute([(int) $this->db->lastInsertId(), $src]);
+        }
         $this->db->prepare('
             UPDATE places d JOIN places s ON s.id = ?
-            SET d.place_type = COALESCE(d.place_type, s.place_type), d.latitude = COALESCE(d.latitude, s.latitude),
+            SET d.type_date = IF(d.place_type IS NULL, s.type_date, d.type_date), d.religion = COALESCE(d.religion, s.religion),
+                d.name_language = COALESCE(d.name_language, IF(s.name = d.name, s.name_language, NULL)),
+                d.name_date = COALESCE(d.name_date, IF(s.name = d.name, s.name_date, NULL)),
+                d.place_type = COALESCE(d.place_type, s.place_type), d.latitude = COALESCE(d.latitude, s.latitude),
                 d.longitude = COALESCE(d.longitude, s.longitude), d.gov_id = COALESCE(d.gov_id, s.gov_id),
                 d.wikidata_id = COALESCE(d.wikidata_id, s.wikidata_id),
                 d.notes = CASE WHEN s.notes IS NULL OR s.notes = d.notes THEN d.notes WHEN d.notes IS NULL THEN s.notes
@@ -322,11 +355,26 @@ final class PlaceIndex
         foreach ($stmt->fetchAll(PDO::FETCH_NUM) as [$lower, $nid]) $known[$lower] ??= (int) $nid;
         $known[mb_strtolower($this->nodes[$dst]['name'])] ??= 0;
         $order = count($known);
-        // der Hauptname des alten Orts wird anderer Name des Ziels
-        if (!isset($known[mb_strtolower($this->nodes[$src]['name'])])) {
-            $this->db->prepare('INSERT INTO place_names (place_id, name, sort_order) VALUES (?, ?, ?)')
-                     ->execute([$dst, $this->nodes[$src]['name'], min($order++, 255)]);
-            $known[mb_strtolower($this->nodes[$src]['name'])] = (int) $this->db->lastInsertId();
+        // der Hauptname des alten Orts wird anderer Name des Ziels – mit Sprache, Gültigkeit, Abkürzungen und Quellen
+        $stmt = $this->db->prepare('SELECT name_language, name_date FROM places WHERE id = ?');
+        $stmt->execute([$src]);
+        $srcName = $stmt->fetch() ?: ['name_language' => null, 'name_date' => null];
+        $srcLower = mb_strtolower($this->nodes[$src]['name']);
+        if (!isset($known[$srcLower])) {
+            $this->db->prepare('INSERT INTO place_names (place_id, name, language, date_period, sort_order) VALUES (?, ?, ?, ?, ?)')
+                     ->execute([$dst, $this->nodes[$src]['name'], $srcName['name_language'], $srcName['name_date'], min($order++, 255)]);
+            $known[$srcLower] = (int) $this->db->lastInsertId();
+        }
+        if ($known[$srcLower] > 0) {
+            $nameId = $known[$srcLower];
+            $this->db->prepare("UPDATE place_facts SET place_name_id = ? WHERE place_id = ? AND fact = 'ABBR' AND place_name_id IS NULL")
+                     ->execute([$nameId, $src]);
+            $this->db->prepare("INSERT INTO place_name_citations (place_name_id, tree_id, source_id, page, transcription, entry_date,
+                                    cited_event, cited_role, notes, url, quality, sort_order)
+                                SELECT ?, tree_id, source_id, page, transcription, entry_date, cited_event, cited_role, notes, url, quality,
+                                       LEAST(255, sort_order + 100)
+                                FROM place_citations WHERE place_id = ? AND part = 'NAME'")->execute([$nameId, $src]);
+            $this->db->prepare("DELETE FROM place_citations WHERE place_id = ? AND part = 'NAME'")->execute([$src]);
         }
         // andere Namen samt Quellenangaben umziehen; gibt es den Namen beim Ziel schon, wandern nur die Quellenangaben
         $stmt = $this->db->prepare('SELECT id, name FROM place_names WHERE place_id = ? ORDER BY sort_order, id');
@@ -341,18 +389,40 @@ final class PlaceIndex
                 $max->execute([$hit]);
                 $this->db->prepare('UPDATE place_name_citations SET place_name_id = ?, sort_order = LEAST(255, sort_order + ?) WHERE place_name_id = ?')
                          ->execute([$hit, (int) $max->fetchColumn(), $n['id']]);
+                $this->db->prepare('UPDATE place_facts SET place_name_id = ? WHERE place_name_id = ?')->execute([$hit, $n['id']]);
                 $this->db->prepare('DELETE FROM place_names WHERE id = ?')->execute([$n['id']]);
                 continue;
             }
             // gleich dem Hauptnamen des Ziels: nur behalten, wenn Quellenangaben daran hängen
             $hasCits->execute([$n['id']]);
             if ($hit === 0 && !(int) $hasCits->fetchColumn()) {
+                $this->db->prepare('UPDATE place_facts SET place_name_id = NULL WHERE place_name_id = ?')->execute([$n['id']]);
                 $this->db->prepare('DELETE FROM place_names WHERE id = ?')->execute([$n['id']]);
                 continue;
             }
             $this->db->prepare('UPDATE place_names SET place_id = ?, sort_order = ? WHERE id = ?')->execute([$dst, min($order++, 255), $n['id']]);
             $known[$lower] = (int) $n['id'];
         }
+
+        // weitere Angaben, Quellenangaben und Zugehörigkeiten umziehen; Verweise auf den alten Ort gelten dem Ziel
+        foreach (['place_facts', 'place_jurisdictions'] as $table) {   // hinter die des Ziels
+            $max = $this->db->prepare("SELECT COALESCE(MAX(sort_order) + 1, 0) FROM $table WHERE place_id = ?");
+            $max->execute([$dst]);
+            $this->db->prepare("UPDATE $table SET sort_order = LEAST(255, sort_order + ?) WHERE place_id = ?")->execute([(int) $max->fetchColumn(), $src]);
+        }
+        foreach (['place_facts', 'place_citations', 'place_jurisdictions'] as $table) {
+            $this->db->prepare("UPDATE $table SET place_id = ? WHERE place_id = ?")->execute([$dst, $src]);
+        }
+        $this->db->prepare('UPDATE place_jurisdictions SET parent_id = ? WHERE parent_id = ?')->execute([$dst, $src]);
+        $this->db->exec('DELETE FROM place_jurisdictions WHERE place_id = parent_id');
+        // doppelte Angaben ohne eigene Quellenangaben entfallen
+        $this->db->exec('DELETE a FROM place_jurisdictions a JOIN place_jurisdictions b
+                         ON b.place_id = a.place_id AND b.parent_id = a.parent_id AND b.kind = a.kind AND b.date_period <=> a.date_period AND b.id < a.id
+                         WHERE NOT EXISTS (SELECT 1 FROM place_citations c WHERE c.jurisdiction_id = a.id)');
+        $this->db->exec('DELETE a FROM place_facts a JOIN place_facts b
+                         ON b.place_id = a.place_id AND b.place_name_id <=> a.place_name_id AND b.fact = a.fact AND b.value <=> a.value
+                            AND b.kind <=> a.kind AND b.date_period <=> a.date_period AND b.id < a.id
+                         WHERE a.notes IS NULL AND NOT EXISTS (SELECT 1 FROM place_citations c WHERE c.fact_id = a.id)');
 
         // Unterorte umhängen bzw. mit gleichnamigen zusammenführen
         foreach ($this->nodes as $child) {

@@ -10,10 +10,10 @@ import LastChange from './LastChange.vue'
 import SaveStatus from './SaveStatus.vue'
 import PlacePicker from './PlacePicker.vue'
 import PlaceAreaMap from './PlaceAreaMap.vue'
-import CitationFields from './CitationFields.vue'
+import PlaceCitationList from './PlaceCitationList.vue'
 import WikidataSearchDialog from './WikidataSearchDialog.vue'
 import { fetchPlaceEvents, updatePlace, createPlace, mergePlace, deletePlace, fetchWikidataPlace, isParishType, placesByWikidata,
-         applyWikidataMatches } from '../api/places.js'
+         applyWikidataMatches, placeCitationIn, placeCitationOut, filledPlaceCitation } from '../api/places.js'
 import { searchSources, sourceLabel } from '../api/sources.js'
 import { useNotify, useAsk } from '../composables/feedback.js'
 import { useRecordAutosave } from '../composables/autosave.js'
@@ -30,15 +30,20 @@ const emit  = defineEmits(['saved', 'select', 'created', 'merged', 'deleted', 'n
 const notify = useNotify()
 const ask    = useAsk()
 
-const FIELDS = ['name', 'place_type', 'latitude', 'longitude', 'gov_id', 'wikidata_id', 'notes']
+const FIELDS = ['name', 'name_language', 'name_date', 'place_type', 'type_date', 'religion', 'latitude', 'longitude', 'gov_id',
+                'wikidata_id', 'notes']
+const FACTS  = ['TYPE', 'POST', 'DMGD', 'AIDN', 'ABBR', 'EVEN']   // place_facts.fact
+const KINDS  = ['POLI', 'RELI', 'GEOG', 'CULT']                   // place_jurisdictions.kind
 const TYPES  = ['Staat', 'Land', 'Bundesland', 'Provinz', 'Regierungsbezirk', 'Bezirk', 'Landkreis', 'Amt',
                 'Gemeinde', 'Stadt', 'Markt', 'Ort', 'Dorf', 'Weiler', 'Einöde', 'Ortsteil',
                 'Erzbistum', 'Bistum', 'Diözese', 'Dekanat', 'Landeskirche', 'Kirchenkreis',
                 'Pfarrei', 'katholische Pfarrei', 'evangelische Pfarrei', 'Kirchengemeinde', 'Expositur',
                 'Kultusgemeinde', 'Kirche', 'Synagoge', 'Friedhof']
 
-// Formular: FIELDS, names (andere Namen), parent_id und parent_name (Oberort, Name nur zur Anzeige)
-const form     = ref({ ...Object.fromEntries(FIELDS.map(k => [k, ''])), names: [], parishes: [], parent_id: null, parent_name: '' })
+// Formular: FIELDS, names (andere Namen), parent_id und parent_name (Oberort, Name nur zur Anzeige), Quellen zum Ort,
+// weitere Angaben (facts) und Zugehörigkeiten (jurisdictions)
+const form     = ref({ ...Object.fromEntries(FIELDS.map(k => [k, ''])), names: [], parishes: [], parent_id: null, parent_name: '',
+                       citations: [], facts: [], jurisdictions: [] })
 const errors   = ref({})
 const fetching = ref(false)
 
@@ -47,8 +52,12 @@ function fill(p) {
   // „48.728300“ → „48.7283“
   for (const k of ['latitude', 'longitude']) if (f[k] !== '') f[k] = String(Number(f[k]))
   f.names = (p.names ?? []).map(n => ({ id: n.id ?? null, name: n.name, language: n.language ?? '', date_period: n.date_period ?? '',
-    citations: (n.citations ?? []).map(c => ({ id: c.id ?? null, source_id: c.source_id, source_label: c.source_abbreviation || c.source_title || '',
-      page: c.page ?? '', url: c.url ?? '', transcription: c.transcription ?? '', quality: c.quality ?? null, media: [] })) }))
+    variant: n.variant ?? null, method: n.method ?? '', citations: (n.citations ?? []).map(placeCitationIn) }))
+  f.citations = (p.citations ?? []).map(placeCitationIn)
+  f.facts = (p.facts ?? []).map(x => ({ id: x.id, fact: x.fact, place_name_id: x.place_name_id ?? null, value: x.value ?? '',
+    kind: x.kind ?? '', date_period: x.date_period ?? '', notes: x.notes ?? '', citations: (x.citations ?? []).map(placeCitationIn) }))
+  f.jurisdictions = (p.jurisdictions ?? []).map(j => ({ id: j.id, parent_id: j.parent_id, parent_name: j.parent_name ?? '', kind: j.kind,
+    date_period: j.date_period ?? '', citations: (j.citations ?? []).map(placeCitationIn) }))
   f.parishes = (p.parishes ?? []).map(r => ({ parish_id: r.parish_id, parish_name: r.parish_name ?? '',
     year_from: r.year_from ?? '', year_to: r.year_to ?? '' }))
   const parent  = p.path?.length > 1 ? p.path[p.path.length - 2] : null
@@ -57,6 +66,9 @@ function fill(p) {
   form.value = f
   errors.value = {}
   if (wdUnitsFor !== p.id) wdUnits.value = []
+  factOpen.value = {}
+  jurOpen.value  = {}
+  citsOpen.value = !!f.citations.length
   newChild.value = ''
   mergeId.value = null
   mergeName.value = ''
@@ -154,7 +166,7 @@ async function applyWikidata(qid) {
       if (key === mainKey) continue
       const have = f.names.find(n => n.name.trim().toLowerCase() === key)
       if (!have) {
-        f.names.push({ id: null, name: l.name, language: l.langs.join(', ').slice(0, 40), date_period: '', citations: [cite(l.langs)] })
+        f.names.push({ id: null, name: l.name, language: l.langs.join(', ').slice(0, 40), date_period: '', variant: null, method: '', citations: [cite(l.langs)] })
         added++
       } else if (!(have.citations ?? []).some(c => c.url === url)) {
         (have.citations ??= []).push(cite(l.langs))
@@ -233,19 +245,16 @@ async function createUnit(u) {
 // ── Alternative Namen ─────────────────────────────────────
 const namesEl = ref(null)
 function addName() {
-  form.value.names.push({ id: null, name: '', language: '', date_period: '', citations: [] })
+  form.value.names.push({ id: null, name: '', language: '', date_period: '', variant: null, method: '', citations: [] })
   focusLast(namesEl, ':scope > .place-name-row')
 }
 const removeName = i => form.value.names.splice(i, 1)
+// Art eines anderen Namens: Name des Orts oder Umschrift/Übersetzung der ganzen Ortsangabe (GEDCOM PLAC.ROMN/FONE/TRAN)
+const variantOptions = computed(() => [null, 'ROMN', 'FONE', 'TRAN'].map(v => ({ value: v, label: t('place.names.variants.' + (v ?? 'NAME')) })))
+const isScript = n => n.variant === 'ROMN' || n.variant === 'FONE'
 // Quellenangaben zu einer Schreibweise: aufgeklappt je Name (Index), neue Angabe
 const citOpen    = ref({})
-const blankCit   = () => ({ id: null, source_id: null, source_label: '', page: '', url: '', transcription: '', quality: null, media: [] })
-function addNameCitation(n, i) {
-  n.citations.push(blankCit())
-  citOpen.value = { ...citOpen.value, [i]: true }
-  focusLast(() => namesEl.value?.querySelectorAll(':scope > .place-name-row')[i], '.sub-card')
-}
-const filledCit  = c => !!(c.source_id || c.page?.trim() || c.transcription?.trim() || c.url?.trim())
+const filledCit  = filledPlaceCitation
 
 // ── Pfarrei ───────────────────────────────────────────────
 // Zeilen ohne gewählte Pfarrei speichert der Server nicht; leere Jahre = unbegrenzt
@@ -253,6 +262,33 @@ const addParish    = () => form.value.parishes.push({ parish_id: null, parish_na
 const removeParish = i => form.value.parishes.splice(i, 1)
 const yearsLabel   = r => (r.year_from || r.year_to) ? t('place.parish.years', { from: r.year_from ?? '', to: r.year_to ?? '' }) : ''
 const isParish     = computed(() => isParishType(props.place.place_type) || props.place.parish_members?.length || props.place.parish_sources?.length)
+
+// ── Zugehörigkeiten (GEDCOM-L _LOC._LOC): weitere oder frühere übergeordnete Orte mit Art und Zeitraum ──
+const juriesEl   = ref(null)
+const jurOpen    = ref({})
+const kindOptions = computed(() => KINDS.map(k => ({ value: k, label: t('place.juris.kinds.' + k) })))
+function addJuris() {
+  form.value.jurisdictions.push({ id: null, parent_id: null, parent_name: '', kind: 'POLI', date_period: '', citations: [] })
+  focusLast(juriesEl, ':scope > .place-juris-row')
+}
+const removeJuris = i => form.value.jurisdictions.splice(i, 1)
+const validJuris  = j => j.parent_id && j.parent_id !== props.place.id
+
+// ── Weitere Angaben: frühere Ortsart, Postleitzahl, Kennzahlen, amtliche Kennungen, Abkürzungen, Ereignisse ──
+const factsEl    = ref(null)
+const factOpen   = ref({})
+const factOptions = computed(() => FACTS.map(k => ({ value: k, label: t('place.facts.facts.' + k) })))
+const nameOptions = computed(() => [{ value: null, label: t('place.facts.mainName') },
+  ...form.value.names.filter(n => n.id && !n.variant && n.name.trim()).map(n => ({ value: n.id, label: n.name }))])
+function addFact() {
+  form.value.facts.push({ id: null, fact: 'POST', place_name_id: null, value: '', kind: '', date_period: '', notes: '', citations: [] })
+  focusLast(factsEl, ':scope > .place-fact-row')
+}
+const removeFact = i => form.value.facts.splice(i, 1)
+const filledFact = x => !!(x.value?.trim() || x.kind?.trim() || x.notes?.trim())
+
+// Quellen zum Ort, seinem Namen und seiner Art
+const citsOpen = ref(false)
 
 // ── Automatisch speichern ─────────────────────────────────
 /** Fehler wie der Server sie meldet: { feld: 'invalid' | 'missing' | 'required' } */
@@ -299,7 +335,8 @@ async function merge() {
   }
 }
 
-const deletable = computed(() => !props.place.event_total && !props.place.other_total && !props.place.children.length && !props.place.parish_refs)
+const deletable = computed(() => !props.place.event_total && !props.place.other_total && !props.place.children.length && !props.place.parish_refs
+                                  && !props.place.jurisdiction_members?.length)
 async function remove() {
   if (!(await ask(t('place.deleteConfirm', { name: props.place.full_name })))) return
   discard()
@@ -378,23 +415,38 @@ const { status, flush, discard } = useRecordAutosave({
     parent_id:   f.parent_id,
     parishes:    f.parishes.filter(r => r.parish_id).map(r => ({ parish_id: r.parish_id, year_from: r.year_from, year_to: r.year_to })),
     names:       f.names.map(n => ({ id: n.id ?? null, name: n.name, language: n.language, date_period: n.date_period,
-      citations: (n.citations ?? []).filter(filledCit).map(c => ({ id: c.id ?? null, source_id: c.source_id || null, page: c.page,
-        url: c.url, transcription: c.transcription, quality: c.quality ?? null })) })),
+      variant: n.variant ?? null, method: n.method ?? '', citations: (n.citations ?? []).filter(filledCit).map(placeCitationOut) })),
+    citations:   f.citations.filter(filledCit).map(placeCitationOut),
+    facts:       f.facts.filter(filledFact).map(x => ({ id: x.id ?? null, fact: x.fact, place_name_id: x.fact === 'ABBR' ? x.place_name_id : null,
+      value: x.value, kind: x.kind, date_period: x.date_period, notes: x.notes, citations: x.citations.filter(filledCit).map(placeCitationOut) })),
+    jurisdictions: f.jurisdictions.filter(validJuris).map(j => ({ id: j.id ?? null, parent_id: j.parent_id, kind: j.kind,
+      date_period: j.date_period, citations: j.citations.filter(filledCit).map(placeCitationOut) })),
   }),
-  // neue Namen und Quellenangaben bekommen ihre IDs aus der Antwort – sonst legte das nächste Speichern sie neu an
-  // (und Quellenangaben an einem neu angelegten Namen gingen verloren)
-  before: f => f.names.filter(n => n.name.trim()).map(n => ({ row: n, cits: (n.citations ?? []).filter(filledCit) })),
-  adopt(rows, data, place) {
-    const saved = place?.names ?? []
-    const sent  = data.names.filter(n => n.name.trim())
-    if (rows.length !== saved.length) return false
-    rows.forEach((r, i) => {
-      r.row.id = sent[i].id = saved[i].id
-      const sc = saved[i].citations ?? []
-      if (r.cits.length !== sc.length) return
-      r.cits.forEach((c, j) => { c.id = sent[i].citations[j].id = sc[j].id })
-    })
-    return true
+  // neue Zeilen und Quellenangaben bekommen ihre IDs aus der Antwort – sonst legte das nächste Speichern sie neu an
+  // (und Quellenangaben an einer neu angelegten Zeile gingen verloren)
+  before: f => {
+    const rows = list => list.map(x => ({ row: x, cits: (x.citations ?? []).filter(filledCit) }))
+    return { names: rows(f.names.filter(n => n.name.trim())), facts: rows(f.facts.filter(filledFact)),
+             juris: rows(f.jurisdictions.filter(validJuris)), cits: f.citations.filter(filledCit) }
+  },
+  adopt(ctx, data, place) {
+    const pair = (rows, sent, saved) => {
+      if (rows.length !== saved.length) return false
+      rows.forEach((r, i) => {
+        r.row.id = sent[i].id = saved[i].id
+        const sc = saved[i].citations ?? []
+        if (r.cits.length !== sc.length) return
+        r.cits.forEach((c, j) => { c.id = sent[i].citations[j].id = sc[j].id })
+      })
+      return true
+    }
+    const names = pair(ctx.names, data.names.filter(n => n.name.trim()), place?.names ?? [])
+    const facts = pair(ctx.facts, data.facts, place?.facts ?? [])
+    const juris = pair(ctx.juris, data.jurisdictions, place?.jurisdictions ?? [])
+    const saved = place?.citations ?? []
+    const cits  = ctx.cits.length === saved.length
+    if (cits) ctx.cits.forEach((c, j) => { c.id = data.citations[j].id = saved[j].id })
+    return names && facts && juris && cits
   },
   validate(f, { current }) {
     const e = checkPlace(f)
@@ -457,6 +509,23 @@ const { status, flush, discard } = useRecordAutosave({
           <InputText id="place_lon" v-model.trim="form.longitude" inputmode="decimal" placeholder="13.6011"
             :title="t('place.coordHint')" :invalid="!!errors.longitude" fluid @paste="onCoordPaste" />
           <small v-if="errors.longitude" class="error-msg">{{ errorText('longitude') }}</small>
+        </div>
+
+        <div class="form-group">
+          <label for="place_name_lang">{{ t('place.fields.nameLanguage') }}</label>
+          <InputText id="place_name_lang" v-model.trim="form.name_language" maxlength="40" :placeholder="t('place.fields.nameLanguagePlaceholder')" fluid />
+        </div>
+        <div class="form-group">
+          <label for="place_name_date">{{ t('place.fields.nameDate') }}</label>
+          <InputText id="place_name_date" v-model.trim="form.name_date" maxlength="100" :placeholder="t('place.fields.periodPlaceholder')" fluid />
+        </div>
+        <div class="form-group">
+          <label for="place_type_date">{{ t('place.fields.typeDate') }}</label>
+          <InputText id="place_type_date" v-model.trim="form.type_date" maxlength="100" :placeholder="t('place.fields.periodPlaceholder')" fluid />
+        </div>
+        <div class="form-group">
+          <label for="place_religion">{{ t('place.fields.religion') }}</label>
+          <InputText id="place_religion" v-model.trim="form.religion" maxlength="120" :placeholder="t('place.fields.religionPlaceholder')" fluid />
         </div>
 
         <div class="form-group span-half">
@@ -529,6 +598,28 @@ const { status, flush, discard } = useRecordAutosave({
         <small v-if="canEdit" class="field-hint">{{ t(isParish ? 'place.parish.upperHint' : 'place.parish.hint') }}</small>
       </fieldset>
 
+      <fieldset ref="juriesEl" class="place-compact">
+        <legend>
+          {{ t('place.juris.title') }}
+          <Button v-if="canEdit" type="button" :label="t('place.juris.add')" icon="pi pi-plus" size="small" text class="legend-btn" @click="addJuris" />
+        </legend>
+        <div v-for="(j, i) in form.jurisdictions" :key="i" class="place-juris-row">
+          <PlacePicker v-model:place-id="j.parent_id" v-model:place-name="j.parent_name" :allow-new="false" size="small"
+            :exclude-ids="[place.id]" :placeholder="t('place.juris.placeholder')" />
+          <Select v-model="j.kind" :options="kindOptions" option-label="label" option-value="value" size="small" :aria-label="t('place.juris.kind')" />
+          <InputText v-model.trim="j.date_period" size="small" :placeholder="t('place.juris.period')" :aria-label="t('place.juris.period')" />
+          <button type="button" :class="['place-name-cits', { active: j.citations.length }]" :aria-expanded="!!jurOpen[i]"
+            :title="t('place.juris.citationsHint')" @click="jurOpen = { ...jurOpen, [i]: !jurOpen[i] }">
+            <i class="pi pi-book" /> {{ j.citations.length || '' }}
+          </button>
+          <button v-if="canEdit" type="button" class="icon-btn danger" :title="t('action.delete')" :aria-label="t('action.delete')"
+            @click="removeJuris(i)"><i class="pi pi-trash" /></button>
+          <PlaceCitationList v-if="jurOpen[i]" v-model="j.citations" :id-prefix="`pj${i}_`" />
+        </div>
+        <p v-if="!form.jurisdictions.length" class="field-hint">{{ t('place.juris.none') }}</p>
+        <small v-if="canEdit" class="field-hint">{{ t('place.juris.hint') }}</small>
+      </fieldset>
+
       <fieldset ref="namesEl" class="place-compact">
         <legend>
           {{ t('place.sections.names') }}
@@ -536,7 +627,10 @@ const { status, flush, discard } = useRecordAutosave({
         </legend>
         <div v-for="(n, i) in form.names" :key="i" class="place-name-row">
           <InputText v-model="n.name" size="small" :placeholder="t('place.names.name')" :aria-label="t('place.names.name')" />
-          <InputText v-model="n.language" size="small" :placeholder="t('place.names.language')" :aria-label="t('place.names.language')" />
+          <Select v-model="n.variant" :options="variantOptions" option-label="label" option-value="value" size="small"
+            :aria-label="t('place.names.variant')" v-tooltip.top="t('place.names.variantHint')" />
+          <InputText v-if="isScript(n)" v-model="n.method" size="small" :placeholder="t('place.names.method')" :aria-label="t('place.names.method')" />
+          <InputText v-else v-model="n.language" size="small" :placeholder="t('place.names.language')" :aria-label="t('place.names.language')" />
           <InputText v-model="n.date_period" size="small" :placeholder="t('place.names.period')" :aria-label="t('place.names.period')" />
           <button type="button" :class="['place-name-cits', { active: n.citations.length }]" :aria-expanded="!!citOpen[i]"
             :title="t('place.names.citationsHint')" @click="citOpen = { ...citOpen, [i]: !citOpen[i] }">
@@ -545,15 +639,48 @@ const { status, flush, discard } = useRecordAutosave({
           <button v-if="canEdit" type="button" class="icon-btn danger" :title="t('action.delete')" :aria-label="t('action.delete')"
             @click="removeName(i)"><i class="pi pi-trash" /></button>
           <!-- Quellenangaben zu dieser Schreibweise (nur die dieses Stammbaums) -->
-          <div v-if="citOpen[i]" class="place-name-citations">
-            <div v-for="(c, ci) in n.citations" :key="ci" class="sub-card">
-              <CitationFields :citation="c" :id-prefix="`pn${i}_${ci}_`" small no-media @remove="n.citations.splice(ci, 1)" />
-            </div>
-            <p v-if="!n.citations.length" class="field-hint">{{ t('place.names.citationsNone') }}</p>
-            <Button v-if="canEdit" type="button" :label="t('person.citations.add')" icon="pi pi-book" text size="small"
-              @click="addNameCitation(n, i)" />
-          </div>
+          <PlaceCitationList v-if="citOpen[i]" v-model="n.citations" :id-prefix="`pn${i}_`" :none="t('place.names.citationsNone')" />
         </div>
+      </fieldset>
+
+      <fieldset ref="factsEl" class="place-compact">
+        <legend>
+          {{ t('place.facts.title') }}
+          <Button v-if="canEdit" type="button" :label="t('place.facts.add')" icon="pi pi-plus" size="small" text class="legend-btn" @click="addFact" />
+        </legend>
+        <div v-for="(x, i) in form.facts" :key="i" class="place-fact-row">
+          <Select v-model="x.fact" :options="factOptions" option-label="label" option-value="value" size="small" :aria-label="t('place.facts.fact')" />
+          <InputText v-model.trim="x.value" size="small" :placeholder="t('place.facts.value')" :aria-label="t('place.facts.value')" />
+          <Select v-if="x.fact === 'ABBR'" v-model="x.place_name_id" :options="nameOptions" option-label="label" option-value="value" size="small"
+            :aria-label="t('place.facts.name')" />
+          <InputText v-else-if="x.fact !== 'TYPE' && x.fact !== 'POST'" v-model.trim="x.kind" size="small"
+            :placeholder="t('place.facts.kind.' + x.fact)" :aria-label="t('place.facts.kind.' + x.fact)" />
+          <span v-else />
+          <InputText v-model.trim="x.date_period" size="small" :placeholder="t('place.facts.period')" :aria-label="t('place.facts.period')" />
+          <button type="button" :class="['place-name-cits', { active: x.citations.length }]" :aria-expanded="!!factOpen[i]"
+            :title="t('place.facts.citationsHint')" @click="factOpen = { ...factOpen, [i]: !factOpen[i] }">
+            <i class="pi pi-book" /> {{ x.citations.length || '' }}
+          </button>
+          <button v-if="canEdit" type="button" class="icon-btn danger" :title="t('action.delete')" :aria-label="t('action.delete')"
+            @click="removeFact(i)"><i class="pi pi-trash" /></button>
+          <InputText v-if="x.fact === 'ABBR'" v-model.trim="x.kind" size="small" class="place-fact-wide"
+            :placeholder="t('place.facts.kind.ABBR')" :aria-label="t('place.facts.kind.ABBR')" />
+          <Textarea v-if="x.fact === 'EVEN'" v-model="x.notes" rows="1" auto-resize class="place-fact-wide"
+            :placeholder="t('place.facts.notes')" :aria-label="t('place.facts.notes')" />
+          <PlaceCitationList v-if="factOpen[i]" v-model="x.citations" :id-prefix="`pf${i}_`" />
+        </div>
+        <p v-if="!form.facts.length" class="field-hint">{{ t('place.facts.none') }}</p>
+      </fieldset>
+
+      <fieldset class="place-compact">
+        <legend>
+          {{ t('place.cits.title') }}
+          <button type="button" :class="['place-name-cits', { active: form.citations.length }]" :aria-expanded="citsOpen"
+            @click="citsOpen = !citsOpen">
+            <i class="pi pi-book" /> {{ form.citations.length || '' }}
+          </button>
+        </legend>
+        <PlaceCitationList v-if="citsOpen" v-model="form.citations" id-prefix="pc" :parts="['PLACE', 'NAME', 'TYPE']" :none="t('place.cits.none')" />
       </fieldset>
 
       <fieldset class="place-compact">
@@ -585,6 +712,16 @@ const { status, flush, discard } = useRecordAutosave({
           {{ c.name }}
           <span v-if="c.total" class="place-chip-count" :title="t('place.eventCount', { n: fmt(c.total) })">{{ fmt(c.total) }}</span>
           <i v-if="!c.has_coords && !c.has_children" class="pi pi-map-marker place-chip-nocoords" :title="t('place.childNoCoords')" />
+        </RecordLink>
+      </div>
+    </fieldset>
+
+    <!-- Orte, die (zeitweise) zu diesem gehören (ihre Zugehörigkeiten) -->
+    <fieldset v-if="place.jurisdiction_members?.length" class="place-section">
+      <legend>{{ t('place.juris.members', { n: place.jurisdiction_members.length }) }}</legend>
+      <div class="place-children">
+        <RecordLink v-for="m in place.jurisdiction_members" :key="m.id" type="place" :id="m.id" class="place-chip" @click="emit('select', m.id)">
+          {{ m.full_name }}
         </RecordLink>
       </div>
     </fieldset>

@@ -30,7 +30,7 @@ class TreeController extends BaseController
         $this->json($this->fetchTrees((int) $this->db->lastInsertId())[0], 201);
     }
 
-    // PUT /api/trees/{id}  –  body: { name?, is_public? }
+    // PUT /api/trees/{id}  –  body: { name?, is_public?, start_person_id?, description?, copyright?, language? }
     public function update(int $id): void
     {
         $this->findOrFail($id);
@@ -45,6 +45,13 @@ class TreeController extends BaseController
             // vor der Freigabe Datenschutz berechnen, damit der erste Besucher nicht warten muss
             if ($public) Privacy::recompute($this->db, $id);
             $this->db->prepare('UPDATE trees SET is_public = ? WHERE id = ?')->execute([(int) $public, $id]);
+        }
+        // Beschreibung (HEAD.NOTE), Urheberrechtsvermerk (HEAD.COPR), Sprache der Angaben (HEAD.LANG)
+        foreach (['description' => 65000, 'copyright' => 500, 'language' => 40] as $col => $max) {
+            if (!array_key_exists($col, $data)) continue;
+            $v = is_scalar($data[$col]) ? trim((string) $data[$col]) : '';
+            if ($col === 'language') $v = (string) GedcomTags::languageCode($v);
+            $this->db->prepare("UPDATE trees SET $col = ? WHERE id = ?")->execute([$v !== '' ? mb_substr($v, 0, $max) : null, $id]);
         }
         if (array_key_exists('start_person_id', $data)) {
             $pid = $data['start_person_id'] === null ? null : (int) $data['start_person_id'];
@@ -179,12 +186,7 @@ class TreeController extends BaseController
                 if ($zip->open($zipFile, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
                     throw new RuntimeException('ZIP-Archiv kann nicht angelegt werden.');
                 }
-                $in   = implode(',', array_map('intval', $used));
-                $stmt = $this->db->query("SELECT id, title, file_name, original_name FROM media WHERE id IN ($in)");
-                foreach ($stmt->fetchAll() as $m) {
-                    $path = MediaStore::path($id, $m['file_name']);
-                    if (is_file($path)) $zip->addFile($path, GedcomExporter::mediaPath($m));
-                }
+                foreach (GedcomExporter::zipEntries($this->db, $id, $used) as $e) $zip->addFile($e['path'], $e['entry']);
                 $zip->close();
                 $zipPath = is_file($zipFile) ? $zipFile : null;
             }
@@ -239,17 +241,11 @@ class TreeController extends BaseController
                 throw new RuntimeException('ZIP-Archiv kann nicht angelegt werden.');
             }
             $zip->addFile($ged, 'gedcom.ged');
-            $stmt = $this->db->prepare('SELECT id, title, file_name, original_name, mime_type FROM media WHERE tree_id = ? ORDER BY id');
-            $stmt->execute([$id]);
-            foreach ($stmt->fetchAll() as $m) {
-                if ($onlyMedia !== null && !isset($onlyMedia[(int) $m['id']])) continue;
-                $path = MediaStore::path($id, $m['file_name']);
-                if (!is_file($path)) continue;
-                $entry = GedcomExporter::mediaPath($m);
-                $zip->addFile($path, $entry);
+            foreach (GedcomExporter::zipEntries($this->db, $id, $onlyMedia !== null ? array_keys($onlyMedia) : null) as $e) {
+                $zip->addFile($e['path'], $e['entry']);
                 // Bilder und PDFs sind schon komprimiert
-                if (preg_match('#^(image/(jpeg|png|gif|webp)|application/pdf|video/|audio/mpeg)#', $m['mime_type'])) {
-                    $zip->setCompressionName($entry, ZipArchive::CM_STORE);
+                if (preg_match('#^(image/(jpeg|png|gif|webp)|application/pdf|video/|audio/mpeg)#', $e['mime'])) {
+                    $zip->setCompressionName($e['entry'], ZipArchive::CM_STORE);
                 }
             }
             $zip->close();
@@ -577,7 +573,7 @@ class TreeController extends BaseController
     private function fetchTrees(?int $id = null): array
     {
         $stmt = $this->db->prepare('
-            SELECT t.id, t.name, t.description, t.is_public, t.created_at, t.updated_at,
+            SELECT t.id, t.name, t.description, t.copyright, t.language, t.is_public, t.created_at, t.updated_at,
                    (SELECT sp.id FROM persons sp WHERE sp.id = t.start_person_id AND sp.tree_id = t.id) AS start_person_id,
                    (SELECT COUNT(*) FROM persons  p WHERE p.tree_id = t.id) AS person_count,
                    (SELECT COUNT(*) FROM families f WHERE f.tree_id = t.id) AS family_count,

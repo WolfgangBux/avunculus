@@ -69,14 +69,14 @@ final class CalendarController extends TreeScopedController
         $stmt = $this->db->prepare("
             SELECT e.id, e.person_id AS owner_id, e.event_type, e.event_date, e.event_value, e.event_descriptor, pl.full_name AS place
             FROM person_events e JOIN persons p ON p.id = e.person_id LEFT JOIN places pl ON pl.id = e.place_id
-            WHERE p.tree_id = ?$where" . Privacy::personSql('p'));
+            WHERE p.tree_id = ?$where" . Privacy::personSql('p') . Privacy::eventSql());
         $stmt->execute([$this->treeId, ...$params]);
         foreach ($stmt->fetchAll() as $r) $add('person', $r, [(int) $r['owner_id']]);
 
         $stmt = $this->db->prepare("
             SELECT e.id, e.family_id AS owner_id, e.event_type, e.event_date, e.event_value, e.event_descriptor, pl.full_name AS place
             FROM family_events e JOIN families f ON f.id = e.family_id LEFT JOIN places pl ON pl.id = e.place_id
-            WHERE f.tree_id = ?$where" . Privacy::familySql('f.id'));
+            WHERE f.tree_id = ?$where" . Privacy::familySql('f.id') . Privacy::eventSql());
         $stmt->execute([$this->treeId, ...$params]);
         $rows     = $stmt->fetchAll();
         $partners = $this->partners(array_map(fn($r) => (int) $r['owner_id'], $rows));

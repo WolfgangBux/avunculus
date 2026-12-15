@@ -7,7 +7,7 @@ class FamilyController extends TreeScopedController
     use MergeHelpers;
 
     private const VALID_ROLES  = ['HUSB', 'WIFE', 'CHIL'];
-    public  const EVENT_TYPES  = ['MARR', 'MARB', 'MARC', 'MARL', 'MARS', 'ENGA', 'DIV', 'DIVF', 'ANUL', 'CENS', 'RESI', 'EVEN'];
+    public  const EVENT_TYPES  = GedcomTags::FAMILY_EVENTS;
 
     // GET /api/persons/{id}/families
     public function personFamilies(int $personId): void
@@ -335,8 +335,9 @@ class FamilyController extends TreeScopedController
         $family['events']    = $this->fetchEvents([$id])[$id] ?? [];
         $family['citations'] = $this->fetchCitations('family_citations', 'family_id', [$id])[$id] ?? [];
         $family['media']     = $this->media()->fetch('family', [$id])[$id] ?? [];
+        $family['identifiers'] = (new Identifiers($this->db))->fetch('family', [$id])[$id] ?? [];
         if ($this->isPrivate($id)) {
-            $family = [...$family, 'notes' => null, 'citations' => [], 'media' => [], 'private' => true];
+            $family = [...$family, 'notes' => null, 'citations' => [], 'media' => [], 'identifiers' => [], 'private' => true];
         }
         $this->json($family);
     }
@@ -346,7 +347,7 @@ class FamilyController extends TreeScopedController
         return new MediaLinks($this->db, $this->treeId);
     }
 
-    // PUT /api/families/{id}  –  body: { notes, citations?, media? }  (ersetzen Quellenangaben bzw. Medien der Familie)
+    // PUT /api/families/{id}  –  body: { notes, restriction?, citations?, media?, identifiers? }  (ersetzen Quellenangaben bzw. Medien der Familie)
     public function update(int $id): void
     {
         $this->findFamilyOrFail($id);
@@ -356,10 +357,15 @@ class FamilyController extends TreeScopedController
         try {
             $this->db->prepare('UPDATE families SET notes = ? WHERE id = ?')
                 ->execute([$notes !== '' ? $notes : null, $id]);
+            if (array_key_exists('restriction', $data)) {
+                $this->db->prepare('UPDATE families SET restriction = ? WHERE id = ?')
+                    ->execute([GedcomTags::restriction(is_scalar($data['restriction']) ? (string) $data['restriction'] : null), $id]);
+            }
             if (array_key_exists('citations', $data)) {
                 $this->saveCitations('family_citations', 'family_id', $id, (array) $data['citations']);
             }
             if (array_key_exists('media', $data)) $this->media()->save('family', $id, (array) $data['media']);
+            if (array_key_exists('identifiers', $data)) (new Identifiers($this->db))->save('family', $id, $data['identifiers']);
             $this->db->commit();
         } catch (\Throwable $e) {
             $this->db->rollBack();
@@ -492,12 +498,20 @@ class FamilyController extends TreeScopedController
         $this->json($family);
     }
 
-    // PUT /api/families/{id}/members/{personId}  –  body: { pedigree }  (Abstammungsart eines Kindes)
+    // PUT /api/families/{id}/members/{personId}  –  body: { pedigree?, notes? }  (Abstammungsart eines Kindes, Notiz zur Zugehörigkeit)
     public function updateMember(int $familyId, int $personId): void
     {
         $this->findFamilyOrFail($familyId);
-        $this->db->prepare("UPDATE family_members SET pedigree = ? WHERE family_id = ? AND person_id = ? AND role = 'CHIL'")
-            ->execute([GedcomTags::pedigree($this->body()['pedigree'] ?? null), $familyId, $personId]);
+        $data = $this->body();
+        if (array_key_exists('pedigree', $data)) {
+            $this->db->prepare("UPDATE family_members SET pedigree = ? WHERE family_id = ? AND person_id = ? AND role = 'CHIL'")
+                ->execute([GedcomTags::pedigree($data['pedigree']), $familyId, $personId]);
+        }
+        if (array_key_exists('notes', $data)) {
+            $notes = is_scalar($data['notes']) ? trim((string) $data['notes']) : '';
+            $this->db->prepare('UPDATE family_members SET notes = ? WHERE family_id = ? AND person_id = ?')
+                ->execute([$notes !== '' ? mb_substr($notes, 0, 65000) : null, $familyId, $personId]);
+        }
 
         $family            = $this->findFamilyOrFail($familyId);
         $family['members'] = $this->fetchMembers($familyId);
@@ -585,9 +599,12 @@ class FamilyController extends TreeScopedController
                                    'citationMedia' => 'family_event_citation_media', 'media' => 'family_event_media',
                                    'associations' => 'family_event_associations'],
                                   $id, $target, self::SINGLE_EVENTS,
-                                  ['event_date', 'place_id', 'event_value', 'event_descriptor', 'husb_age', 'wife_age', 'cause', 'agency', 'religion', 'event_time']);
+                                  ['event_date', 'place_id', 'event_value', 'event_descriptor', 'husb_age', 'wife_age', 'cause', 'agency', 'religion', 'event_time',
+                                   ...array_keys(GedcomTags::ADDRESS_FIELDS), 'restriction', ...array_keys(GedcomTags::LDS_FIELDS)]);
             $this->moveCitations('family_citations', 'family_id', $id, $target, 'family_citation_media');
             $this->moveMediaLinks('family_media', 'family_id', $id, $target);
+            (new Identifiers($this->db))->move('family', $id, $target);
+            $this->db->prepare('UPDATE person_events SET famc_id = ? WHERE famc_id = ?')->execute([$target, $id]);
             foreach (Modules::references('families') as [$table, $col]) {
                 $this->db->prepare("UPDATE $table SET $col = ? WHERE $col = ?")->execute([$target, $id]);
             }
@@ -606,14 +623,14 @@ class FamilyController extends TreeScopedController
     private function fetchMembers(int $familyId): array
     {
         $stmt = $this->db->prepare('
-            SELECT fm.person_id, fm.role, fm.pedigree, p.sex,
+            SELECT fm.person_id, fm.role, fm.pedigree, fm.notes, p.sex,
                    n.given_name, n.surname, n.surname_prefix,
-                   (SELECT event_date FROM person_events
-                    WHERE person_id = fm.person_id AND event_type = \'BIRT\'
-                    ORDER BY sort_order ASC, id ASC LIMIT 1) AS birth_date,
-                   (SELECT event_date FROM person_events
-                    WHERE person_id = fm.person_id AND event_type = \'DEAT\'
-                    ORDER BY sort_order ASC, id ASC LIMIT 1) AS death_date
+                   (SELECT pe.event_date FROM person_events pe
+                    WHERE pe.person_id = fm.person_id AND pe.event_type = \'BIRT\'' . Privacy::eventSql('pe') . '
+                    ORDER BY pe.sort_order ASC, pe.id ASC LIMIT 1) AS birth_date,
+                   (SELECT pe.event_date FROM person_events pe
+                    WHERE pe.person_id = fm.person_id AND pe.event_type = \'DEAT\'' . Privacy::eventSql('pe') . '
+                    ORDER BY pe.sort_order ASC, pe.id ASC LIMIT 1) AS death_date
             FROM family_members fm
             JOIN persons p ON p.id = fm.person_id
             LEFT JOIN person_names n ON n.id = (
@@ -632,12 +649,13 @@ class FamilyController extends TreeScopedController
                 'person_id'    => (int) $row['person_id'],
                 'role'         => $row['role'],
                 'pedigree'     => $row['pedigree'],
+                'notes'        => $row['notes'],
                 'sex'          => $row['sex'],
                 'display_name' => $name ? implode(', ', $name) : '–',
                 'birth_date'   => $row['birth_date'],
                 'death_date'   => $row['death_date'],
             ];
-        })($row), 'person_id', ['birth_date', 'death_date']), $stmt->fetchAll());
+        })($row), 'person_id', ['birth_date', 'death_date', 'notes']), $stmt->fetchAll());
         return self::sortMembers($members, fn(array $m) => $m['birth_date']);
     }
 
@@ -680,10 +698,12 @@ class FamilyController extends TreeScopedController
         $in   = implode(',', array_fill(0, count($familyIds), '?'));
         $stmt = $this->db->prepare("
             SELECT e.id, e.family_id, e.event_type, e.event_date, e.place_id, pl.full_name AS event_place, e.event_value, e.event_descriptor,
-                   e.husb_age, e.wife_age, e.cause, e.agency, e.religion, e.event_time, e.notes, e.sort_order
+                   e.husb_age, e.wife_age, e.cause, e.agency, e.religion, e.event_time, e.notes, e.sort_order,
+                   e.address, e.postal_code, e.city, e.state, e.country, e.phone, e.email, e.fax, e.website, e.restriction,
+                   e.temple, e.ordinance_status, e.status_date
             FROM family_events e
             LEFT JOIN places pl ON pl.id = e.place_id
-            WHERE e.family_id IN ($in)" . Privacy::familySql('e.family_id') . "
+            WHERE e.family_id IN ($in)" . Privacy::familySql('e.family_id') . Privacy::eventSql() . "
             ORDER BY e.family_id, e.sort_order, e.id
         ");
         $stmt->execute($familyIds);
@@ -710,6 +730,9 @@ class FamilyController extends TreeScopedController
                 'religion'         => $r['religion'],
                 'event_time'       => $r['event_time'],
                 'notes'            => $r['notes'],
+                ...array_intersect_key($r, GedcomTags::ADDRESS_FIELDS),
+                'restriction'      => $r['restriction'],
+                ...array_intersect_key($r, GedcomTags::LDS_FIELDS),
                 'citation_count'   => count($list),
                 'citations'        => $list,
                 'media'            => $media[(int) $r['id']] ?? [],
@@ -725,29 +748,33 @@ class FamilyController extends TreeScopedController
         if (!$eventIds) return [];
         $in   = implode(',', array_fill(0, count($eventIds), '?'));
         $stmt = $this->db->prepare("
-            SELECT a.id, a.event_id, a.person_id, a.role, a.role_phrase, p.sex,
+            SELECT a.id, a.event_id, a.person_id, a.name, a.role, a.role_phrase, a.notes, p.sex,
                    (SELECT CONCAT_WS(', ', NULLIF(TRIM(CONCAT_WS(' ', n.surname_prefix, n.surname)), ''), NULLIF(n.given_name, ''))
                     FROM person_names n WHERE n.person_id = a.person_id ORDER BY n.sort_order, n.id LIMIT 1) AS display_name
-            FROM family_event_associations a JOIN persons p ON p.id = a.person_id
+            FROM family_event_associations a LEFT JOIN persons p ON p.id = a.person_id
             WHERE a.event_id IN ($in)
             ORDER BY a.event_id, a.sort_order, a.id
         ");
         $stmt->execute($eventIds);
         $out = [];
         foreach ($stmt->fetchAll() as $r) {
-            $out[(int) $r['event_id']][] = Privacy::maskRef([
+            $row = [
                 'id'           => (int) $r['id'],
-                'person_id'    => (int) $r['person_id'],
+                'person_id'    => $r['person_id'] !== null ? (int) $r['person_id'] : null,
+                'name'         => $r['name'],
                 'role'         => $r['role'],
                 'role_phrase'  => $r['role_phrase'],
+                'notes'        => $r['notes'],
                 'sex'          => $r['sex'],
-                'display_name' => $r['display_name'] ?: '–',
-            ]);
+                'display_name' => ($r['person_id'] !== null ? $r['display_name'] : $r['name']) ?: '–',
+            ];
+            // nur mit Namen bekannt (_WITN): keine Person, die verborgen werden könnte
+            $out[(int) $r['event_id']][] = $row['person_id'] !== null ? Privacy::maskRef($row) : $row;
         }
         return $out;
     }
 
-    /** Beteiligte eines Familienereignisses ersetzen; nur Personen aus diesem Baum */
+    /** Beteiligte eines Familienereignisses ersetzen; nur Personen aus diesem Baum oder Beteiligte nur mit Namen */
     private function saveAssociations(int $eventId, array $list): void
     {
         $sync  = new RowSync($this->db, 'family_event_associations', 'event_id', $eventId);
@@ -755,14 +782,17 @@ class FamilyController extends TreeScopedController
         $order = 0;
         $seen  = [];
         foreach ($list as $a) {
-            $pid = (int) ($a['person_id'] ?? 0);
-            if (!isset($valid[$pid]) || isset($seen[$pid])) continue;
-            $seen[$pid] = true;
+            $pid  = (int) ($a['person_id'] ?? 0);
+            $name = $pid > 0 ? null : (is_scalar($a['name'] ?? null) && ($v = trim((string) $a['name'])) !== '' ? mb_substr($v, 0, 250) : null);
+            if ($pid > 0 ? !isset($valid[$pid]) || isset($seen[$pid]) : $name === null) continue;
+            if ($pid > 0) $seen[$pid] = true;
             $role = in_array($a['role'] ?? '', GedcomTags::ASSO_ROLES, true) ? $a['role'] : null;
             $sync->save($a['id'] ?? null, [
-                'person_id'   => $pid,
+                'person_id'   => $pid ?: null,
+                'name'        => $name,
                 'role'        => $role,
                 'role_phrase' => $role === 'OTHER' && ($v = trim((string) ($a['role_phrase'] ?? ''))) !== '' ? mb_substr($v, 0, 200) : null,
+                'notes'       => is_scalar($a['notes'] ?? null) && ($v = trim((string) $a['notes'])) !== '' ? $v : null,
                 'sort_order'  => min($order++, 255),
             ]);
         }
@@ -777,6 +807,7 @@ class FamilyController extends TreeScopedController
         $in   = implode(',', array_fill(0, count($ownerIds), '?'));
         $stmt = $this->db->prepare("
             SELECT c.id, c.$ownerCol AS owner_id, c.source_id, c.page, c.transcription, c.url, c.quality,
+                   c.entry_date, c.cited_event, c.cited_role, c.notes,
                    s.title AS source_title, s.abbreviation AS source_abbreviation
             FROM $table c LEFT JOIN sources s ON s.id = c.source_id
             WHERE c.$ownerCol IN ($in)
@@ -792,6 +823,7 @@ class FamilyController extends TreeScopedController
                 'page'                => $c['page'],
                 'transcription'       => $c['transcription'],
                 'url'                 => $c['url'],
+                ...GedcomTags::citationDetailsOf($c),
                 'quality'             => $c['quality'] !== null ? (int) $c['quality'] : null,
                 'source_title'        => $c['source_title'],
                 'source_abbreviation' => $c['source_abbreviation'],
@@ -816,14 +848,16 @@ class FamilyController extends TreeScopedController
         $links = $this->media();
         $order = 0;
         foreach ($citations as $c) {
+            if (!is_array($c)) continue;
             $str      = fn(string $k, int $max) => ($v = trim((string) ($c[$k] ?? ''))) !== '' ? mb_substr($v, 0, $max) : null;
             $sourceId = isset($valid[(int) ($c['source_id'] ?? 0)]) ? (int) $c['source_id'] : null;
             $page     = $str('page', 250);
             $text     = $str('transcription', 65000);
             $url      = $str('url', 500);
-            if (!$sourceId && !$page && !$text && !$url && empty($c['media'])) continue;
+            $details  = GedcomTags::citationDetails($c);
+            if (!$sourceId && !$page && !$text && !$url && !array_filter($details) && empty($c['media'])) continue;
             $cid = $sync->save($c['id'] ?? null, [
-                'source_id' => $sourceId, 'page' => $page, 'transcription' => $text, 'url' => $url,
+                'source_id' => $sourceId, 'page' => $page, 'transcription' => $text, 'url' => $url, ...$details,
                 'quality'   => PersonController::quality($c['quality'] ?? null), 'sort_order' => min($order++, 255),
             ]);
             $links->saveForCitation($table, $cid, $c);
@@ -848,8 +882,9 @@ class FamilyController extends TreeScopedController
             'event_type'       => $type,
             'event_date'       => $date !== '' ? mb_substr($date, 0, 100) : null,
             'place_id'         => (new PlaceIndex($this->db))->fromInput($data['place_id'] ?? null, $place !== '' ? $place : null),
-            'event_value'      => $type === 'EVEN' ? $str('event_value', 65000) : null,
-            'event_descriptor' => $type === 'EVEN' ? $str('event_descriptor', 120) : null,
+            // Wert und Art (TYPE) bei allen Typen: „MARR / TYPE kirchlich“, „NCHI 4“
+            'event_value'      => $str('event_value', 65000),
+            'event_descriptor' => $str('event_descriptor', 120),
             'husb_age'         => $str('husb_age', 30),
             'wife_age'         => $str('wife_age', 30),
             'cause'            => $str('cause', 250),
@@ -857,6 +892,9 @@ class FamilyController extends TreeScopedController
             'religion'         => $str('religion', 120),
             'event_time'       => $date !== '' ? $str('event_time', 20) : null,
             'notes'            => $str('notes', 65000),
+            ...GedcomTags::addressInput($data),
+            'restriction'      => GedcomTags::restriction(is_scalar($data['restriction'] ?? null) ? (string) $data['restriction'] : null),
+            ...GedcomTags::ldsInput($data, $type),
         ];
     }
 
@@ -865,10 +903,13 @@ class FamilyController extends TreeScopedController
         $this->rowOrFail('SELECT 1 FROM family_events WHERE id = ? AND family_id = ?', [$eventId, $familyId], 'Ereignis nicht gefunden');
     }
 
-    /** Familie mit privatem Partner (nur für Besucher; Notizen, Ereignisse, Medien bleiben verborgen) */
+    /** Familie mit RESN PRIVACY/CONFIDENTIAL oder privatem Partner (nur für Besucher; Notizen, Ereignisse, Medien bleiben verborgen) */
     private function isPrivate(int $familyId): bool
     {
         if (!Privacy::active()) return false;
+        $stmt = $this->db->prepare('SELECT restriction FROM families WHERE id = ?');
+        $stmt->execute([$familyId]);
+        if (Privacy::restricts($stmt->fetchColumn() ?: null)) return true;
         $stmt = $this->db->prepare("SELECT person_id FROM family_members WHERE family_id = ? AND role IN ('HUSB', 'WIFE')");
         $stmt->execute([$familyId]);
         foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $pid) if (Privacy::hides((int) $pid)) return true;

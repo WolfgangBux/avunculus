@@ -3,7 +3,8 @@ import { ref, watch } from 'vue'
 import Dialog from 'openvue/dialog'
 import Button from 'openvue/button'
 import InputText from 'openvue/inputtext'
-import { fetchTrees, renameTree, deleteTree, setTreePublic } from '../api/trees.js'
+import Textarea from 'openvue/textarea'
+import { fetchTrees, updateTree, deleteTree, setTreePublic } from '../api/trees.js'
 import { isAdmin } from '../auth.js'
 import { useAsk, useNotify } from '../composables/feedback.js'
 import { t } from '../i18n/index.js'
@@ -18,7 +19,7 @@ const notify = useNotify()
 const trees    = ref([])
 const loading  = ref(false)
 const editId   = ref(null)
-const editName = ref('')
+const edit     = ref({ name: '', description: '', copyright: '', language: '' })
 
 async function load() {
   loading.value = true
@@ -35,16 +36,17 @@ function open(tree) {
   visible.value = false
 }
 
+/** Name und Angaben aus der GEDCOM-Kopfzeile (Beschreibung, Urheberrecht, Sprache) bearbeiten */
 function startRename(tree) {
-  editId.value   = tree.id
-  editName.value = tree.name
+  editId.value = tree.id
+  edit.value   = { name: tree.name, description: tree.description ?? '', copyright: tree.copyright ?? '', language: tree.language ?? '' }
 }
 
 async function saveRename() {
-  const name = editName.value.trim()
+  const name = edit.value.name.trim()
   if (!name) return
   try {
-    await renameTree(editId.value, name)
+    await updateTree(editId.value, { ...edit.value, name })
     editId.value = null
     await load()
     emit('changed')
@@ -99,8 +101,17 @@ function formatDate(s) {
 
         <div class="tree-file-info">
           <template v-if="editId === tr.id">
-            <InputText v-model="editName" size="small" fluid autofocus
-              @click.stop @keydown.enter.stop="saveRename" @keydown.esc.stop="editId = null" />
+            <div class="tree-file-edit" @click.stop @keydown.esc.stop="editId = null">
+              <InputText v-model="edit.name" size="small" fluid autofocus :aria-label="t('file.name')"
+                @keydown.enter.stop="saveRename" />
+              <label :for="'tree-desc-' + tr.id">{{ t('file.description') }}</label>
+              <Textarea :id="'tree-desc-' + tr.id" v-model="edit.description" rows="2" auto-resize fluid />
+              <label :for="'tree-copr-' + tr.id">{{ t('file.copyright') }}</label>
+              <InputText :id="'tree-copr-' + tr.id" v-model="edit.copyright" size="small" fluid @keydown.enter.stop="saveRename" />
+              <label :for="'tree-lang-' + tr.id">{{ t('file.language') }}</label>
+              <InputText :id="'tree-lang-' + tr.id" v-model="edit.language" size="small" :placeholder="t('file.languagePlaceholder')"
+                @keydown.enter.stop="saveRename" />
+            </div>
           </template>
           <template v-else>
             <div class="tree-file-name">
@@ -127,7 +138,7 @@ function formatDate(s) {
               :severity="tr.is_public ? undefined : 'secondary'"
               :aria-label="tr.is_public ? t('privacy.makePrivate') : t('privacy.makePublic')"
               v-tooltip.top="tr.is_public ? t('privacy.makePrivate') : t('privacy.makePublic')" @click="togglePublic(tr)" />
-            <Button icon="pi pi-pencil" text rounded size="small" :aria-label="t('file.rename')" v-tooltip.top="t('file.rename')" @click="startRename(tr)" />
+            <Button icon="pi pi-pencil" text rounded size="small" :aria-label="t('file.edit')" v-tooltip.top="t('file.edit')" @click="startRename(tr)" />
             <Button icon="pi pi-trash" text rounded size="small" severity="danger" :aria-label="t('action.delete')" v-tooltip.top="t('action.delete')" @click="remove(tr)" />
           </template>
         </div>

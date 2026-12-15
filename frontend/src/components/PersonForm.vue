@@ -20,7 +20,7 @@ import { createPerson, updatePerson, mergePerson, transferEvent } from '../api/p
 import EventTransferDialog from './EventTransferDialog.vue'
 import PersonPicker from './PersonPicker.vue'
 import PersonMergeDialog from './PersonMergeDialog.vue'
-import { mediaThumbUrl } from '../api/media.js'
+import { mediaThumbUrl, isImage } from '../api/media.js'
 import { isValidGedcomDate, extractYear, toGedcomDate } from '../gedcom.js'
 import { t } from '../i18n/index.js'
 import { displayDate } from '../format.js'
@@ -77,7 +77,7 @@ function clearErrors() {
 
 // ── Kopf ──────────────────────────────────────────────────
 const restrictionOptions = computed(() => RESTRICTION_VALUES.map(v => ({ value: v, label: t('person.restriction.' + v) })))
-const photo      = computed(() => form.value.media.find(m => m.is_primary) ?? null)
+const photo      = computed(() => form.value.media.find(m => m.is_primary && isImage(m)) ?? null)
 const headerName = computed(() => fullName(form.value.names[0] ?? {}) || t('person.unnamed'))
 const headerLife = computed(() => {
   const date = type => form.value.events.find(e => e.event_type === type && e.event_date)?.event_date

@@ -1,4 +1,4 @@
-import { ATTRIBUTE_VALUES } from './personModel.js'
+import { ATTRIBUTE_VALUES, FAMILY_EVENT_VALUES } from './personModel.js'
 
 // Regelwerk der erweiterten Suche (backend/lib/PersonFilter.php) ↔ Bearbeitungsform im Regel-Baukasten.
 // In der Bearbeitung steht „egal“ als eigener Wert (ANY) – ein leerer Wert zählt in Auswahlfeldern als „nichts gewählt“.
@@ -6,7 +6,7 @@ import { ATTRIBUTE_VALUES } from './personModel.js'
 export const ANY = 'any'
 
 /** Familienereignisse (wie FamilyFilter::EVENT_TYPES bzw. FamilyController im Backend) */
-export const FAMILY_EVENT_TYPES = ['MARR', 'MARB', 'MARC', 'MARL', 'MARS', 'ENGA', 'DIV', 'DIVF', 'ANUL', 'CENS', 'RESI', 'EVEN']
+export const FAMILY_EVENT_TYPES = FAMILY_EVENT_VALUES
 
 /** Regeln je Art der Suche (Reihenfolge im Baukasten) */
 export const RULES = {

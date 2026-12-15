@@ -15,14 +15,19 @@ final class GedcomDate
         'UM' => 'ABT', 'CA' => 'ABT', 'VOR' => 'BEF', 'NACH' => 'AFT', 'ZWISCHEN' => 'BET', 'UND' => 'AND', 'VON' => 'FROM', 'BIS' => 'TO',
     ];
 
+    /** Großschreibung und einfache Leerzeichen – Freitext in Klammern („INT 1794 (3. Brumaire III)“) bleibt, wie er ist */
     public static function normalize(string $s): string
     {
-        return preg_replace('/\s+/', ' ', strtoupper(trim($s)));
+        $parts = preg_split('/(\(.*\))/s', trim($s), 2, PREG_SPLIT_DELIM_CAPTURE);
+        $up    = fn(string $x) => preg_replace('/\s+/', ' ', strtoupper($x));
+        return trim($up($parts[0]) . ($parts[1] ?? '') . (isset($parts[2]) ? $up($parts[2]) : ''));
     }
 
     public static function isValid(string $raw): bool
     {
-        $s   = self::normalize($raw);
+        // Kalender-Kennung (@#DJULIAN@ …) vor einem Datum gehört dazu
+        $s   = trim(preg_replace('/@#D[A-Z ]+@\s*/', '', self::normalize($raw)));
+        if (preg_match('/^\(.+\)$/s', $s)) return true;   // nur Freitext (DATE_PHRASE)
         $mon = implode('|', self::MONTHS);
         $yr  = '\d{1,4}';
         $dy  = '\d{1,2}';
@@ -31,6 +36,7 @@ final class GedcomDate
         $isSimple = static fn(string $d): bool => (bool) preg_match($simple, $d);
 
         if ($isSimple($s)) return true;
+        if (preg_match('/^INT (.+?) \(.+\)$/s', $s, $m)) return $isSimple($m[1]);   // gedeutetes Datum mit Wortlaut
         if (preg_match('/^(ABT|EST|CAL) (.+)$/', $s, $m)) return $isSimple($m[2]);
         if (preg_match('/^(BEF|AFT) (.+)$/',     $s, $m)) return $isSimple($m[2]);
         if (preg_match('/^BET (.+?) AND (.+)$/',  $s, $m)) return $isSimple($m[1]) && $isSimple($m[2]);

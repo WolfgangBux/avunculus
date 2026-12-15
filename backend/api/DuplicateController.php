@@ -43,7 +43,8 @@ class DuplicateController extends TreeScopedController
             $records = $this->places($ids);
         } else {
             $records = $this->records('
-                SELECT r.id, r.name, r.city, (SELECT COUNT(*) FROM sources s WHERE s.repository_id = r.id) AS sources
+                SELECT r.id, r.name, r.city, (SELECT COUNT(*) FROM sources s WHERE s.repository_id = r.id
+                        OR EXISTS (SELECT 1 FROM source_repositories x WHERE x.source_id = s.id AND x.repository_id = r.id)) AS sources
                 FROM repositories r WHERE r.tree_id = ? AND r.id IN', $ids);
         }
 

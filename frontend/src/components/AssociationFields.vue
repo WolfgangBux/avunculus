@@ -1,5 +1,6 @@
 <script setup>
-// Eingabefelder einer verknüpften Person (ASSO): Person, Rolle, ggf. eigene Rolle und Notiz.
+// Eingabefelder einer verknüpften Person (ASSO): Person, Rolle, ggf. eigene Rolle und Notiz; an Ereignissen
+// auch Beteiligte nur mit Namen, ohne Person im Stammbaum (withName, GEDCOM _WITN/_GODP bzw. ASSO @VOID@).
 // Bearbeitet das übergebene Objekt direkt. Slot: weitere Inhalte unter den Feldern, z. B. „Fertig“
 import { computed } from 'vue'
 import InputText from 'openvue/inputtext'
@@ -15,6 +16,7 @@ defineProps({
   association: { type: Object, required: true },
   excludeIds:  { type: Array, default: () => [] },   // nicht auswählbar (die Person selbst)
   withNotes:   { type: Boolean, default: false },
+  withName:    { type: Boolean, default: false },
 })
 defineEmits(['remove'])
 const roleOptions = computed(() => ROLE_VALUES.map(v => ({ value: v, label: t('person.associations.roles.' + v) })))
@@ -26,6 +28,10 @@ const roleOptions = computed(() => ROLE_VALUES.map(v => ({ value: v, label: t('p
       <label>{{ t('person.associations.personLabel') }}</label>
       <PersonPickerNew v-model="association.person_id" v-model:label="association.person_label"
         :exclude-ids="excludeIds" :placeholder="t('person.associations.personNone')" />
+    </div>
+    <div v-if="withName && !association.person_id" class="form-group sub-wide">
+      <label>{{ t('person.associations.nameLabel') }}</label>
+      <InputText v-model="association.name" :placeholder="t('person.associations.namePlaceholder')" fluid />
     </div>
     <div class="form-group">
       <label>{{ t('person.associations.roleLabel') }}</label>

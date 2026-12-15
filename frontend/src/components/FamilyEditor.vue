@@ -6,6 +6,7 @@ import BookmarkButton from './BookmarkButton.vue'
 import SaveStatus from './SaveStatus.vue'
 import Textarea from 'openvue/textarea'
 import Select from 'openvue/select'
+import MultiSelect from 'openvue/multiselect'
 import PersonSearch from './PersonSearch.vue'
 import FamilyEvents from './FamilyEvents.vue'
 import MediaStrip from './MediaStrip.vue'
@@ -18,12 +19,14 @@ import {
 } from '../api/families.js'
 import { useAsk, useNotify } from '../composables/feedback.js'
 import { useRecordAutosave } from '../composables/autosave.js'
-import { isFilledCitation, citationMediaFromApi, citationToApi } from '../personModel.js'
+import { isFilledCitation, citationMediaFromApi, citationToApi, citationDetails, RESTRICTION_VALUES } from '../personModel.js'
 import { sexClass } from '../format.js'
 import { extractYear } from '../gedcom.js'
 import { t } from '../i18n/index.js'
 import { focusLast } from '../focusFirst.js'
 import { canEdit } from '../auth.js'
+import IdentifierList from './IdentifierList.vue'
+import { identifiersFromApi, identifiersToApi, filledIdentifiers, adoptIdentifiers } from '../identifiers.js'
 
 const citationsEl = ref(null)
 function addCitation() { form.value.citations.push(blankCitation()); focusLast(citationsEl, '.sub-card') }
@@ -40,14 +43,16 @@ const notify = useNotify()
 const family  = ref(null)
 const loading = ref(false)
 // Notizen, Quellenangaben direkt an der Familie (FAM.SOUR) und Medien (z. B. Hochzeitsfoto) – werden automatisch gespeichert
-const form    = ref({ notes: '', citations: [], media: [] })
+const form    = ref({ notes: '', restriction: [], citations: [], media: [], identifiers: [] })
+const restrictionOptions = computed(() => RESTRICTION_VALUES.map(v => ({ value: v, label: t('person.restriction.' + v) })))
+const restrictionOf = fam => String(fam?.restriction ?? '').split(',').map(x => x.trim()).filter(Boolean)
 const mediaOf = fam => (fam?.media ?? []).map(m => ({ id: m.id, title: m.title ?? '', mime_type: m.mime_type }))
 
-const blankCitation = () => ({ source_id: null, source_label: '', page: '', url: '', transcription: '', quality: null, media: [] })
+const blankCitation = () => ({ source_id: null, source_label: '', page: '', url: '', transcription: '', quality: null, ...citationDetails(), media: [] })
 // mit ID: das Backend gleicht ab, vorhandene Quellenangaben behalten ihre ID
 const citationsOf   = fam => (fam?.citations ?? []).map(c => ({
   id: c.id ?? null, source_id: c.source_id, source_label: c.source_abbreviation || c.source_title || '', page: c.page ?? '', url: c.url ?? '', transcription: c.transcription ?? '', quality: c.quality ?? null,
-  media: citationMediaFromApi(c),
+  ...citationDetails(c), media: citationMediaFromApi(c),
 }))
 const adding  = ref(null)    // 'HUSB' | 'WIFE' | 'CHIL' | null
 
@@ -81,23 +86,45 @@ async function setPedigree(m, value) {
 }
 const excludeIds = computed(() => family.value?.members.map(m => m.person_id) ?? [])
 
+// Notiz zur Zugehörigkeit eines Mitglieds (GEDCOM FAMC.NOTE bzw. FAMS.NOTE), gespeichert beim Verlassen des Felds
+const noteFor  = ref(null)   // Mitglied, dessen Notiz gerade offen ist
+const noteText = ref('')
+function toggleNote(m) {
+  if (noteFor.value === m) { noteFor.value = null; return }
+  noteFor.value  = m
+  noteText.value = m.notes ?? ''
+}
+async function saveNote(m) {
+  if ((m.notes ?? '') === noteText.value.trim()) return
+  try {
+    await updateFamilyMember(props.familyId, m.person_id, { notes: noteText.value })
+    m.notes = noteText.value.trim()
+    await changed()
+  } catch {
+    notify.error(t('action.saveError'))
+  }
+}
+
 const { status, flush, discard } = useRecordAutosave({
   form,
   record:  () => family.value,
   enabled: () => canEdit.value,
   load(fam) {
-    form.value = { notes: fam?.notes ?? '', citations: citationsOf(fam), media: mediaOf(fam) }
+    form.value = { notes: fam?.notes ?? '', restriction: restrictionOf(fam), citations: citationsOf(fam), media: mediaOf(fam),
+                   identifiers: identifiersFromApi(fam?.identifiers) }
   },
-  payload: f => ({ notes: f.notes, citations: f.citations.map(citationToApi), media: f.media.map(m => ({ id: m.id })) }),
+  payload: f => ({ notes: f.notes, restriction: f.restriction.join(', '), citations: f.citations.map(citationToApi),
+                   media: f.media.map(m => ({ id: m.id })), identifiers: identifiersToApi(f.identifiers) }),
   validate: () => true,
   save:    (id, data) => updateFamily(id, data),
   // neue Quellenangaben bekommen ihre ID (sonst beim nächsten Speichern doppelt); leere übergeht der Server
-  before:  f => f.citations.filter(isFilledCitation),
+  before:  f => ({ citations: f.citations.filter(isFilledCitation), identifiers: filledIdentifiers(f.identifiers) }),
   adopt(rows, data, fam) {
     const saved = fam.citations ?? []
-    if (rows.length !== saved.length) return false
+    if (rows.citations.length !== saved.length) return false
     const sent = data.citations.filter(isFilledCitation)
-    rows.forEach((c, i) => { c.id = sent[i].id = saved[i].id })
+    rows.citations.forEach((c, i) => { c.id = sent[i].id = saved[i].id })
+    return adoptIdentifiers(rows.identifiers, data.identifiers, fam.identifiers)
   },
   saved(fam, shown) {
     if (shown) family.value = fam
@@ -195,6 +222,11 @@ async function doMerge({ from, to }) {
       <div class="card-title-row">
         <h2 class="card-title">{{ t('families.editTitle') }}</h2>
         <BookmarkButton type="family" :id="familyId" />
+        <MultiSelect v-if="canEdit" v-model="form.restriction" :options="restrictionOptions" option-label="label" option-value="value"
+          :placeholder="t('person.restriction.none')" :show-toggle-all="false" display="comma" size="small"
+          :class="['restriction-select', { active: form.restriction.length }]" :aria-label="t('person.restriction.label')">
+          <template #dropdownicon><i :class="['pi', form.restriction.length ? 'pi-lock' : 'pi-lock-open']" /></template>
+        </MultiSelect>
         <SaveStatus v-if="canEdit" :status="status" @retry="flush" />
       </div>
 
@@ -207,7 +239,13 @@ async function doMerge({ from, to }) {
             <div v-for="m in membersOf(role)" :key="m.person_id" :class="['member-chip', 'member-chip-lg', sexClass(m)]">
               <button class="chip-link" @click="emit('show-person', m)">{{ m.display_name }}</button>
               <span v-if="m.birth_date" class="chip-year muted">* {{ extractYear(m.birth_date) }}</span>
+              <button v-if="canEdit || m.notes" :class="['chip-note', { active: m.notes }]" :title="t('family.memberNote')" @click="toggleNote(m)">
+                <i class="pi pi-comment" /></button>
               <button v-if="canEdit" class="chip-remove" :title="t('action.remove')" @click="removeMember(m)"><i class="pi pi-times" /></button>
+            </div>
+            <div v-for="m in membersOf(role).filter(x => x === noteFor)" :key="'n' + m.person_id" class="member-note">
+              <Textarea v-model="noteText" rows="1" auto-resize fluid :readonly="!canEdit" :placeholder="t('family.memberNoteHint')"
+                :aria-label="t('family.memberNote')" @blur="saveNote(m)" />
             </div>
             <PersonSearch v-if="adding === role" :exclude-ids="excludeIds" allow-new :new-sex="role === 'HUSB' ? 'M' : 'F'"
               @select="p => addMember(p, role)" @cancel="adding = null" />
@@ -227,9 +265,15 @@ async function doMerge({ from, to }) {
             <Select :model-value="m.pedigree || 'BIRTH'" :options="pedigreeOptions" option-label="label" option-value="value"
               size="small" :class="['chip-pedigree', { special: m.pedigree && m.pedigree !== 'BIRTH' }]"
               :aria-label="t('family.pedigree.label')" @update:model-value="v => setPedigree(m, v)" />
+            <button v-if="canEdit || m.notes" :class="['chip-note', { active: m.notes }]" :title="t('family.memberNote')" @click="toggleNote(m)">
+              <i class="pi pi-comment" /></button>
             <button v-if="canEdit" class="chip-remove" :title="t('action.remove')" @click="removeMember(m)"><i class="pi pi-times" /></button>
           </div>
           <span v-if="!membersOf('CHIL').length && adding !== 'CHIL'" class="muted">–</span>
+        </div>
+        <div v-for="m in membersOf('CHIL').filter(x => x === noteFor)" :key="'n' + m.person_id" class="member-note">
+          <Textarea v-model="noteText" rows="1" auto-resize fluid :readonly="!canEdit" :placeholder="t('family.memberNoteHint')"
+            :aria-label="t('family.memberNote') + ': ' + m.display_name" @blur="saveNote(m)" />
         </div>
         <div v-if="adding === 'CHIL'" class="search-panel">
           <PersonSearch :exclude-ids="excludeIds" :placeholder="t('family.searchFor', { what: t('family.child') })" allow-new
@@ -260,6 +304,13 @@ async function doMerge({ from, to }) {
         <legend>{{ t('media.title') }}</legend>
         <MediaStrip v-model="form.media" size="md" />
         <p v-if="!form.media.length" class="field-hint">{{ t('media.familyHint') }}</p>
+      </fieldset>
+
+      <!-- Kennungen (REFN, UID, EXID) -->
+      <fieldset>
+        <legend>{{ t('identifiers.title') }}</legend>
+        <IdentifierList :rows="form.identifiers" id-prefix="fam_idn" />
+        <p v-if="!form.identifiers.length" class="field-hint">{{ t('identifiers.hint') }}</p>
       </fieldset>
 
       <!-- Notizen -->

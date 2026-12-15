@@ -17,7 +17,7 @@ declare(strict_types=1);
 final class FamilyFilter
 {
     private const MAX_DEPTH = 6;
-    public const EVENT_TYPES = ['MARR', 'MARB', 'MARC', 'MARL', 'MARS', 'ENGA', 'DIV', 'DIVF', 'ANUL', 'CENS', 'RESI', 'EVEN'];
+    public const EVENT_TYPES = GedcomTags::FAMILY_EVENTS;
 
     private ?array $all = null;
     private ?array $members = null;

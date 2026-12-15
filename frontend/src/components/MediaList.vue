@@ -8,11 +8,11 @@ import InputText from 'openvue/inputtext'
 import Select from 'openvue/select'
 import ProgressBar from 'openvue/progressbar'
 import MediaThumb from './MediaThumb.vue'
-import { searchMedia, uploadMedia } from '../api/media.js'
+import { searchMedia, uploadMedia, attachMissingMedia } from '../api/media.js'
 import { usePagedSearch } from '../composables/pagedSearch.js'
 import { useNotify } from '../composables/feedback.js'
 import { t } from '../i18n/index.js'
-import { canEdit } from '../auth.js'
+import { canEdit, isAdmin } from '../auth.js'
 
 /** Mediathek: alle Medien des Baums als Kacheln, mit Suche, Filter und Hochladen per Drag & Drop */
 const props = defineProps({
@@ -30,9 +30,11 @@ const filterOptions = computed(() => [
   { value: 'document', label: t('media.filter.document') },
   { value: 'av',       label: t('media.filter.av') },
   { value: 'unlinked', label: t('media.filter.unlinked') },
+  { value: 'missing',  label: t('media.filter.missing') },
 ])
 const { query, items, total, loading, error, reload, loadMore } = usePagedSearch(
-  (q, opts) => searchMedia(q, { ...opts, type: ['all', 'unlinked'].includes(filter.value) ? '' : filter.value, unlinked: filter.value === 'unlinked' }),
+  (q, opts) => searchMedia(q, { ...opts, type: ['all', 'unlinked', 'missing'].includes(filter.value) ? '' : filter.value,
+                                unlinked: filter.value === 'unlinked', missing: filter.value === 'missing' }),
   { pageSize: PAGE })
 watch(filter, reload)
 watch(() => props.refresh, reload)
@@ -67,6 +69,22 @@ async function upload(files) {
   await reload()
   if (last) emit('uploaded', last)
 }
+// Medien ohne Datei: Dateien gesammelt aus dem Ordner data/import zuordnen (nur Administratoren)
+const attaching = ref(false)
+async function attachFromImportDir() {
+  attaching.value = true
+  try {
+    const r = await attachMissingMedia()
+    notify.success(t('media.attachMissingDone', { n: r.attached, missing: r.missing })
+      + (r.duplicates ? ' ' + t('media.attachMissingDuplicates', { n: r.duplicates }) : ''))
+    await reload()
+  } catch (e) {
+    notify.error(e?.error || t('action.saveError'))
+  } finally {
+    attaching.value = false
+  }
+}
+
 function onDrop(e) { dragging.value = false; if (canEdit.value) upload(e.dataTransfer?.files) }
 </script>
 
@@ -87,6 +105,11 @@ function onDrop(e) { dragging.value = false; if (canEdit.value) upload(e.dataTra
         :aria-label="t('media.filter.label')" class="media-filter" />
       <Button v-if="canEdit" :label="t('media.upload')" icon="pi pi-upload" size="small" @click="fileInput.click()" />
       <input ref="fileInput" type="file" multiple hidden @change="upload($event.target.files); $event.target.value = ''" />
+    </div>
+
+    <div v-if="filter === 'missing' && isAdmin" class="media-missing-bar">
+      <span class="field-hint">{{ t('media.attachMissingHint') }}</span>
+      <Button :label="t('media.attachMissing')" icon="pi pi-folder-open" size="small" text :loading="attaching" @click="attachFromImportDir" />
     </div>
 
     <div v-if="uploading" class="media-upload-progress">

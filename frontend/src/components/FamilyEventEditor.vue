@@ -5,10 +5,13 @@ import Textarea from 'openvue/textarea'
 import Button from 'openvue/button'
 import PlacePicker from './PlacePicker.vue'
 import MediaStrip from './MediaStrip.vue'
-import PersonPickerNew from './PersonPickerNew.vue'
+import AssociationFields from './AssociationFields.vue'
 import CitationFields from './CitationFields.vue'
+import EventAddressFields from './EventAddressFields.vue'
+import RestrictionSelect from './RestrictionSelect.vue'
 import CitationCopyButton from './CitationCopyButton.vue'
-import { citationChoices } from '../personModel.js'
+import LdsFields from './LdsFields.vue'
+import { citationChoices, citationDetails, hasAddress, blankAssociation } from '../personModel.js'
 import { ref, computed } from 'vue'
 import { t } from '../i18n/index.js'
 import { focusFirst, focusLast } from '../focusFirst.js'
@@ -24,7 +27,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['save', 'cancel', 'clear-error'])
 
-const blankCitation = () => ({ source_id: null, source_label: '', page: '', url: '', transcription: '', quality: null, media: [] })
+const blankCitation = () => ({ source_id: null, source_label: '', page: '', url: '', transcription: '', quality: null, ...citationDetails(), media: [] })
 
 // „1960-1970“ beim Wohnort als Zeitraum, sonst als unsichere Angabe (z. B. Heirat zwischen 1960 und 1970)
 const opts       = () => ({ period: props.model.event_type === 'RESI' })
@@ -37,18 +40,21 @@ const preview    = () => {
 }
 
 // Details aufgeklappt, wenn schon etwas eingetragen ist
-const DETAIL_FIELDS = ['event_time', 'husb_age', 'wife_age', 'cause', 'agency', 'religion', 'notes']
-const showDetails   = ref(DETAIL_FIELDS.some(f => props.model[f]))
+const DETAIL_FIELDS = ['event_time', 'husb_age', 'wife_age', 'cause', 'agency', 'religion', 'notes', 'restriction']
+// Art (TYPE) und Wert anderer Typen als EVEN/NCHI (z. B. „MARR / TYPE kirchlich“) stehen bei den Details
+const otherValue    = () => !['EVEN', 'NCHI', 'SLGS'].includes(props.model.event_type)
+const showDetails   = ref(DETAIL_FIELDS.some(f => props.model[f]) || (props.model.event_type !== 'EVEN' && !!props.model.event_descriptor)
+  || (otherValue() && !!props.model.event_value))
 const showMedia     = ref(false)
+// Anschrift und Kontakt: eigener Abschnitt, offen, wenn etwas eingetragen ist oder per Knopf
+const showAddress   = ref(hasAddress(props.model))
 const detailsEl     = ref(null)
 function openDetails() { showDetails.value = true; focusFirst(detailsEl) }
 
-// Beteiligte Personen (Trauzeugen …); Rollen wie bei Personenereignissen (GEDCOM 7 ROLE)
-const ROLE_VALUES = ['WITN', 'CLERGY', 'OFFICIATOR', 'GODP', 'FATH', 'MOTH', 'PARENT', 'CHIL', 'FRIEND', 'NGHBR', 'MULTIPLE', 'OTHER']
-const roleOptions = computed(() => ROLE_VALUES.map(v => ({ value: v, label: t('person.associations.roles.' + v) })))
+// Beteiligte (Trauzeugen …), als Person im Stammbaum oder nur mit Namen
 const rootEl = ref(null)
 function addAssociation() {
-  props.model.associations.push({ person_id: '', person_label: '', role: 'WITN', role_phrase: '' })
+  props.model.associations.push({ ...blankAssociation(), role: 'WITN' })
   focusLast(rootEl, '.sub-asso')
 }
 function addCitation() { props.model.citations.push(blankCitation()); focusLast(rootEl, '.sub-cit') }
@@ -79,6 +85,13 @@ function copyCitation(c) {
       <small v-else class="field-hint fam-event-error">{{ t('person.eventFields.dateHint') }}</small>
     </div>
 
+    <!-- Anzahl der Kinder (NCHI) -->
+    <div v-if="model.event_type === 'NCHI'" class="details-grid fam-even-grid">
+      <div class="form-group">
+        <label>{{ t('person.eventFields.value') }}</label>
+        <InputText v-model.trim="model.event_value" size="small" inputmode="numeric" fluid />
+      </div>
+    </div>
     <!-- Sonstiges Ereignis: Beschreibung und genauere Art -->
     <div v-if="model.event_type === 'EVEN'" class="details-grid fam-even-grid">
       <div class="form-group">
@@ -91,10 +104,24 @@ function copyCitation(c) {
       </div>
     </div>
 
+    <!-- Siegelung der Ehepartner (LDS): Tempel, Status -->
+    <div v-if="model.event_type === 'SLGS'" class="event-sub">
+      <div class="event-sub-title">{{ t('lds.title') }}</div>
+      <LdsFields :event="model" id-prefix="slgs_" small />
+    </div>
+
     <!-- Details: Alter beider Partner, Ursache, zuständige Stelle, Notiz -->
     <div v-if="showDetails" ref="detailsEl" class="event-sub">
       <div class="event-sub-title">{{ t('person.eventFields.details') }}</div>
       <div class="fam-details-grid">
+        <div v-if="model.event_type !== 'EVEN'" class="form-group">
+          <label>{{ t('person.eventFields.descriptor') }}</label>
+          <InputText v-model="model.event_descriptor" size="small" :placeholder="t('family.events.descriptorPlaceholder')" fluid />
+        </div>
+        <div v-if="otherValue() && model.event_value" class="form-group">
+          <label>{{ t('person.eventFields.value') }}</label>
+          <InputText v-model="model.event_value" size="small" fluid />
+        </div>
         <div v-if="model.event_date" class="form-group">
           <label>{{ t('person.eventFields.time') }}</label>
           <InputText v-model.trim="model.event_time" size="small" placeholder="14:30" autocomplete="off" fluid />
@@ -119,6 +146,10 @@ function copyCitation(c) {
           <label>{{ t('person.eventFields.religion') }}</label>
           <InputText v-model="model.religion" size="small" :placeholder="t('person.eventFields.religionPlaceholder')" fluid />
         </div>
+        <div class="form-group">
+          <label for="fe_resn">{{ t('person.restriction.label') }}</label>
+          <RestrictionSelect v-model="model.restriction" input-id="fe_resn" size="small" />
+        </div>
         <div class="form-group fam-details-wide">
           <label>{{ t('person.eventFields.notes') }}</label>
           <Textarea v-model="model.notes" rows="1" auto-resize fluid />
@@ -137,24 +168,14 @@ function copyCitation(c) {
     <div v-if="model.associations.length" class="event-sub">
       <div class="event-sub-title">{{ t('person.associations.title') }}</div>
       <div v-for="(asso, ai) in model.associations" :key="ai" class="sub-card sub-asso">
-        <div class="sub-grid">
-          <div class="form-group">
-            <label>{{ t('person.associations.personLabel') }}</label>
-            <PersonPickerNew v-model="asso.person_id" v-model:label="asso.person_label" :placeholder="t('person.associations.personNone')" />
-          </div>
-          <div class="form-group">
-            <label>{{ t('person.associations.roleLabel') }}</label>
-            <Select v-model="asso.role" :options="roleOptions" option-label="label" option-value="value"
-              :placeholder="t('person.associations.roleNone')" filter show-clear size="small" fluid />
-          </div>
-          <Button icon="pi pi-trash" severity="danger" text rounded size="small" class="sub-remove"
-            :aria-label="t('action.remove')" v-tooltip.top="t('action.remove')" @click="model.associations.splice(ai, 1)" />
-          <div v-if="asso.role === 'OTHER'" class="form-group sub-wide">
-            <label>{{ t('person.associations.rolePhraseLabel') }}</label>
-            <InputText v-model="asso.role_phrase" size="small" :placeholder="t('person.associations.rolePhrasePlaceholder')" fluid />
-          </div>
-        </div>
+        <AssociationFields :association="asso" with-name with-notes @remove="model.associations.splice(ai, 1)" />
       </div>
+    </div>
+
+    <!-- Anschrift und Kontakt (ADDR, PHON, EMAIL, FAX, WWW) -->
+    <div v-if="showAddress" class="event-sub">
+      <div class="event-sub-title">{{ t('person.eventFields.addressSection') }}</div>
+      <EventAddressFields :event="model" id-prefix="fea_" size="small" />
     </div>
 
     <!-- Medien (Heiratsurkunde, Hochzeitsfoto …) -->
@@ -167,6 +188,8 @@ function copyCitation(c) {
     <Button :label="t('person.associations.add')" icon="pi pi-users" text size="small" class="fam-event-add" @click="addAssociation" />
     <Button v-if="!model.media.length && !showMedia" :label="t('media.title')" icon="pi pi-image" text size="small" class="fam-event-add"
       @click="showMedia = true" />
+    <Button v-if="!showAddress" :label="t('person.eventFields.addressButton')" icon="pi pi-map-marker" text size="small" class="fam-event-add"
+      @click="showAddress = true" />
     <Button :label="t('person.citations.add')" icon="pi pi-book" text size="small" class="fam-event-add"
       @click="addCitation" />
     <CitationCopyButton :choices="copyChoices" class="fam-event-add" @copy="copyCitation" />

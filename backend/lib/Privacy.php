@@ -78,7 +78,7 @@ final class Privacy
         return self::$active ? " AND " . self::familyVisible($familyIdExpr) : '';
     }
 
-    /** Bedingung: Medium (Alias m) hängt an keiner privaten Person, keiner privaten Familie und keinem ihrer Ereignisse oder Quellenangaben */
+    /** Bedingung: Medium (Alias m) hängt an keiner privaten Person, keiner privaten Familie, keinem ihrer bzw. keinem per RESN gesperrten Ereignis und keiner ihrer Quellenangaben */
     public static function mediaSql(string $alias = 'm'): string
     {
         if (!self::$active) return '';
@@ -86,27 +86,48 @@ final class Privacy
                                  WHERE x.media_id = $alias.id AND xp.is_private = 1)
                  AND NOT EXISTS (SELECT 1 FROM event_media x JOIN person_events xe ON xe.id = x.event_id
                                  JOIN persons xp ON xp.id = xe.person_id
-                                 WHERE x.media_id = $alias.id AND xp.is_private = 1)
+                                 WHERE x.media_id = $alias.id AND (xp.is_private = 1 OR NOT " . self::eventVisible('xe') . "))
                  AND NOT EXISTS (SELECT 1 FROM family_media x WHERE x.media_id = $alias.id
                                  AND NOT " . self::familyVisible('x.family_id') . ")
                  AND NOT EXISTS (SELECT 1 FROM family_event_media x JOIN family_events xe ON xe.id = x.event_id
-                                 WHERE x.media_id = $alias.id AND NOT " . self::familyVisible('xe.family_id') . ")
+                                 WHERE x.media_id = $alias.id AND (NOT " . self::eventVisible('xe') . " OR NOT " . self::familyVisible('xe.family_id') . "))
                  AND NOT EXISTS (SELECT 1 FROM person_citation_media x JOIN person_citations xc ON xc.id = x.citation_id
                                  JOIN persons xp ON xp.id = xc.person_id
                                  WHERE x.media_id = $alias.id AND xp.is_private = 1)
+                 AND NOT EXISTS (SELECT 1 FROM person_name_citation_media x JOIN person_name_citations xc ON xc.id = x.citation_id
+                                 JOIN person_names xn ON xn.id = xc.name_id JOIN persons xp ON xp.id = xn.person_id
+                                 WHERE x.media_id = $alias.id AND xp.is_private = 1)
                  AND NOT EXISTS (SELECT 1 FROM event_citation_media x JOIN event_citations xc ON xc.id = x.citation_id
                                  JOIN person_events xe ON xe.id = xc.event_id JOIN persons xp ON xp.id = xe.person_id
-                                 WHERE x.media_id = $alias.id AND xp.is_private = 1)
+                                 WHERE x.media_id = $alias.id AND (xp.is_private = 1 OR NOT " . self::eventVisible('xe') . "))
                  AND NOT EXISTS (SELECT 1 FROM family_citation_media x JOIN family_citations xc ON xc.id = x.citation_id
                                  WHERE x.media_id = $alias.id AND NOT " . self::familyVisible('xc.family_id') . ")
                  AND NOT EXISTS (SELECT 1 FROM family_event_citation_media x JOIN family_event_citations xc ON xc.id = x.citation_id
                                  JOIN family_events xe ON xe.id = xc.event_id
-                                 WHERE x.media_id = $alias.id AND NOT " . self::familyVisible('xe.family_id') . ")";
+                                 WHERE x.media_id = $alias.id AND (NOT " . self::eventVisible('xe') . " OR NOT " . self::familyVisible('xe.family_id') . "))";
+    }
+
+    /** Bedingung: Ereignis (Alias, person_events oder family_events) ist nicht per RESN PRIVACY/CONFIDENTIAL gesperrt */
+    public static function eventSql(string $alias = 'e'): string
+    {
+        return self::$active ? ' AND ' . self::eventVisible($alias) : '';
+    }
+
+    /** Ist eine RESN-Angabe für Besucher sperrend? (LOCKED heißt nur „nicht ändern“) */
+    public static function restricts(?string $restriction): bool
+    {
+        return $restriction !== null && preg_match('/privacy|confidential/i', $restriction) === 1;
+    }
+
+    private static function eventVisible(string $alias): string
+    {
+        return "($alias.restriction IS NULL OR (UPPER($alias.restriction) NOT LIKE '%PRIVACY%' AND UPPER($alias.restriction) NOT LIKE '%CONFIDENTIAL%'))";
     }
 
     private static function familyVisible(string $familyIdExpr): string
     {
-        return "NOT EXISTS (SELECT 1 FROM family_members pfm JOIN persons pp ON pp.id = pfm.person_id
+        return "NOT EXISTS (SELECT 1 FROM families pf WHERE pf.id = $familyIdExpr AND NOT " . self::eventVisible('pf') . ")
+                AND NOT EXISTS (SELECT 1 FROM family_members pfm JOIN persons pp ON pp.id = pfm.person_id
                             WHERE pfm.family_id = $familyIdExpr AND pfm.role IN ('HUSB', 'WIFE') AND pp.is_private = 1)";
     }
 
@@ -131,6 +152,7 @@ final class Privacy
         if (!self::hides((int) $r[$idKey])) return $r;
         $r['display_name'] = self::LABEL;
         $r['private'] = true;
+        if (array_key_exists('notes', $r)) $r['notes'] = null;   // Notiz zur Beteiligung (ASSO.NOTE)
         foreach ($dateKeys as $k) $r[$k] = null;
         return $r;
     }
@@ -182,6 +204,7 @@ final class Privacy
         $stmt = $db->prepare("
             SELECT e.person_id, e.event_type, e.event_date FROM person_events e JOIN persons p ON p.id = e.person_id
             WHERE p.tree_id = ? AND (e.event_date IS NOT NULL OR e.event_type IN ('DEAT', 'BURI', 'CREM'))
+              AND e.event_type NOT IN (" . self::ldsList() . ")
         ");
         $stmt->execute([$treeId]);
         while ($r = $stmt->fetch(PDO::FETCH_NUM)) {
@@ -205,7 +228,7 @@ final class Privacy
         $famYear = [];
         $stmt = $db->prepare('
             SELECT e.family_id, e.event_date FROM family_events e JOIN families f ON f.id = e.family_id
-            WHERE f.tree_id = ? AND e.event_date IS NOT NULL
+            WHERE f.tree_id = ? AND e.event_date IS NOT NULL AND e.event_type NOT IN (' . self::ldsList() . ')
         ');
         $stmt->execute([$treeId]);
         while ($r = $stmt->fetch(PDO::FETCH_NUM)) {
@@ -250,11 +273,11 @@ final class Privacy
         $stmt = $db->prepare('
             SELECT a.person_id, e.event_date FROM event_associations a
             JOIN person_events e ON e.id = a.event_id JOIN persons p ON p.id = e.person_id
-            WHERE p.tree_id = ? AND e.event_date IS NOT NULL
+            WHERE p.tree_id = ? AND e.event_date IS NOT NULL AND a.person_id IS NOT NULL
             UNION ALL
             SELECT a.person_id, e.event_date FROM family_event_associations a
             JOIN family_events e ON e.id = a.event_id JOIN families f ON f.id = e.family_id
-            WHERE f.tree_id = ? AND e.event_date IS NOT NULL
+            WHERE f.tree_id = ? AND e.event_date IS NOT NULL AND a.person_id IS NOT NULL
         ');
         $stmt->execute([$treeId, $treeId]);
         while ($r = $stmt->fetch(PDO::FETCH_NUM)) $bound((int) $r[0], $year($r[1]));
@@ -279,5 +302,11 @@ final class Privacy
             Privacy::markStale($db, $treeId);
             throw $e;
         }
+    }
+
+    /** LDS-Verordnungen zählen nicht für die Lebensdaten: sie werden oft lange nach dem Tod stellvertretend vollzogen */
+    private static function ldsList(): string
+    {
+        return "'" . implode("', '", GedcomTags::LDS_ORDINANCES) . "'";
     }
 }

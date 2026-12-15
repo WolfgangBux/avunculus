@@ -4,6 +4,7 @@ import { mediaThumbUrl } from '../api/media.js'
 import { t } from '../i18n/index.js'
 import { nameParts, sexClass, displayDate } from '../format.js'
 import { GEDCOM_MONTHS } from '../gedcom.js'
+import { nameTypeLabel } from '../personModel.js'
 
 /**
  * Info-Karte beim Verweilen über einer Person im Stammbaum.
@@ -33,7 +34,7 @@ const suffix   = computed(() => props.details?.names?.[0]?.name_suffix ?? '')
 
 // Weitere Namen (Heiratsname, Alias …)
 const otherNames = computed(() => (props.details?.names ?? []).slice(1).map(n => ({
-  type: n.name_type ? t(`person.nameTypes.${n.name_type}`) : '',
+  type: n.name_type ? nameTypeLabel(n) : '',
   name: [n.name_prefix, n.given_name, n.surname_prefix, n.surname, n.name_suffix].filter(Boolean).join(' '),
 })).filter(n => n.name))
 

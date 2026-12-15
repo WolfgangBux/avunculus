@@ -70,7 +70,8 @@ const eventPersons = computed(() => {
   return [
     ...own,
     ...(props.person?.events ?? []).flatMap(e =>
-      (e.associations ?? []).map(a => ({ ...a, event_type: e.event_type, event_date: e.event_date }))),
+      // nur Personen im Stammbaum – Beteiligte nur mit Namen stehen beim Ereignis
+      (e.associations ?? []).filter(a => a.person_id).map(a => ({ ...a, event_type: e.event_type, event_date: e.event_date }))),
     ...reverse.value.filter(a => a.scope === 'person' && !ownIds.has(a.person_id))
       .map(a => ({ ...a, reverseLabel: inverseAssoRole(a) ?? t('relations.listedAs', { role: assoRole(a) ?? t('relations.involved') }) })),
   ]

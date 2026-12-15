@@ -3,6 +3,8 @@ import { request, apiUrl } from './http.js'
 export const fetchTrees = ()          => request('GET',    '/trees')
 export const createTree = (name)      => request('POST',   '/trees', { name })
 export const renameTree = (id, name)  => request('PUT',    `/trees/${id}`, { name })
+/** Angaben des Stammbaums: name, description, copyright (HEAD.COPR), language (HEAD.LANG) */
+export const updateTree = (id, data)  => request('PUT',    `/trees/${id}`, data)
 export const deleteTree = (id)        => request('DELETE', `/trees/${id}`)
 /** Für Besucher freigeben (nur lesend, Lebende anonymisiert) bzw. zurückziehen */
 export const setTreePublic = (id, isPublic) => request('PUT', `/trees/${id}`, { is_public: isPublic })

@@ -34,13 +34,14 @@ final class GedcomImporter
         return $map ??= array_combine(GedcomTags::personTypes(), GedcomTags::personTypes());
     }
 
+    /** NAME.TYPE → Namensart; anderes wird OTHER mit dem Text (parseName) */
     private const NAME_TYPE_MAP = [
-        'BIRTH' => 'BIRTH', 'MAIDEN' => 'BIRTH', 'MARRIED' => 'MARRIED', 'AKA' => 'AKA',
+        'BIRTH' => 'BIRTH', 'MAIDEN' => 'MAIDEN', 'MARRIED' => 'MARRIED', 'AKA' => 'AKA',
         'IMMIGRANT' => 'IMMIGRANT', 'PROFESSIONAL' => 'PROFESSIONAL', 'FORMAL' => 'FORMAL', 'RELIGIOUS' => 'RELIGIOUS',
     ];
 
     /** Familienereignisse, die übernommen werden (siehe FamilyController::EVENT_TYPES) */
-    private const FAMILY_EVENTS = ['MARR', 'MARB', 'MARC', 'MARL', 'MARS', 'ENGA', 'DIV', 'DIVF', 'ANUL', 'CENS', 'RESI', 'EVEN'];
+    private const FAMILY_EVENTS = GedcomTags::FAMILY_EVENTS;
 
     /** Ereignisse, die es nur einmal gibt: abweichende Daten sind ein Widerspruch, kein zweites Ereignis */
     private const UNIQUE_PERSON_EVENTS = ['BIRT', 'DEAT', 'BURI', 'CREM', 'BAPM'];
@@ -60,62 +61,98 @@ final class GedcomImporter
         'INDI'    => ['NAME' => 'NAME', '_AKA' => 'NAME', '_MARNM' => 'NAME', '_MARNM_SURN' => 'NAME', '_FORMERNAME' => '',
                       'ALIA' => 'ALIA',
                       'SEX' => '', 'RESN' => '', 'NOTE' => 'NOTE', 'SOUR' => 'CIT', 'OBJE' => 'OBJE', 'ASSO' => 'ASSO',
-                      '_ASSO' => 'ASSO', 'FAMC' => 'FAMC', 'FAMS' => '',
-                      'CHAN' => '-', '_UPD' => '-', 'RIN' => '-', 'FATH' => '-', 'MOTH' => '-', 'BROT' => '-', 'SIST' => '-'],
-        'FAM'     => ['HUSB' => '', 'WIFE' => '', 'CHIL' => 'CHIL', 'NOTE' => 'NOTE', 'SOUR' => 'CIT', 'OBJE' => 'OBJE',
-                      'CHAN' => '-', '_UPD' => '-', 'RIN' => '-'],
+                      '_ASSO' => 'ASSO', 'FAMC' => 'FAMC', 'FAMS' => 'FAMS',
+                      'CHAN' => '-', '_UPD' => '-', 'RIN' => '-', 'FATH' => '-', 'MOTH' => '-', 'BROT' => '-', 'SIST' => '-',
+                      'SUBM' => '-', 'ANCI' => '-', 'DESI' => '-'],
+        'FAM'     => ['HUSB' => '', 'WIFE' => '', 'CHIL' => 'CHIL', 'NOTE' => 'NOTE', 'SOUR' => 'CIT', 'OBJE' => 'OBJE', 'RESN' => '',
+                      'REFN' => 'IDENT', 'UID' => '', '_UID' => '', 'EXID' => 'IDENT',
+                      'CHAN' => '-', '_UPD' => '-', 'RIN' => '-', 'SUBM' => '-'],
+        // Kennungen von Familien, Quellen, Archiven und Medien (siehe identifiers())
+        'IDENT'   => ['TYPE' => ''],
         'NAME'    => ['GIVN' => '', 'SURN' => '', 'NPFX' => '', 'NSFX' => '', 'SPFX' => '', 'NICK' => '', '_RUFNAME' => '',
-                      'TYPE' => 'NAMETYPE', '_MARNM' => 'NAME', '_MARNM_SURN' => 'NAME', '_AKA' => 'NAME', '_FORMERNAME' => ''],
+                      'TYPE' => 'NAMETYPE', '_MARNM' => 'NAME', '_MARNM_SURN' => 'NAME', '_AKA' => 'NAME', '_FORMERNAME' => '',
+                      'NOTE' => 'NOTE', 'SOUR' => 'CIT', 'ROMN' => 'NAMEVAR', 'FONE' => 'NAMEVAR', 'TRAN' => 'NAMEVAR'],
+        // Umschrift eines Namens (5.5.1 ROMN/FONE mit Verfahren TYPE, 7.0 TRAN mit Sprache LANG), siehe insertName
+        'NAMEVAR' => ['GIVN' => '', 'SURN' => '', 'NPFX' => '', 'NSFX' => '', 'SPFX' => '', 'NICK' => '', 'TYPE' => '', 'LANG' => ''],
         'NAMETYPE'=> ['PHRASE' => ''],
         'ALIA'    => ['NOTE' => 'NOTE'],
         'EVENT'   => ['TYPE' => '', 'DATE' => 'DATE', 'PLAC' => 'PLAC', 'AGE' => '', 'CAUS' => '', 'AGNC' => '', 'RELI' => '',
+                      'RESN' => '', 'ADDR' => 'ADDR', 'PHON' => '', 'EMAIL' => '', 'FAX' => '', 'WWW' => '',
                       'NOTE' => 'NOTE', 'SOUR' => 'CIT', 'OBJE' => 'OBJE', 'ASSO' => 'ASSO', '_ASSO' => 'ASSO',
                       '_WITN' => 'NAMEDP', '_WITNESS' => 'NAMEDP', '_GODP' => 'NAMEDP', '_GODPARENT' => 'NAMEDP',
                       'FAMC' => 'EVFAMC', 'CHAN' => '-', '_UPD' => '-', 'RIN' => '-'],
-        // Familie, in die eine Person geboren bzw. adoptiert wurde (BIRT/CHR/ADOP.FAMC): bei ADOP wird die Kindschaft
-        // „adoptiert“ (applyPedigree), wer adoptiert hat, kommt in die Notiz des Ereignisses (eventNotes)
+        // Familie, in die eine Person geboren bzw. adoptiert wurde (BIRT/CHR/ADOP.FAMC) → person_events.famc_id,
+        // wer adoptiert hat → adopted_by (noteFamc); bei ADOP wird die Kindschaft außerdem „adoptiert“ (applyPedigree)
         'EVFAMC'  => ['ADOP' => ''],
         'FEVENT'  => ['HUSB' => 'PARTNER', 'WIFE' => 'PARTNER'],   // zusätzlich zu EVENT
         'PARTNER' => ['AGE' => ''],
         'NAMEDP'  => ['NOTE' => 'NOTE'],
+        // LDS-Verordnung (BAPL, CONL, ENDL, INIL, SLGC, SLGS): Tempel, Status mit Datum, bei SLGC die Familie (FAMC)
+        'LDS'     => ['DATE' => 'DATE', 'TEMP' => '', 'PLAC' => 'PLAC', 'STAT' => 'LDSSTAT', 'NOTE' => 'NOTE', 'SOUR' => 'CIT', 'FAMC' => ''],
+        'LDSSTAT' => ['DATE' => ''],
         'DATE'    => ['TIME' => '', 'PHRASE' => ''],
-        'PLAC'    => ['MAP' => 'MAP', '_GOV' => '', '_LOC' => '', 'NOTE' => 'NOTE', 'FORM' => ''],
+        'PLAC'    => ['MAP' => 'MAP', '_GOV' => '', '_LOC' => '', 'NOTE' => 'NOTE', 'FORM' => '',
+                      'ROMN' => 'PLACVAR', 'FONE' => 'PLACVAR', 'TRAN' => 'PLACVAR'],
+        'PLACVAR' => ['TYPE' => '', 'LANG' => ''],   // Umschrift bzw. Übersetzung der Ortsangabe (placeVariants)
         'MAP'     => ['LATI' => '', 'LONG' => ''],
-        'CIT'     => ['PAGE' => '', 'DATA' => 'CITDATA', 'TEXT' => '', 'WWW' => '', '_LINK' => '', 'OBJE' => 'OBJE', 'QUAY' => ''],
-        'CITDATA' => ['TEXT' => ''],
+        'CIT'     => ['PAGE' => '', 'DATA' => 'CITDATA', 'TEXT' => '', 'WWW' => '', '_LINK' => '', 'OBJE' => 'OBJE', 'QUAY' => '',
+                      'EVEN' => 'CITEVEN', 'NOTE' => 'NOTE'],
+        'CITDATA' => ['TEXT' => '', 'DATE' => ''],
+        'CITEVEN' => ['ROLE' => 'ROLE', 'PHRASE' => ''],   // zitiertes Ereignis und Rolle darin (citedEvent)
         'OBJE'    => ['FILE' => 'FILE', 'TITL' => '', 'DATE' => '', '_DATE' => '', 'NOTE' => 'NOTE', '_PRIM' => '',
-                      'CROP' => 'CROP', 'CHAN' => '-', 'RIN' => '-'],
+                      'CROP' => 'CROP', 'FORM' => 'FILEFORM', 'SOUR' => 'CIT',
+                      'REFN' => 'IDENT', 'UID' => '', '_UID' => '', 'EXID' => 'IDENT', 'CHAN' => '-', 'RIN' => '-'],
         'OBJELINK'=> ['_PRIM' => '', 'CROP' => 'CROP'],   // Verweis „OBJE @O1@“
-        'FILE'    => ['TITL' => '', 'FORM' => '-'],
+        'FILE'    => ['TITL' => '', 'FORM' => 'FILEFORM'],
+        // Format der Datei (ergibt sich aus der Datei) und Art des Mediums (5.5.1 TYPE, 7.0 MEDI) → media.media_type
+        'FILEFORM'=> ['TYPE' => '', 'MEDI' => ''],
         'CROP'    => ['TOP' => '', 'LEFT' => '', 'HEIGHT' => '', 'WIDTH' => ''],
         'NOTE'    => ['CHAN' => '-', 'RIN' => '-'],
-        'ASSO'    => ['ROLE' => 'ROLE', 'RELA' => '', 'NOTE' => 'NOTE'],
+        'ASSO'    => ['ROLE' => 'ROLE', 'RELA' => '', 'NOTE' => 'NOTE', 'PHRASE' => ''],
         'ROLE'    => ['PHRASE' => ''],
-        'FAMC'    => ['PEDI' => '', '_FREL' => '', '_MREL' => ''],
+        'FAMC'    => ['PEDI' => '', '_FREL' => '', '_MREL' => '', 'NOTE' => 'NOTE'],
+        'FAMS'    => ['NOTE' => 'NOTE'],
         'CHIL'    => ['_FREL' => '', '_MREL' => ''],
-        'SOUR'    => ['TITL' => '', 'ABBR' => '', 'AUTH' => '', 'PUBL' => '', 'TEXT' => '', 'REPO' => 'SREPO',
-                      'NOTE' => 'NOTE', 'OBJE' => 'OBJE', 'CHAN' => '-', '_UPD' => '-', 'RIN' => '-'],
-        'SREPO'   => ['CALN' => 'CALN', 'MEDI' => ''],
+        'SOUR'    => ['TITL' => '', 'ABBR' => '', 'AUTH' => '', 'PUBL' => '', 'TEXT' => '', 'REPO' => 'SREPO', 'DATA' => 'SDATA',
+                      'NOTE' => 'NOTE', 'OBJE' => 'OBJE', 'REFN' => 'IDENT', 'UID' => '', '_UID' => '', 'EXID' => 'IDENT',
+                      'CHAN' => '-', '_UPD' => '-', 'RIN' => '-'],
+        'SREPO'   => ['CALN' => 'CALN', 'MEDI' => '', 'NOTE' => 'NOTE'],
+        // erfasste Angaben einer Quelle: Ereignisarten mit Zeitraum und Gebiet, zuständige Stelle, Notiz
+        'SDATA'   => ['EVEN' => 'SDATAEVEN', 'AGNC' => '', 'NOTE' => 'NOTE'],
+        'SDATAEVEN' => ['DATE' => '', 'PLAC' => ''],
         'CALN'    => ['MEDI' => ''],
         'REPO'    => ['NAME' => '', 'ADDR' => 'ADDR', 'PHON' => '', 'EMAIL' => '', 'WWW' => '', 'FAX' => '', 'NOTE' => 'NOTE',
-                      'CHAN' => '-', '_UPD' => '-', 'RIN' => '-'],
-        'ADDR'    => ['ADR1' => '', 'ADR2' => '', 'ADR3' => '', 'CITY' => '', 'POST' => '', 'CTRY' => '',
+                      'REFN' => 'IDENT', 'UID' => '', '_UID' => '', 'EXID' => 'IDENT', 'CHAN' => '-', '_UPD' => '-', 'RIN' => '-'],
+        'ADDR'    => ['ADR1' => '', 'ADR2' => '', 'ADR3' => '', 'CITY' => '', 'STAE' => '', 'POST' => '', 'CTRY' => '',
                       'PHON' => '', 'EMAIL' => '', 'WWW' => '', 'FAX' => ''],
-        // GEDCOM-L-Ortsdatensatz (siehe importPlaces/applyLoc): bei den übergeordneten Orten gilt der zuletzt
-        // genannte – ihre Art (politisch, kirchlich) und ihre Zeiträume werden daher gemeldet
-        '_LOC'    => ['NAME' => 'LOCNAME', 'TYPE' => 'LOCTYPE', '_GOV' => '', 'MAP' => 'MAP', '_LOC' => '',
-                      'NOTE' => 'NOTE', 'EXID' => 'EXID', 'CHAN' => '-', '_UPD' => '-'],
-        'LOCNAME' => ['DATE' => '', 'LANG' => ''],
-        'LOCTYPE' => ['_GOVTYPE' => '-'],
+        // GEDCOM-L-Ortsdatensatz (siehe importPlaces/applyLoc). Übergangen: Änderungsdatum, eindeutige Kennung,
+        // FOKO-Postleitzahl (_FPOST, von GEDCOM-L abgekündigt), GOV-Nummer der Ortsart (_GOVTYPE, steckt in der Art)
+        '_LOC'    => ['NAME' => 'LOCNAME', 'TYPE' => 'LOCTYPE', '_POST' => 'LOCFACT', '_GOV' => '', 'MAP' => 'MAP', 'RELI' => '',
+                      'EVEN' => 'LOCEVEN', '_LOC' => 'LOCLINK', '_DMGD' => 'LOCFACT', '_AIDN' => 'LOCFACT', 'NOTE' => 'NOTE',
+                      'SOUR' => 'LOCCIT', 'EXID' => 'EXID', 'CHAN' => '-', '_UPD' => '-', '_UID' => '-', 'UID' => '-', '_FPOST' => '-'],
+        'LOCNAME' => ['DATE' => '', 'LANG' => '', 'ABBR' => 'LOCABBR', 'SOUR' => 'LOCCIT'],
+        'LOCABBR' => ['TYPE' => ''],
+        'LOCTYPE' => ['_GOVTYPE' => '-', 'DATE' => '', 'SOUR' => 'LOCCIT'],
+        'LOCFACT' => ['DATE' => '', 'TYPE' => '', 'SOUR' => 'LOCCIT'],
+        'LOCLINK' => ['TYPE' => '', 'DATE' => '', 'SOUR' => 'LOCCIT'],
+        'LOCEVEN' => ['TYPE' => '', 'DATE' => '', 'NOTE' => 'NOTE', 'SOUR' => 'LOCCIT'],
+        // Quellenangaben an Ortsdaten: wie CIT, aber ohne Medien
+        'LOCCIT'  => ['PAGE' => '', 'DATA' => 'CITDATA', 'TEXT' => '', 'WWW' => '', '_LINK' => '', 'QUAY' => '',
+                      'EVEN' => 'CITEVEN', 'NOTE' => 'NOTE'],
         'EXID'    => ['TYPE' => ''],
         // Kopf: was die Datei beschreibt (Programm, Datum, Dateiname, Zeichensatz, Version, Erweiterungs-Schema),
-        // wird bewusst übergangen; gemeldet werden Urheberrechtsvermerk, Notiz und Sprache. Der Einsender selbst
+        // wird bewusst übergangen; Notiz, Urheberrechtsvermerk und Sprache kommen an den Stammbaum. Der Einsender selbst
         // (SUBM-Datensatz) wird als ganzer Datensatz gemeldet.
         'HEAD'    => ['SOUR' => '-', 'DEST' => '-', 'DATE' => '-', 'SUBM' => '-', 'SUBN' => '-', 'FILE' => '-',
-                      'GEDC' => '-', 'CHAR' => '-', 'SCHMA' => '-', 'PLAC' => 'HEADPLAC'],
+                      'GEDC' => '-', 'CHAR' => '-', 'SCHMA' => '-', 'PLAC' => 'HEADPLAC', 'NOTE' => '', 'COPR' => '', 'LANG' => ''],
         'HEADPLAC'=> ['FORM' => ''],
     ];
 
+    private ?PDOStatement $nameCitations = null;   // INSERT für Quellenangaben zu Namen (insertName)
+    private ?string $headNote = null;              // HEAD.NOTE → trees.description
+    private ?string $headCopr = null;              // HEAD.COPR → trees.copyright
+    private ?string $headLang = null;              // HEAD.LANG → trees.language (als BCP-47-Code)
+    private array $newMedia  = [];   // neu angelegte Medien: id → OBJE-Knoten (Quellenangaben, Kennungen: importMediaDetails)
     private array $notes     = [];   // NOTE-xref  → Text
     private array $repos     = [];   // REPO-xref  → Datensatz (Knoten)
     private array $repoIds   = [];   // REPO-xref  → repositories.id (beim ersten Bedarf angelegt)
@@ -139,7 +176,7 @@ final class GedcomImporter
         'repositories' => 0,
         'persons_merged' => 0, 'families_merged' => 0, 'sources_reused' => 0,
         'names_added' => 0, 'events_added' => 0, 'events_completed' => 0, 'conflicts' => 0,
-        'media' => 0, 'media_reused' => 0, 'associations' => 0,
+        'media' => 0, 'media_reused' => 0, 'media_without_file' => 0, 'associations' => 0,
     ];
 
     private bool  $merge        = false;
@@ -148,8 +185,10 @@ final class GedcomImporter
     private array $sourceTitles = [];   // normalisierter Titel → Quellen-ID
     private array $displayNames = [];   // INDI-xref → „Nachname, Vorname“ (für Meldungen)
     private array $famIds       = [];   // FAM-xref  → Familien-ID (für FAMC/PEDI)
+    private array $pendingFamc = [];   // [person_events.id, FAM-xref, ADOP] aus BIRT/CHR/ADOP/SLGC.FAMC (applyFamc)
     private array $placeInfo    = [];   // Ortsangabe → [lat, lon, gov, _LOC-xref] aus PLAC.MAP/_GOV/_LOC
     private array $locs         = [];   // _LOC-xref → Datensatz (GEDCOM-L-Ortsdatensatz)
+    private array $locNodes     = [];   // _LOC-xref → [places.id => true] (ein Datensatz kann zu mehreren Ortsangaben gehören)
     private string $headPlaceForm = '';   // HEAD.PLAC.FORM: Arten der Ebenen einer Ortsangabe („Ort, Kreis, Land“)
     private array $placeForms   = [];   // Ortsangabe → PLAC.FORM bzw. HEAD.PLAC.FORM (nur wenn eine angegeben ist)
     private ?PlaceIndex $placeIndex = null;   // Ortsangabe → places.id (fehlende Orte werden angelegt)
@@ -164,7 +203,8 @@ final class GedcomImporter
     private array $objes        = [];   // OBJE-xref → Datensatz (Knoten)
     private array $mediaIds     = [];   // OBJE-xref bzw. Inline-Schlüssel → media.id | false
     private array $mediaMime    = [];   // media.id → MIME-Typ
-    private int   $mediaMissing = 0;    // Medien, deren Datei nicht gefunden wurde
+    private array $missingPaths = [];   // FILE-Pfade der Medien, deren Datei nicht gefunden wurde
+    private bool  $v7           = false;   // GEDCOM 7 (FILE ist eine URI)
     private ?MediaLinks $links  = null;
     /** @var WeakMap<PDOStatement, string> Einfüge-Anweisung für Quellenangaben → Art ihrer Medien (MediaLinks::KINDS) */
     private WeakMap $citationKinds;
@@ -281,21 +321,33 @@ final class GedcomImporter
         foreach ($this->records('FAM') as $r)  $this->importFamily($r, $treeId);
         $this->insertAssociations();   // Beteiligte an Familienereignissen (Trauzeugen …)
         foreach ($this->records('INDI') as $r) $this->applyPedigree($r);
+        $this->applyFamc();
         $this->importPlaces($treeId);
         // Medien, auf die nichts verweist, trotzdem in die Mediathek übernehmen
         foreach (array_keys($this->objes) as $xref) $this->mediaFor(['tag' => 'OBJE', 'xref' => null, 'value' => $xref, 'children' => []]);
+        $this->importMediaDetails();
+        // Notiz im Kopf → Beschreibung des Stammbaums, wenn er noch keine hat
+        if ($this->headNote !== null) {
+            $this->db->prepare("UPDATE trees SET description = ? WHERE id = ? AND (description IS NULL OR description = '')")
+                     ->execute([self::cut($this->headNote, 65000), $treeId]);
+        }
+        // Urheberrechtsvermerk und Sprache, wenn der Stammbaum noch keine hat
+        $this->db->prepare("UPDATE trees SET copyright = COALESCE(NULLIF(copyright, ''), ?), language = COALESCE(NULLIF(language, ''), ?) WHERE id = ?")
+                 ->execute([$this->headCopr, self::cut($this->headLang, 40), $treeId]);
         $this->zip?->close();
 
         $this->countUnused();
-        if ($this->mediaMissing > 0) {
-            $this->warnings[] = match (true) {
-                $this->mediaDir !== null => "{$this->mediaMissing} Medien wurden nicht übernommen, weil ihre Datei "
-                                            . ($this->zip ? 'weder im ZIP-Archiv noch im Ordner data/import liegt.' : 'nicht im Ordner data/import liegt.'),
-                $zipPath !== null        => "{$this->mediaMissing} Medien wurden nicht übernommen, weil ihre Datei im ZIP-Archiv fehlt.",
-                default                  => "Die Datei verweist auf {$this->mediaMissing} Medien (OBJE). Medien werden nur übernommen, "
-                                            . 'wenn sie mit der GEDCOM-Datei in einem ZIP-Archiv liegen – oder wenn Sie die GEDCOM-Datei '
-                                            . 'mit den Mediendateien in den Ordner data/import laden und „Vom Webspace“ importieren.',
-            };
+        if ($this->missingPaths) {
+            $n    = count($this->missingPaths);
+            $some = implode(', ', array_map(fn($p) => "„{$p}“", array_slice($this->missingPaths, 0, 5))) . ($n > 5 ? ' …' : '');
+            $this->warnings[] = "{$n} Mediendateien wurden nicht gefunden ({$some}). Die Medien sind trotzdem übernommen – mit Titel, "
+                . 'Notizen, Quellenangaben und Verknüpfungen. Die Dateien lassen sich in der Mediathek nachreichen: einzeln am Medium oder gesammelt '
+                . 'aus dem Ordner data/import. ' . match (true) {
+                    $this->mediaDir !== null => 'Sie lagen ' . ($this->zip ? 'weder im ZIP-Archiv noch im Ordner data/import.' : 'nicht im Ordner data/import.'),
+                    $zipPath !== null        => 'Sie fehlen im ZIP-Archiv.',
+                    default                  => 'Dateien werden beim Import mitgenommen, wenn sie mit der GEDCOM-Datei in einem ZIP-Archiv '
+                                                . 'oder im Ordner data/import liegen.',
+                };
         }
 
         if ($this->stats['invalid_dates'] > 0) {
@@ -340,6 +392,7 @@ final class GedcomImporter
             throw new InvalidArgumentException('Die Datei ist keine GEDCOM-Datei (Kopfzeile „0 HEAD“ fehlt).');
         }
 
+        $this->v7 = str_starts_with($this->value($this->child($this->child($head, 'GEDC'), 'VERS')), '7');
         $header = [
             'version' => $this->value($this->child($this->child($head, 'GEDC'), 'VERS')),
             'source'  => $this->value($this->child($this->child($head, 'SOUR'), 'NAME'))
@@ -355,6 +408,9 @@ final class GedcomImporter
             if ($r['tag'] === '_LOC') $this->locs[$r['xref']]  = $r;
             if ($r['tag'] === 'OBJE') $this->objes[$r['xref']] = $r;
         }
+        $this->headNote = $this->notesOf($head);
+        $this->headCopr = self::cut($this->fullText($this->child($head, 'COPR') ?? ['value' => '']) ?: null, 500);
+        $this->headLang = GedcomTags::languageCode($this->value($this->child($head, 'LANG')));
 
         return $header;
     }
@@ -387,6 +443,9 @@ final class GedcomImporter
         if (str_starts_with($raw, "\xEF\xBB\xBF")) return [substr($raw, 3), 'UTF-8'];
         if (str_starts_with($raw, "\xFF\xFE"))     return [mb_convert_encoding(substr($raw, 2), 'UTF-8', 'UTF-16LE'), 'UTF-16'];
         if (str_starts_with($raw, "\xFE\xFF"))     return [mb_convert_encoding(substr($raw, 2), 'UTF-8', 'UTF-16BE'), 'UTF-16'];
+        // UTF-16 ohne Byte-Order-Mark (z. B. „1 CHAR UNICODE“ aus älteren Windows-Programmen): „0 HEAD“ verrät die Reihenfolge
+        if (preg_match('/^\d\x00[ \t]\x00/', $raw)) return [mb_convert_encoding($raw, 'UTF-8', 'UTF-16LE'), 'UTF-16'];
+        if (preg_match('/^\x00\d\x00[ \t]/', $raw)) return [mb_convert_encoding($raw, 'UTF-8', 'UTF-16BE'), 'UTF-16'];
 
         $declared = preg_match('/^1\s+CHAR\s+(\S+)/m', substr($raw, 0, 4000), $m) ? strtoupper($m[1]) : 'UTF-8';
 
@@ -492,33 +551,16 @@ final class GedcomImporter
     }
 
     /**
-     * Beteiligte nur als Name, ohne Verweis auf eine Person (z. B. Ahnenblatt „2 _WITN Otto Mustermann, …“,
-     * „2 _GODP Max Mustermann“): werden als Zeile in die Notiz des Ereignisses übernommen.
-     * Mit Verweis („_WITN @I12@“) werden sie zur verknüpften Person (collectAssociations).
+     * Beteiligte als Name oder Verweis (Ahnenblatt, GEDCOM-L: „2 _WITN Otto Mustermann, Franz-Xaver Gabler“,
+     * „2 _GODP @I12@“): werden zu Beteiligten am Ereignis – mit Verweis die Person, sonst nur der Name, so wie er
+     * dasteht (das Komma trennt mal Namen, mal eine Beschreibung: „Max Mustermann, Musiker“). Siehe collectAssociations.
      */
     private const NAMED_PERSON_TAGS = ['_WITN', '_WITNESS', '_GODP', '_GODPARENT'];
-    private const NAMED_PERSON_LABELS = ['_WITN' => 'Zeugen', '_WITNESS' => 'Zeugen', '_GODP' => 'Paten', '_GODPARENT' => 'Paten'];
 
-    /** Notiz eines Ereignisses: NOTE-Texte und Beteiligte, die nur als Name angegeben sind */
+    /** Notiz eines Ereignisses */
     private function eventNotes(array $event): ?string
     {
-        $lines = [];
-        foreach (self::NAMED_PERSON_LABELS as $tag => $label) {
-            foreach ($this->children($event, $tag) as $n) {
-                $v = $this->fullText($n);
-                if ($v !== '' && !preg_match('/^@[^@]+@$/', $v)) $lines[$label][] = $v;
-            }
-        }
-        $named = implode("\n", array_map(fn($label, $names) => "$label: " . implode(', ', $names), array_keys($lines), $lines));
-        // Adoption: von wem (ADOP.FAMC.ADOP HUSB/WIFE/BOTH)
-        if ($event['tag'] === 'ADOP') {
-            $by = strtoupper($this->value($this->child($this->child($event, 'FAMC'), 'ADOP')));
-            $who = ['HUSB' => 'vom Vater', 'WIFE' => 'von der Mutter', 'BOTH' => 'von beiden Eltern'][$by] ?? null;
-            if ($who !== null) $named = trim("Adoptiert $who" . ($named !== '' ? "\n$named" : ''));
-        }
-        $notes = $this->notesOf($event);
-        if ($named === '') return $notes;
-        return $notes === null ? $named : "$notes\n\n$named";
+        return $this->notesOf($event);
     }
 
     private function notesOf(array $node): ?string
@@ -533,6 +575,9 @@ final class GedcomImporter
         static $ctx = null;
         if ($ctx !== null) return $ctx;
         $ctx = self::CONTEXTS;
+        // LDS-Verordnungen haben einen eigenen Aufbau (Tempel, Status, bei SLGC die Familie)
+        foreach (GedcomTags::LDS_PERSON as $t) $ctx['INDI'][$t] = 'LDS';
+        $ctx['FAM']['SLGS'] = 'LDS';
         foreach (GedcomTags::personTypes() as $t) $ctx['INDI'][$t] ??= 'EVENT';
         foreach (self::FAMILY_EVENTS as $t)        $ctx['FAM'][$t]  ??= 'FEVENT';
         $ctx['FEVENT'] += $ctx['EVENT'];
@@ -548,12 +593,11 @@ final class GedcomImporter
     {
         $ctx  = self::contexts();
         $walk = function (array $node, string $context, string $path) use (&$walk, $ctx): void {
-            $repos = 0;
             foreach ($node['children'] as $c) {
                 $sub = $ctx[$context][$c['tag']] ?? null;
-                // eine Quelle hat nur ein Archiv mit Signatur – weitere REPO gehen verloren
-                if ($context === 'SOUR' && $c['tag'] === 'REPO' && $repos++ > 0) $sub = null;
                 if ($sub === 'OBJE' && preg_match('/^@[^@]+@$/', $this->value($c))) $sub = 'OBJELINK';
+                // Medium an der Quellenangabe eines Mediums: nicht vorgesehen
+                if ($context === 'CIT' && $c['tag'] === 'OBJE' && str_starts_with($path, 'OBJE.')) $sub = null;
                 // Maidenhead-Locator (Gitterfeld) ergibt sich aus den Koordinaten – nur ohne sie geht etwas verloren
                 if ($context === '_LOC' && $c['tag'] === '_MAIDENHEAD' && $this->child($node, 'MAP')) $sub = '-';
                 if ($sub === null) { $this->skip($c['tag'], $path); continue; }
@@ -623,7 +667,10 @@ final class GedcomImporter
         $stmt = $this->db->prepare('SELECT file_name, mime_type, width, height FROM media WHERE id = ?');
         $stmt->execute([$mediaId]);
         $m = $stmt->fetch();
-        if (!$m || !$m['width'] || !$m['height']) return null;
+        if (!$m || !$m['width'] || !$m['height']) {
+            $this->skip('CROP', 'OBJE');   // Ausschnitt in Pixeln lässt sich ohne Bildgröße (Datei fehlt) nicht umrechnen
+            return null;
+        }
         [$w, $h] = MediaStore::orientedSize(MediaStore::path($this->treeId, $m['file_name']), $m['mime_type'], (int) $m['width'], (int) $m['height']);
         $num  = fn(string $tag) => is_numeric($v = $this->value($this->child($c, $tag))) ? (float) $v : null;
         $left = $num('LEFT') ?? 0.0;
@@ -634,7 +681,7 @@ final class GedcomImporter
         ]);
     }
 
-    /** Medium zu einem OBJE-Verweis (@O1@) oder eingebetteten OBJE; null, wenn die Datei fehlt */
+    /** Medium zu einem OBJE-Verweis (@O1@) oder eingebetteten OBJE; null nur bei einem Verweis ins Leere */
     private function mediaFor(array $o): ?int
     {
         $ref = $this->value($o);
@@ -646,67 +693,223 @@ final class GedcomImporter
             $rec = $o;
         }
         if (!array_key_exists($key, $this->mediaIds)) {
-            $this->mediaIds[$key] = $rec ? ($this->createMedia($rec) ?? false) : false;
-            if ($this->mediaIds[$key] === false) {
-                $this->mediaMissing++;
-                $this->skip('OBJE');
-            }
+            $this->mediaIds[$key] = $rec ? $this->createMedia($rec) : false;
+            if ($this->mediaIds[$key] === false) $this->skip('OBJE');
         }
         return $this->mediaIds[$key] ?: null;
     }
 
     /**
-     * Datei zu einem Medium in die Mediathek übernehmen – aus dem ZIP-Archiv, sonst aus dem Ordner auf dem
-     * Webspace (gleiche Datei im Baum wird wiederverwendet); null, wenn keine Datei gefunden wird
+     * Medium anlegen. Jedes FILE des OBJE ist eine Datei des Mediums: die erste, deren Datei gefunden wird
+     * (sonst die erste überhaupt), wird die Hauptdatei, die übrigen kommen in media_files. Dateien werden aus
+     * dem ZIP-Archiv oder dem Ordner auf dem Webspace übernommen; gleiche Hauptdatei im Baum → vorhandenes Medium,
+     * ein Medium ohne Datei mit diesem Pfad bekommt sie. Fehlt eine Datei, bleibt ihr FILE in file_ref.
      */
-    private function createMedia(array $rec): ?int
+    private function createMedia(array $rec): int
     {
-        if (!$this->zip && $this->mediaDir === null) return null;
+        $files = [];
         foreach ($this->children($rec, 'FILE') as $file) {
-            $path = $this->value($file);
-            $tmp  = null;
-            if ($this->zip && ($entry = $this->lookup($this->zipIndex(), $path)) !== null) {
-                $tmp = tempnam(sys_get_temp_dir(), 'avunculus-obje-');
-                $in  = $this->zip->getStream($entry);
-                $out = fopen($tmp, 'wb');
-                if (!$in || !$out) { @unlink($tmp); continue; }
-                stream_copy_to_stream($in, $out);
-                fclose($in); fclose($out);
-                $source = $tmp;
-            } elseif ($this->mediaDir !== null && ($source = $this->lookup($this->dirIndex(), $path)) !== null) {
-                $entry = $source;   // bleibt liegen: wird kopiert, nicht verschoben
-            } else {
-                continue;
-            }
+            $raw = trim($this->value($file));
+            $files[] = ['node' => $file, 'path' => $this->localPath($raw), 'src' => MediaStore::isUrl($raw) ? null : $this->findFile($raw)];
+        }
+        $mainIdx = 0;
+        foreach ($files as $i => $f) if ($f['src']) { $mainIdx = $i; break; }
+        $main   = $files[$mainIdx] ?? ['node' => null, 'path' => '', 'src' => null];
+        $extras = array_values(array_filter($files, fn($k) => $k !== $mainIdx, ARRAY_FILTER_USE_KEY));
+        $cleanup = function () use ($files): void { foreach ($files as $f) if ($f['src']['tmp'] ?? false) @unlink($f['src']['source']); };
 
-            $checksum = sha1_file($source);
+        if ($src = $main['src']) {
             $stmt = $this->db->prepare('SELECT id, mime_type FROM media WHERE tree_id = ? AND checksum = ? LIMIT 1');
-            $stmt->execute([$this->treeId, $checksum]);
+            $stmt->execute([$this->treeId, sha1_file($src['source'])]);
             if ($found = $stmt->fetch()) {
-                if ($tmp) @unlink($tmp);
+                $cleanup();
                 $this->stats['media_reused']++;
                 $this->mediaMime[(int) $found['id']] = $found['mime_type'];
                 return (int) $found['id'];
             }
-
-            $name   = basename(str_replace('\\', '/', $entry));
-            $stored = MediaStore::store($this->treeId, $source, $name, $tmp !== null);
-            $title  = $this->fullText($this->child($file, 'TITL') ?? $this->child($rec, 'TITL') ?? []);
-            $date   = $this->value($this->child($rec, 'DATE')) ?: $this->value($this->child($rec, '_DATE'));
-            $this->db->prepare('
-                INSERT INTO media (tree_id, title, file_name, original_name, mime_type, file_size, width, height, checksum, media_date, notes)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ')->execute([
-                $this->treeId, self::cut($title, 300), $stored['file_name'], self::cut($name, 255), $stored['mime_type'],
-                $stored['file_size'], $stored['width'], $stored['height'], $stored['checksum'],
-                self::cut($date !== '' ? GedcomDate::normalize($date) : null, 100), self::cut($this->notesOf($rec), 65000),
-            ]);
-            $id = (int) $this->db->lastInsertId();
+            // Medium ohne Datei mit diesem Pfad (früherer Import): bekommt jetzt die Datei, ebenso seine weiteren Dateien
+            if ($missing = $this->missingMedia($main['path'])) {
+                $stored = MediaStore::attach($this->db, $this->treeId, $missing, $src['source'], $src['name'], $src['tmp']);
+                $this->attachExtras($missing, $extras);
+                $cleanup();
+                $this->stats['media_reused']++;
+                $this->mediaMime[$missing] = $stored['mime_type'];
+                return $missing;
+            }
+            $stored = MediaStore::store($this->treeId, $src['source'], $src['name'], $src['tmp']);
+            $id = $this->insertMedia($rec, $main['node'], [...$stored, 'original_name' => $src['name'], 'file_ref' => null]);
             $this->mediaMime[$id] = $stored['mime_type'];
-            $this->stats['media']++;
-            return $id;
+        } else {
+            // keine Datei gefunden (oder FILE ist eine URL): Medium ohne Datei, FILE in file_ref – als Pfad, wie ihn
+            // 5.5.1 schreibt (GEDCOM 7 kodiert ihn als URI, der Export dorthin wieder)
+            $path  = $main['path'];
+            $name  = self::fileBase($path);
+            $title = $this->fullText(($main['node'] ? $this->child($main['node'], 'TITL') : null) ?? $this->child($rec, 'TITL') ?? []);
+            if ($path !== '' && ($missing = $this->missingMedia($path) ?? $this->sameMedia($name, $title))) {
+                $this->attachExtras($missing, $extras);
+                $cleanup();
+                $this->stats['media_reused']++;
+                return $missing;
+            }
+            // kein Eintrag in mediaMime: ein Medium ohne Datei wird nicht von selbst Hauptbild
+            $id = $this->insertMedia($rec, $main['node'], $this->missingFile($main['node'], $rec, $path));
+            $this->stats['media_without_file']++;
+            if ($path !== '' && !MediaStore::isUrl($path)) $this->missingPaths[] = $path;
+        }
+
+        // weitere FILE → media_files
+        $ins = $this->db->prepare('INSERT INTO media_files (media_id, title, file_name, original_name, file_ref, mime_type, media_type,
+                                                            file_size, width, height, checksum, sort_order)
+                                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        foreach ($extras as $i => $f) {
+            if ($src = $f['src']) {
+                $stored = MediaStore::store($this->treeId, $src['source'], $src['name'], $src['tmp']);
+                $row = [...$stored, 'original_name' => $src['name'], 'file_ref' => null];
+            } else {
+                $row = $this->missingFile($f['node'], null, $f['path']);
+                if ($f['path'] !== '' && !MediaStore::isUrl($f['path'])) $this->missingPaths[] = $f['path'];
+            }
+            $ins->execute([$id, self::cut($this->fullText($this->child($f['node'], 'TITL') ?? []), 300), $row['file_name'],
+                           self::cut($row['original_name'], 255), self::cut($row['file_ref'], 1000), $row['mime_type'],
+                           $this->fileKind($f['node'], null), $row['file_size'], $row['width'], $row['height'], $row['checksum'], min($i, 255)]);
+        }
+        return $id;
+    }
+
+    /**
+     * Datei zu einem FILE-Pfad im ZIP-Archiv (als temporäre Kopie) oder im Ordner auf dem Webspace;
+     * null, wenn es keine gibt. ['source' => Pfad, 'name' => Dateiname, 'tmp' => temporär (verschieben statt kopieren)]
+     */
+    private function findFile(string $path): ?array
+    {
+        if ($this->zip && ($entry = MediaStore::lookupPath($this->zipIndex(), $path)) !== null) {
+            $tmp = tempnam(sys_get_temp_dir(), 'avunculus-obje-');
+            $in  = $this->zip->getStream($entry);
+            $out = fopen($tmp, 'wb');
+            if (!$in || !$out) { @unlink($tmp); return null; }
+            stream_copy_to_stream($in, $out);
+            fclose($in); fclose($out);
+            return ['source' => $tmp, 'name' => basename(str_replace('\\', '/', $entry)), 'tmp' => true];
+        }
+        if ($this->mediaDir !== null && ($source = MediaStore::lookupPath($this->dirIndex(), $path)) !== null) {
+            return ['source' => $source, 'name' => basename($source), 'tmp' => false];   // bleibt liegen: wird kopiert
         }
         return null;
+    }
+
+    /** Spalten einer Datei, die fehlt: file_ref = FILE, MIME-Typ aus FORM bzw. der Endung */
+    private function missingFile(?array $file, ?array $rec, string $path): array
+    {
+        $form = ($file ? $this->child($file, 'FORM') : null) ?? ($rec ? $this->child($rec, 'FORM') : null);
+        return ['file_name' => null, 'original_name' => self::fileBase($path), 'file_ref' => $path !== '' ? $path : null,
+                'mime_type' => MediaStore::mimeByName($path, $this->value($form)),
+                'file_size' => 0, 'width' => null, 'height' => null, 'checksum' => null];
+    }
+
+    /** Dateiname eines FILE-Pfads; null bei URLs und leerem Pfad */
+    private static function fileBase(string $path): ?string
+    {
+        return $path !== '' && !MediaStore::isUrl($path) ? basename(str_replace('\\', '/', $path)) : null;
+    }
+
+    /** Art einer Datei: 5.5.1 FILE.FORM.TYPE, 7.0 FILE.FORM.MEDI, 5.5 OBJE.FORM.TYPE */
+    private function fileKind(?array $file, ?array $rec): ?string
+    {
+        $form = ($file ? $this->child($file, 'FORM') : null) ?? ($rec ? $this->child($rec, 'FORM') : null);
+        $kind = strtoupper($this->value($this->child($form, 'MEDI')) ?: $this->value($this->child($form, 'TYPE')));
+        return in_array($kind, GedcomTags::MEDIA_TYPES, true) ? $kind : null;
+    }
+
+    /** Weitere Dateien eines vorhandenen Mediums ohne Datei nachtragen (gleicher Pfad) */
+    private function attachExtras(int $mediaId, array $extras): void
+    {
+        $stmt = $this->db->prepare('SELECT id FROM media_files WHERE media_id = ? AND file_name IS NULL AND file_ref = ? ORDER BY id LIMIT 1');
+        foreach ($extras as $f) {
+            if (!$f['src'] || $f['path'] === '') continue;
+            $stmt->execute([$mediaId, $f['path']]);
+            if (($fid = $stmt->fetchColumn()) === false) continue;
+            MediaStore::attach($this->db, $this->treeId, (int) $fid, $f['src']['source'], $f['src']['name'], $f['src']['tmp'], 'media_files');
+        }
+    }
+
+    /** FILE als Pfad: file:-URI und (GEDCOM 7) Prozent-Kodierung auflösen; URLs bleiben, wie sie sind */
+    private function localPath(string $ref): string
+    {
+        if ($ref === '' || MediaStore::isUrl($ref)) return $ref;
+        if (preg_match('#^file:(//)?#i', $ref)) {
+            $ref = rawurldecode(preg_replace('#^file:(//)?#i', '', $ref));
+            return preg_match('#^/[A-Za-z]:/#', $ref) ? substr($ref, 1) : $ref;   // file:///C:/… → C:/…
+        }
+        return $this->v7 && preg_match('/%[0-9A-Fa-f]{2}/', $ref) ? rawurldecode($ref) : $ref;
+    }
+
+    /**
+     * Medium mit Datei, das dasselbe zu sein scheint (gleicher Dateiname und Titel) – beim Import in einen
+     * bestehenden Stammbaum, wenn die Datei diesmal fehlt
+     */
+    private function sameMedia(?string $name, ?string $title): ?int
+    {
+        if ($name === null || $name === '') return null;
+        $stmt = $this->db->prepare('SELECT id FROM media WHERE tree_id = ? AND file_name IS NOT NULL AND original_name = ?
+                                    AND COALESCE(title, \'\') = ? ORDER BY id LIMIT 1');
+        $stmt->execute([$this->treeId, $name, (string) self::cut($title, 300)]);
+        return ($id = $stmt->fetchColumn()) !== false ? (int) $id : null;
+    }
+
+    /** Medium ohne Datei in diesem Baum, dessen FILE dieser Pfad war */
+    private function missingMedia(string $path): ?int
+    {
+        if ($path === '' || mb_strlen($path) > 1000) return null;
+        $stmt = $this->db->prepare('SELECT id FROM media WHERE tree_id = ? AND file_name IS NULL AND file_ref = ? ORDER BY id LIMIT 1');
+        $stmt->execute([$this->treeId, $path]);
+        return ($id = $stmt->fetchColumn()) !== false ? (int) $id : null;
+    }
+
+    /** Neues Medium mit Titel, Art, Datum und Notizen aus dem OBJE; $file: das FILE, zu dem die Datei gehört */
+    private function insertMedia(array $rec, ?array $file, array $f): int
+    {
+        $title = $this->fullText(($file ? $this->child($file, 'TITL') : null) ?? $this->child($rec, 'TITL') ?? []);
+        $date  = $this->value($this->child($rec, 'DATE')) ?: $this->value($this->child($rec, '_DATE'));
+        $this->db->prepare('
+            INSERT INTO media (tree_id, title, file_name, original_name, file_ref, mime_type, media_type, file_size, width, height, checksum, media_date, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ')->execute([
+            $this->treeId, self::cut($title, 300), $f['file_name'], self::cut($f['original_name'], 255), self::cut($f['file_ref'], 1000),
+            $f['mime_type'], $this->fileKind($file, $rec),
+            $f['file_size'], $f['width'], $f['height'], $f['checksum'],
+            self::cut($date !== '' ? GedcomDate::normalize($date) : null, 100), self::cut($this->notesOf($rec), 65000),
+        ]);
+        $id = (int) $this->db->lastInsertId();
+        $this->newMedia[$id] = $rec;
+        $this->stats['media']++;
+        return $id;
+    }
+
+    /** Quellenangaben und Kennungen der neu angelegten Medien – erst jetzt, wenn alle Quellen bekannt sind */
+    private function importMediaDetails(): void
+    {
+        $stmt = $this->newMedia ? $this->citationInsert('media_citations', 'media_id') : null;
+        foreach ($this->newMedia as $id => $rec) {
+            $i = 0;
+            foreach ($this->children($rec, 'SOUR') as $s) $this->importCitation($s, $id, $i, $stmt) && $i++;
+            $this->saveIdentifiers('media', $id, $rec);
+        }
+        $this->newMedia = [];
+    }
+
+    /** REFN (mit TYPE), UID/_UID und EXID (mit TYPE) eines Datensatzes als Kennungen speichern */
+    private function saveIdentifiers(string $owner, int $ownerId, array $rec): void
+    {
+        $rows = [];
+        foreach ($rec['children'] as $c) {
+            $tag = $c['tag'] === '_UID' ? 'UID' : $c['tag'];
+            if (!in_array($tag, Identifiers::KINDS, true) || trim($c['value']) === '') continue;
+            $type = $this->value($this->child($c, 'TYPE'));
+            // 5.5.1 kennt kein EXID: der Export schreibt es als REFN mit der URI als Art
+            if ($tag === 'REFN' && preg_match('#^https?://\S+$#i', $type)) $tag = 'EXID';
+            $rows[] = ['kind' => $tag, 'value' => $c['value'], 'type' => $type];
+        }
+        if ($rows) (new Identifiers($this->db))->add($owner, $ownerId, $rows);
     }
 
     /** Pfadende (klein) → Eintragsname im ZIP-Archiv, für jeden Eintrag alle Enden („a/b/c.jpg“, „b/c.jpg“, „c.jpg“) */
@@ -717,61 +920,16 @@ final class GedcomImporter
             for ($i = 0; $i < $this->zip->numFiles; $i++) {
                 $name = (string) $this->zip->getNameIndex($i);
                 if (str_ends_with($name, '/') || str_starts_with($name, '__MACOSX/') || str_contains($name, '/._')) continue;
-                self::addTails($this->zipIndex, str_replace('\\', '/', $name), $name);
+                MediaStore::addTails($this->zipIndex, str_replace('\\', '/', $name), $name);
             }
         }
         return $this->zipIndex;
     }
 
-    /**
-     * Pfadende (klein) → Pfad, für alle Dateien im Medienordner samt Unterordnern. Versteckte Dateien und
-     * symbolische Links werden übergangen – übernommen wird nur, was wirklich in diesem Ordner liegt.
-     */
+    /** Pfadende (klein) → Pfad, für alle Dateien im Medienordner samt Unterordnern (MediaStore::indexDir) */
     private function dirIndex(): array
     {
-        if ($this->dirIndex === null) {
-            $this->dirIndex = [];
-            $root = rtrim(str_replace('\\', '/', (string) realpath($this->mediaDir)), '/');
-            $it = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(
-                new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS | FilesystemIterator::UNIX_PATHS),
-                fn(SplFileInfo $f) => !str_starts_with($f->getFilename(), '.') && !$f->isLink()
-            ));
-            foreach ($it as $f) {
-                if (!$f->isFile()) continue;
-                $abs = str_replace('\\', '/', $f->getPathname());
-                self::addTails($this->dirIndex, substr($abs, strlen($root) + 1), $abs);
-            }
-        }
-        return $this->dirIndex;
-    }
-
-    /** Alle Enden eines relativen Pfads (klein geschrieben) als Schlüssel auf $target eintragen; das erste gewinnt */
-    private static function addTails(array &$index, string $relative, string $target): void
-    {
-        $parts = explode('/', mb_strtolower($relative));
-        for ($k = 0, $n = count($parts); $k < $n; $k++) {
-            $index[implode('/', array_slice($parts, $k))] ??= $target;
-        }
-    }
-
-    /**
-     * Eintrag zu einem FILE-Pfad. Programme schreiben absolute Windows-Pfade („C:\Fotos\Oma.jpg“),
-     * relative Pfade oder URLs – gesucht wird daher über das Pfadende, vom längsten zum kürzesten
-     * (zuletzt nur der Dateiname).
-     */
-    private function lookup(array $index, string $path): ?string
-    {
-        $path = trim($path);
-        if ($path === '') return null;
-        foreach (array_unique([$path, rawurldecode($path)]) as $p) {
-            $p = preg_replace('#^file:(//)?#i', '', str_replace('\\', '/', $p));
-            $parts = array_values(array_filter(explode('/', mb_strtolower($p)), fn($x) => $x !== '' && $x !== '.'));
-            for ($k = 0, $n = count($parts); $k < $n; $k++) {
-                $tail = implode('/', array_slice($parts, $k));
-                if (isset($index[$tail])) return $index[$tail];
-            }
-        }
-        return null;
+        return $this->dirIndex ??= MediaStore::indexDir($this->mediaDir);
     }
 
     /** Nicht übernommenen Tag zählen; $path: wo er steht (z. B. INDI.BIRT), leer für ganze Datensätze */
@@ -811,6 +969,7 @@ final class GedcomImporter
                 'gov' => self::cut($this->value($this->child($plac, '_GOV')), 60),
                 'loc' => $this->value($this->child($plac, '_LOC')) ?: null,
                 'note' => $this->notesOf($plac ?? []),
+                'vars' => $this->placeVariants($plac),
             ];
             if (array_filter($info)) $this->placeInfo[$place] = $info;
         }
@@ -819,6 +978,27 @@ final class GedcomImporter
             if ($form !== '') $this->placeForms[$place] = $form;
         }
         return $place;
+    }
+
+    /**
+     * Umschriften und Übersetzungen einer Ortsangabe → [[variant, name, method, language], …]:
+     * 5.5.1 ROMN/FONE mit Verfahren (TYPE); 7.0 TRAN mit Sprache (LANG) – „und-Latn[-x-Verfahren]“ ist eine
+     * Umschrift, „und-x-phonetic[-Verfahren]“ eine Lautschrift (so schreibt sie der Export), sonst eine Übersetzung
+     */
+    private function placeVariants(?array $plac): array
+    {
+        $out = [];
+        foreach ($plac['children'] ?? [] as $v) {
+            if (!in_array($v['tag'], ['ROMN', 'FONE', 'TRAN'], true) || ($name = self::cut($v['value'], 200)) === null) continue;
+            if ($v['tag'] !== 'TRAN') { $out[] = [$v['tag'], $name, self::cut($this->value($this->child($v, 'TYPE')), 120), null]; continue; }
+            $lang = $this->value($this->child($v, 'LANG'));
+            if (preg_match('/^und-(Latn(?:-x-(.+))?|x-phonetic(?:-(.+))?)$/', $lang, $m)) {
+                $out[] = [str_starts_with($m[1], 'Latn') ? 'ROMN' : 'FONE', $name, self::cut(($m[2] ?? '') ?: ($m[3] ?? ''), 120), null];
+            } else {
+                $out[] = ['TRAN', $name, null, self::cut($lang, 40)];
+            }
+        }
+        return $out;
     }
 
     /** Ort zur Ortsangabe (fehlende Orte werden angelegt) */
@@ -850,11 +1030,11 @@ final class GedcomImporter
 
     private function importPlaceInfo(): void
     {
-        if (!$this->placeInfo) return;
+        if (!$this->placeInfo && !$this->locs) return;
         $index = $this->placeIndex;
         $fill  = $this->db->prepare('UPDATE places SET latitude = COALESCE(latitude, ?), longitude = COALESCE(longitude, ?),
                                      gov_id = COALESCE(gov_id, ?), place_type = COALESCE(place_type, ?) WHERE id = ?');
-        $done  = [];
+        $matched = [];   // places.id → [_LOC-xref, Nr. des passenden Namens]
 
         foreach ($this->placeInfo as $place => $info) {
             $id = $index->resolve((string) $place);
@@ -865,29 +1045,80 @@ final class GedcomImporter
                 $this->db->prepare("UPDATE places SET notes = ? WHERE id = ? AND (notes IS NULL OR notes = '')")
                          ->execute([self::cut($info['note'], 65000), $id]);
             }
-
-            // _LOC-Kette nach oben gehen und den Teilen der Ortsangabe über den Namen zuordnen;
-            // Ebenen, die in der Ortsangabe fehlen (z. B. Regierungsbezirk), werden übersprungen
-            $path = $index->path($id);
-            $i    = count($path) - 1;
-            $seen = [];
-            for ($loc = $info['loc']; $loc && $i >= 0 && isset($this->locs[$loc]) && !isset($seen[$loc]); ) {
-                $seen[$loc] = true;
-                $rec   = $this->locs[$loc];
-                $names = $this->children($rec, 'NAME');
-                $match = array_filter($names, fn($n) => mb_strtolower($this->value($n)) === mb_strtolower($path[$i]['name']));
-                if ($match) {
-                    $nodeId = $path[$i]['id'];
-                    if (!isset($done[$nodeId])) {
-                        $done[$nodeId] = true;
-                        $this->applyLoc($rec, $nodeId, $fill, array_key_first($match));
-                    }
-                    $i--;
-                }
-                $parents = $this->children($rec, '_LOC');
-                $loc = $parents ? $this->value(end($parents)) : null;   // bei mehreren der zuletzt genannte (aktuelle)
-            }
+            if ($info['vars']) $this->addPlaceVariants($id, $info['vars']);
+            if ($info['loc']) $this->matchLocChain($info['loc'], $index->path($id), $matched);
         }
+        // Datensätze ohne Ortsangabe (übergeordnete Orte, frühere Zugehörigkeiten): als Orte anlegen – unter dem
+        // zuletzt genannten übergeordneten Ort
+        foreach (array_keys($this->locs) as $xref) $this->locPlace((string) $xref, $matched);
+        foreach ($matched as $placeId => [$xref, $nameNo]) $this->applyLoc($this->locs[$xref], (int) $placeId, $fill, $nameNo);
+    }
+
+    /**
+     * Die _LOC-Kette einer Ortsangabe nach oben gehen und die Datensätze den Ebenen der Ortsangabe über den Namen
+     * zuordnen. Ebenen, die in der Ortsangabe fehlen (z. B. Regierungsbezirk) oder die keinen Datensatz haben, werden
+     * übersprungen. Von mehreren übergeordneten Orten gilt der, dessen Name in der Ortsangabe steht, sonst der
+     * zuletzt genannte (aktuelle).
+     */
+    private function matchLocChain(string $loc, array $path, array &$matched): void
+    {
+        $i    = count($path) - 1;
+        $seen = [];
+        for ($x = $loc; $x !== null && $i >= 0 && isset($this->locs[$x]) && !isset($seen[$x]); ) {
+            $seen[$x] = true;
+            for ($j = $i; $j >= 0 && $this->locNameNo($x, $path[$j]['name']) === null; $j--);
+            if ($j >= 0) {
+                $node = (int) $path[$j]['id'];
+                $matched[$node] ??= [$x, $this->locNameNo($x, $path[$j]['name'])];
+                $this->locNodes[$x][$node] = true;
+                $i = $j - 1;
+            }
+            $links = array_map(fn($l) => $this->value($l), $this->children($this->locs[$x], '_LOC'));
+            $next  = null;
+            for ($j = $i; $j >= 0 && $next === null; $j--) {
+                foreach ($links as $l) {
+                    if (isset($this->locs[$l]) && $this->locNameNo($l, $path[$j]['name']) !== null) { $next = $l; break; }
+                }
+            }
+            $x = $next ?? ($links ? end($links) : null);
+        }
+    }
+
+    /** Nummer des Namens (NAME) eines _LOC-Datensatzes, der $name lautet, sonst null */
+    private function locNameNo(string $xref, string $name): ?int
+    {
+        foreach ($this->children($this->locs[$xref], 'NAME') as $k => $n) {
+            if (mb_strtolower($this->value($n)) === mb_strtolower($name)) return $k;
+        }
+        return null;
+    }
+
+    /** Ort eines _LOC-Datensatzes – zugeordnet oder (unter dem zuletzt genannten übergeordneten Ort) angelegt */
+    private function locPlace(string $xref, array &$matched, array $stack = []): ?int
+    {
+        if (isset($this->locNodes[$xref])) return (int) array_key_first($this->locNodes[$xref]);
+        if (!isset($this->locs[$xref]) || isset($stack[$xref])) return null;
+        $stack[$xref] = true;
+        $rec   = $this->locs[$xref];
+        $name  = $this->value($this->child($rec, 'NAME'));
+        if ($name === '') return null;
+        $links  = $this->children($rec, '_LOC');
+        $parent = $links ? $this->locPlace($this->value(end($links)), $matched, $stack) : null;
+        $id     = $this->placeIndex->child($parent, $name);
+        if ($id === null) return null;
+        $this->locNodes[$xref][$id] = true;
+        $matched[$id] ??= [$xref, 0];
+        return $id;
+    }
+
+    /** Ort eines übergeordneten _LOC-Datensatzes: bevorzugt der, der in der Ortshierarchie über $placeId steht */
+    private function locTarget(string $xref, int $placeId): ?int
+    {
+        $nodes = array_keys($this->locNodes[$xref] ?? []);
+        if (!$nodes) return null;
+        $above = array_column($this->placeIndex->path($placeId), 'id');
+        foreach ($nodes as $n) if (in_array($n, $above, true) && $n !== $placeId) return (int) $n;
+        return (int) $nodes[0];
     }
 
     /**
@@ -917,13 +1148,43 @@ final class GedcomImporter
         }
     }
 
+    /** Umschriften einer Ortsangabe an den Ort hängen, soweit er sie noch nicht hat */
+    private function addPlaceVariants(int $placeId, array $vars): void
+    {
+        // gleiche Schreibweise nur einmal (5.5.1 schreibt eine Übersetzung als Umschrift – Orte gelten für alle Bäume)
+        $stmt = $this->db->prepare('SELECT LOWER(name), MAX(sort_order) FROM place_names WHERE place_id = ? GROUP BY LOWER(name)');
+        $stmt->execute([$placeId]);
+        $known = [];
+        $order = 0;
+        foreach ($stmt->fetchAll(PDO::FETCH_NUM) as [$n, $o]) { $known[$n] = true; $order = max($order, (int) $o + 1); }
+        $ins = $this->db->prepare('INSERT INTO place_names (place_id, name, language, variant, method, sort_order) VALUES (?, ?, ?, ?, ?, ?)');
+        foreach ($vars as [$variant, $name, $method, $lang]) {
+            $key = mb_strtolower($name);
+            if (isset($known[$key])) continue;
+            $known[$key] = true;
+            $ins->execute([$placeId, $name, $lang, $variant, $method, min($order++, 255)]);
+        }
+    }
+
+    /**
+     * Angaben eines GEDCOM-L-Ortsdatensatzes an einen Ort übernehmen; vorhandene Angaben bleiben, Listen werden
+     * ergänzt (gleiche Einträge nur einmal). $matched: Nummer des Namens, unter dem der Ort in der Ortsangabe steht.
+     */
     private function applyLoc(array $rec, int $placeId, PDOStatement $fill, int $matched): void
     {
         $map  = $this->child($rec, 'MAP');
         $lat  = self::coordinate($this->value($this->child($map, 'LATI')), 'N', 'S');
         $lon  = self::coordinate($this->value($this->child($map, 'LONG')), 'E', 'W');
-        $type = preg_replace('/^\d+\s+/', '', $this->value($this->child($rec, 'TYPE')));   // GOV-Typnummer („39 Ort“) weglassen
-        // GEDCOM 7: externe Kennungen – GOV und Wikidata haben eigene Felder
+        // Ortsart: die ohne Zeitraum bzw. die bis heute gültige, sonst die letzte; weitere werden eigene Angaben
+        $types = $this->children($rec, 'TYPE');
+        $main  = null;
+        foreach ($types as $k => $t) {
+            $d = strtoupper($this->value($this->child($t, 'DATE')));
+            if ($d === '' || (str_starts_with($d, 'FROM') && !str_contains($d, ' TO ')) || str_starts_with($d, 'AFT')) { $main = $k; break; }
+        }
+        if ($main === null && $types) $main = array_key_last($types);
+        $type = $main !== null ? self::locType($this->value($types[$main])) : null;
+        // GEDCOM 7: externe Kennungen – GOV und Wikidata haben eigene Felder; 5.5.1: Wikidata als _AIDN
         $gov = $this->value($this->child($rec, '_GOV'));
         $wd  = null;
         foreach ($this->children($rec, 'EXID') as $x) {
@@ -935,22 +1196,184 @@ final class GedcomImporter
         $fill->execute([$lat !== null && $lon !== null ? $lat : null, $lat !== null && $lon !== null ? $lon : null,
                         self::cut($gov, 60), self::cut($type, 60), $placeId]);
         $notes = $this->notesOf($rec);
-        if ($notes !== null || $wd !== null) {
-            $this->db->prepare("UPDATE places SET notes = COALESCE(NULLIF(notes, ''), ?), wikidata_id = COALESCE(wikidata_id, ?) WHERE id = ?")
-                     ->execute([self::cut($notes, 65000), $wd, $placeId]);
+        $name  = $this->children($rec, 'NAME')[$matched] ?? null;
+        $this->db->prepare("UPDATE places SET notes = COALESCE(NULLIF(notes, ''), ?), religion = COALESCE(religion, ?),
+                                              name_language = COALESCE(name_language, ?), name_date = COALESCE(name_date, ?) WHERE id = ?")
+                 ->execute([self::cut($notes, 65000), self::cut($this->value($this->child($rec, 'RELI')), 120),
+                            self::cut(GedcomTags::languageCode($this->value($this->child($name, 'LANG'))), 40),
+                            self::cut($this->value($this->child($name, 'DATE')), 100), $placeId]);
+        $this->placeCitations($rec, $placeId, 'PLACE');
+
+        // Hauptname: Abkürzungen und Quellenangaben
+        if ($name !== null) {
+            foreach ($this->children($name, 'ABBR') as $a) {
+                $this->addPlaceFact($placeId, null, 'ABBR', $this->value($a), $this->value($this->child($a, 'TYPE')), null, null, null);
+            }
+            $this->placeCitations($name, $placeId, 'NAME');
         }
 
-        $stmt = $this->db->prepare('SELECT LOWER(name) FROM place_names WHERE place_id = ?');
+        // Ortsarten: die eigene (samt Zeitraum und Quellen), wenn sie die des Orts ist – sonst eine weitere
+        $stmt = $this->db->prepare('SELECT place_type FROM places WHERE id = ?');
         $stmt->execute([$placeId]);
-        $known = array_flip($stmt->fetchAll(PDO::FETCH_COLUMN));
+        $own = mb_strtolower(trim((string) $stmt->fetchColumn()));
+        foreach ($types as $k => $t) {
+            $value = self::locType($this->value($t));
+            $date  = $this->value($this->child($t, 'DATE'));
+            if ($k === $main && $value !== null && mb_strtolower($value) === $own) {
+                $this->db->prepare("UPDATE places SET type_date = COALESCE(type_date, ?) WHERE id = ?")->execute([self::cut($date, 100), $placeId]);
+                $this->placeCitations($t, $placeId, 'TYPE');
+            } elseif ($value !== null) {
+                $this->addPlaceFact($placeId, null, 'TYPE', $value, null, $date, null, $t);
+            }
+        }
+
+        // weitere Namen samt Abkürzungen und Quellenangaben
+        $stmt = $this->db->prepare('SELECT LOWER(name), id FROM place_names WHERE place_id = ? ORDER BY sort_order, id');
+        $stmt->execute([$placeId]);
+        $known = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_NUM) as [$lower, $nid]) $known[$lower] ??= (int) $nid;
         $ins   = $this->db->prepare('INSERT INTO place_names (place_id, name, language, date_period, sort_order) VALUES (?, ?, ?, ?, ?)');
         $order = count($known);
         foreach ($this->children($rec, 'NAME') as $k => $n) {
-            $name = self::cut($this->value($n), 200);
-            if ($k === $matched || $name === null || isset($known[mb_strtolower($name)])) continue;
-            $known[mb_strtolower($name)] = true;
-            $ins->execute([$placeId, $name, self::cut($this->value($this->child($n, 'LANG')), 40),
-                           self::cut($this->value($this->child($n, 'DATE')), 100), min($order++, 255)]);
+            $other = self::cut($this->value($n), 200);
+            if ($k === $matched || $other === null) continue;
+            $nameId = $known[mb_strtolower($other)] ?? null;
+            if ($nameId === null) {
+                $ins->execute([$placeId, $other, self::cut(GedcomTags::languageCode($this->value($this->child($n, 'LANG'))), 40),
+                               self::cut($this->value($this->child($n, 'DATE')), 100), min($order++, 255)]);
+                $nameId = $known[mb_strtolower($other)] = (int) $this->db->lastInsertId();
+            }
+            foreach ($this->children($n, 'ABBR') as $a) {
+                $this->addPlaceFact($placeId, $nameId, 'ABBR', $this->value($a), $this->value($this->child($a, 'TYPE')), null, null, null);
+            }
+            $this->placeCitations($n, $nameId, 'OTHER');
+        }
+
+        // Postleitzahlen, Kennzahlen, amtliche Kennungen, Ereignisse
+        foreach (['_POST' => 'POST', '_DMGD' => 'DMGD', '_AIDN' => 'AIDN', 'EVEN' => 'EVEN'] as $tag => $fact) {
+            foreach ($this->children($rec, $tag) as $f) {
+                $kind = $this->value($this->child($f, 'TYPE'));
+                if ($tag === '_AIDN' && stripos($kind, 'wikidata') !== false && preg_match('/^Q\d+$/i', $this->value($f))) {
+                    $wd ??= strtoupper($this->value($f));
+                    continue;
+                }
+                $this->addPlaceFact($placeId, null, $fact, $this->value($f), $kind, $this->value($this->child($f, 'DATE')),
+                                    $tag === 'EVEN' ? $this->notesOf($f) : null, $f);
+            }
+        }
+        if ($wd !== null) $this->db->prepare('UPDATE places SET wikidata_id = COALESCE(wikidata_id, ?) WHERE id = ?')->execute([$wd, $placeId]);
+
+        // übergeordnete Orte: der Oberort der Ortsliste ohne weitere Angaben ergibt sich aus der Hierarchie; kirchliche
+        // Zugehörigkeit nach Jahren ist eine Pfarrei; alles andere wird eine Zugehörigkeit mit Art, Zeitraum und Quellen
+        $stmt = $this->db->prepare('SELECT parent_id FROM places WHERE id = ?');
+        $stmt->execute([$placeId]);
+        $structural = (int) $stmt->fetchColumn();
+        foreach ($this->children($rec, '_LOC') as $l) {
+            $target = $this->locTarget($this->value($l), $placeId);
+            if ($target === null || $target === $placeId) continue;
+            $kind = strtoupper($this->value($this->child($l, 'TYPE')));
+            if (!in_array($kind, ['POLI', 'RELI', 'GEOG', 'CULT'], true)) $kind = 'POLI';
+            $date = $this->value($this->child($l, 'DATE'));
+            $hasSources = (bool) $this->children($l, 'SOUR');
+            if ($kind === 'POLI' && $date === '' && !$hasSources && $target === $structural) continue;
+            if ($kind === 'RELI' && !$hasSources && ($years = self::locYears($date)) !== null) {
+                $this->addParish($placeId, $target, ...$years);
+                continue;
+            }
+            $stmt = $this->db->prepare('SELECT id FROM place_jurisdictions WHERE place_id = ? AND parent_id = ? AND kind = ? AND date_period <=> ?');
+            $stmt->execute([$placeId, $target, $kind, self::cut($date, 100)]);
+            $jid = (int) $stmt->fetchColumn();
+            if (!$jid) {
+                $cnt = $this->db->prepare('SELECT COUNT(*) FROM place_jurisdictions WHERE place_id = ?');
+                $cnt->execute([$placeId]);
+                $this->db->prepare('INSERT INTO place_jurisdictions (place_id, parent_id, kind, date_period, sort_order) VALUES (?, ?, ?, ?, ?)')
+                         ->execute([$placeId, $target, $kind, self::cut($date, 100), min((int) $cnt->fetchColumn(), 255)]);
+                $jid = (int) $this->db->lastInsertId();
+            }
+            $this->placeCitations($l, $placeId, 'JURIS', null, $jid);
+        }
+    }
+
+    /** Ortsart ohne vorangestellte GOV-Typnummer („39 Ort“ → „Ort“) */
+    private static function locType(string $v): ?string
+    {
+        return self::cut(preg_replace('/^\d+\s+/', '', $v), 60);
+    }
+
+    /** Zeitraum aus ganzen Jahren („FROM 1800 TO 1850“, „FROM 1800“, „TO 1850“, leer) → [von, bis], sonst null */
+    private static function locYears(string $date): ?array
+    {
+        $d = strtoupper(trim($date));
+        if ($d === '') return [null, null];
+        if (!preg_match('/^(?:FROM (\d{1,4}))?\s*(?:TO (\d{1,4}))?$/', $d, $m)) return null;
+        return [($m[1] ?? '') !== '' ? (int) $m[1] : null, ($m[2] ?? '') !== '' ? (int) $m[2] : null];
+    }
+
+    /** Pfarrei-Zuordnung ergänzen, falls neu */
+    private function addParish(int $placeId, int $parishId, ?int $from, ?int $to): void
+    {
+        $stmt = $this->db->prepare('SELECT COUNT(*) FROM place_parishes WHERE place_id = ? AND parish_id = ? AND year_from <=> ? AND year_to <=> ?');
+        $stmt->execute([$placeId, $parishId, $from, $to]);
+        if ((int) $stmt->fetchColumn()) return;
+        $cnt = $this->db->prepare('SELECT COUNT(*) FROM place_parishes WHERE place_id = ?');
+        $cnt->execute([$placeId]);
+        $this->db->prepare('INSERT INTO place_parishes (place_id, parish_id, year_from, year_to, sort_order) VALUES (?, ?, ?, ?, ?)')
+                 ->execute([$placeId, $parishId, $from, $to, min((int) $cnt->fetchColumn(), 255)]);
+    }
+
+    /** Weitere Angabe zum Ort (place_facts) ergänzen, falls neu, samt Quellenangaben ($node.SOUR) */
+    private function addPlaceFact(int $placeId, ?int $nameId, string $fact, string $value, string $kind, ?string $date,
+                                  ?string $notes, ?array $node): void
+    {
+        if ($kind === '–') $kind = '';   // Platzhalter des Exports für eine fehlende, aber vorgeschriebene Art
+        $row = [self::cut($value, 250), self::cut($kind, 120), self::cut($date, 100)];
+        if ($row[0] === null && $row[1] === null && $notes === null) return;
+        $stmt = $this->db->prepare('SELECT id FROM place_facts WHERE place_id = ? AND place_name_id <=> ? AND fact = ?
+                                    AND value <=> ? AND kind <=> ? AND date_period <=> ?');
+        $stmt->execute([$placeId, $nameId, $fact, ...$row]);
+        $id = (int) $stmt->fetchColumn();
+        if (!$id) {
+            $cnt = $this->db->prepare('SELECT COUNT(*) FROM place_facts WHERE place_id = ?');
+            $cnt->execute([$placeId]);
+            $this->db->prepare('INSERT INTO place_facts (place_id, place_name_id, fact, value, kind, date_period, notes, sort_order)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+                     ->execute([$placeId, $nameId, $fact, ...$row, self::cut($notes, 65000), min((int) $cnt->fetchColumn(), 255)]);
+            $id = (int) $this->db->lastInsertId();
+        }
+        if ($node !== null) $this->placeCitations($node, $placeId, 'FACT', $id);
+    }
+
+    /**
+     * Quellenangaben ($node.SOUR) zu Ortsdaten dieses Stammbaums ergänzen (gleiche Quelle + Seite nur einmal).
+     * $part: PLACE, NAME, TYPE, FACT ($factId), JURIS ($jurisdictionId) → place_citations; OTHER → place_name_citations
+     * eines anderen Namens ($ownerId ist dann dessen ID).
+     */
+    private function placeCitations(array $node, int $ownerId, string $part, ?int $factId = null, ?int $jurisdictionId = null): void
+    {
+        if (!$this->children($node, 'SOUR')) return;
+        $tree = (int) $this->treeId;
+        if ($part === 'OTHER') {
+            [$table, $ownerCol, $fixed] = ['place_name_citations', 'place_name_id', ['tree_id' => $tree]];
+        } else {
+            [$table, $ownerCol, $fixed] = ['place_citations', 'place_id',
+                ['tree_id' => $tree, 'part' => $part, 'fact_id' => $factId, 'jurisdiction_id' => $jurisdictionId]];
+        }
+        // feste Werte kommen aus dem Code (Zahlen bzw. Kürzel) und stehen direkt in der Anweisung
+        $sql   = fn($v) => $v === null ? 'NULL' : (is_int($v) ? (string) $v : $this->db->quote($v));
+        $where = implode(' AND ', array_map(fn($c, $v) => "$c <=> " . $sql($v), array_keys($fixed), $fixed));
+        $q = $this->db->prepare("SELECT source_id, page, MAX(sort_order) AS so FROM $table WHERE $ownerCol = ? AND $where GROUP BY source_id, page");
+        $q->execute([$ownerId]);
+        $seen  = [];
+        $order = 0;
+        foreach ($q->fetchAll() as $c) {
+            $seen[($c['source_id'] ?? '') . '|' . DuplicateMatcher::normalize($c['page'])] = true;
+            $order = max($order, (int) $c['so'] + 1);
+        }
+        $stmt = $this->db->prepare("INSERT INTO $table (" . implode(', ', array_keys($fixed)) . ", $ownerCol, source_id, page, transcription, url,
+                                                         entry_date, cited_event, cited_role, notes, quality, sort_order)
+                                    VALUES (" . implode(', ', array_map($sql, $fixed)) . ', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        foreach ($this->children($node, 'SOUR') as $s) {
+            $this->importCitation($s, $ownerId, $order, $stmt, $seen) && $order++;
         }
     }
 
@@ -1113,6 +1536,7 @@ final class GedcomImporter
      */
     private function repositoryFor(string $ref, int $treeId): ?int
     {
+        if ($ref === '@VOID@') return null;   // GEDCOM 7: Archiv unbekannt, nur Signatur
         $isPtr = (bool) preg_match('/^@[^@]+@$/', $ref);
         if ($isPtr && isset($this->repoIds[$ref])) return $this->repoIds[$ref];
 
@@ -1127,35 +1551,18 @@ final class GedcomImporter
             return $isPtr ? $this->repoIds[$ref] = $this->repoNames[$key] : $this->repoNames[$key];
         }
 
-        $addr = $node ? $this->child($node, 'ADDR') : null;
-        $street = $addr ? trim(implode("\n", array_filter([
-            $this->fullText($addr),
-            $this->value($this->child($addr, 'ADR1')),
-            $this->value($this->child($addr, 'ADR2')),
-            $this->value($this->child($addr, 'ADR3')),
-        ]))) : '';
-        // PHON/EMAIL/WWW stehen je nach Version am Archiv oder unter ADDR
-        $contact = fn(string $tag) => $node ? ($this->value($this->child($node, $tag)) ?: $this->value($this->child($addr, $tag))) : '';
-
+        $a = $this->address($node);
         $this->db->prepare('
-            INSERT INTO repositories (tree_id, name, address, postal_code, city, country, phone, email, website, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO repositories (tree_id, name, address, postal_code, city, state, country, phone, email, fax, website, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ')->execute([
-            $treeId,
-            self::cut($name, 300),
-            self::cut($street, 65000),
-            self::cut($addr ? $this->value($this->child($addr, 'POST')) : null, 20),
-            self::cut($addr ? $this->value($this->child($addr, 'CITY')) : null, 120),
-            self::cut($addr ? $this->value($this->child($addr, 'CTRY')) : null, 120),
-            self::cut($contact('PHON'), 60),
-            self::cut($contact('EMAIL'), 200),
-            self::cut($contact('WWW'), 500),
-            self::cut(trim(implode("\n", array_filter([
-                $node ? $this->notesOf($node) : null,
-                ($fax = $contact('FAX')) !== '' ? "Fax: $fax" : null,   // kein eigenes Feld – Fax in die Notiz
-            ]))) ?: null, 65000),
+            $treeId, self::cut($name, 300),
+            $a['address'], self::cut($a['postal_code'], 20), $a['city'], $a['state'], $a['country'],
+            self::cut($a['phone'], 60), self::cut($a['email'], 200), $a['fax'], $a['website'],
+            self::cut($node ? $this->notesOf($node) : null, 65000),
         ]);
         $id = (int) $this->db->lastInsertId();
+        if ($node) $this->saveIdentifiers('repository', $id, $node);
         $this->repoNames[$key] ??= $id;
         if ($isPtr) $this->repoIds[$ref] = $id;
         $this->stats['repositories']++;
@@ -1164,17 +1571,26 @@ final class GedcomImporter
 
     private function importSource(array $r, int $treeId): void
     {
-        // Archiv (REPO) mit Signatur (CALN) und Medium (MEDI)
-        $repo         = $this->child($r, 'REPO');
-        $repositoryId = $repo ? $this->repositoryFor($this->value($repo), $treeId) : null;
-        $caln         = $repo ? $this->child($repo, 'CALN') : null;
-        $callNumber   = $caln ? $this->value($caln) : null;
-        $media        = strtoupper($this->value($this->child($caln, 'MEDI')) ?: $this->value($this->child($repo, 'MEDI')));
-        $mediaType    = in_array($media, GedcomTags::MEDIA_TYPES, true) ? $media : null;
+        // Archive (REPO) mit Signaturen (CALN) und Medium (MEDI): je Signatur ein Eintrag, die Notiz am ersten des Archivs.
+        // Der erste Eintrag kommt in sources, die übrigen in source_repositories.
+        $repos = [];
+        foreach ($this->children($r, 'REPO') as $repo) {
+            $repoId = $this->repositoryFor($this->value($repo), $treeId);
+            $notes  = $this->notesOf($repo);
+            $calns  = $this->children($repo, 'CALN') ?: [null];
+            foreach ($calns as $caln) {
+                $media   = strtoupper($this->value($this->child($caln, 'MEDI')) ?: ($caln ? '' : $this->value($this->child($repo, 'MEDI'))));
+                $repos[] = [$repoId, self::cut($caln ? ($this->value($caln) ?: null) : null, 250),
+                            in_array($media, GedcomTags::MEDIA_TYPES, true) ? $media : null, self::cut($notes, 65000)];
+                $notes   = null;
+            }
+        }
+        [$repositoryId, $callNumber, $mediaType, $repoNotes] = $repos[0] ?? [null, null, null, null];
+        $data = $this->child($r, 'DATA');
 
         $title = $this->fullText($this->child($r, 'TITL') ?? [])
               ?: $this->value($this->child($r, 'ABBR'))
-              ?: '(ohne Titel)';
+              ?: GedcomTags::UNTITLED_SOURCE;
 
         // Import in bestehenden Baum: Quelle mit gleichem Titel wiederverwenden
         $titleKey = DuplicateMatcher::normalize($title);
@@ -1182,12 +1598,14 @@ final class GedcomImporter
             if ($r['xref']) $this->sources[$r['xref']] = $this->sourceTitles[$titleKey];
             $this->stats['sources_reused']++;
             $this->linkMedia('source', $this->sourceTitles[$titleKey], $r);
+            $this->saveIdentifiers('source', $this->sourceTitles[$titleKey], $r);
             return;
         }
 
         $this->db->prepare('
-            INSERT INTO sources (tree_id, title, abbreviation, author, publication, repository_id, call_number, media_type, source_text, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO sources (tree_id, title, abbreviation, author, publication, repository_id, call_number, media_type,
+                                 repository_notes, data_agency, data_notes, source_text, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ')->execute([
             $treeId,
             self::cut($title, 500),
@@ -1195,13 +1613,26 @@ final class GedcomImporter
             self::cut($this->fullText($this->child($r, 'AUTH') ?? []), 300),
             self::cut($this->fullText($this->child($r, 'PUBL') ?? []), 65000),
             $repositoryId,
-            self::cut($callNumber, 250),
+            $callNumber,
             $mediaType,
+            $repoNotes,
+            self::cut($this->value($this->child($data, 'AGNC')) ?: null, 250),
+            self::cut($this->notesOf($data ?? []), 65000),
             self::cut($this->fullText($this->child($r, 'TEXT') ?? []), 65000),
             self::cut($this->notesOf($r), 65000),
         ]);
 
         $id = (int) $this->db->lastInsertId();
+        foreach (array_slice($repos, 1) as $i => $row) {
+            $this->db->prepare('INSERT INTO source_repositories (source_id, repository_id, call_number, media_type, notes, sort_order)
+                                VALUES (?, ?, ?, ?, ?, ?)')->execute([$id, ...$row, min($i, 255)]);
+        }
+        foreach ($this->children($data, 'EVEN') as $i => $ev) {
+            $this->db->prepare('INSERT INTO source_data_events (source_id, events, date_period, place, sort_order) VALUES (?, ?, ?, ?, ?)')
+                ->execute([$id, self::cut($this->value($ev) ?: null, 250), self::cut($this->value($this->child($ev, 'DATE')) ?: null, 100),
+                           self::cut($this->value($this->child($ev, 'PLAC')) ?: null, 500), min($i, 255)]);
+        }
+        $this->saveIdentifiers('source', $id, $r);
         if ($r['xref']) $this->sources[$r['xref']] = $id;
         $this->sourceTitles[$titleKey] ??= $id;
         $this->linkMedia('source', $id, $r);
@@ -1235,7 +1666,7 @@ final class GedcomImporter
         $names = $this->nameNodes($r);
         if (!$names) $names = [['tag' => 'NAME', 'xref' => null, 'value' => '', 'children' => []]];
         foreach ($names as $i => $n) {
-            $this->insertName($personId, $this->parseName($n), $i);
+            $this->insertName($personId, $this->parseName($n), $i, $n);
             $this->stats['names']++;
         }
         $this->collectAssociations($r, $personId, 'person_associations');
@@ -1254,6 +1685,7 @@ final class GedcomImporter
                 $evtStmt->execute([$personId, self::eventMap()[$c['tag']], self::cut($this->eventDate($c), 100),
                                    $this->placeRef($this->firstPlace($c)), ...$this->eventDetails($c), min($order++, 255)]);
                 $eventId = (int) $this->db->lastInsertId();
+                $this->noteFamc($c, $eventId);
                 $this->stats['events']++;
                 foreach ($this->children($c, 'SOUR') as $j => $s) $this->importCitation($s, $eventId, $j, $citStmt);
                 $this->collectAssociations($c, $eventId, 'event_associations');
@@ -1309,7 +1741,7 @@ final class GedcomImporter
             $p = $this->parseName($n);
             [$g, $s] = self::nameKeys($p['givn'], $p['spfx'], $p['surn'])[0];
             if (isset($known["$g|$s"]) || ($g === '' && $s === '')) continue;
-            $this->insertName($personId, $p, $order++);
+            $this->insertName($personId, $p, $order++, $n);
             $known["$g|$s"] = true;
             $this->stats['names_added']++;
         }
@@ -1346,16 +1778,18 @@ final class GedcomImporter
                 if ($familyId) {
                     if ($r['xref']) $this->famIds[$r['xref']] = $familyId;
                     $this->mergeFamily($r, $familyId, $members);
+                    $this->saveIdentifiers('family', $familyId, $r);
                     return;
                 }
             }
         }
 
-        $this->db->prepare('INSERT INTO families (tree_id, notes) VALUES (?, ?)')
-            ->execute([$treeId, self::cut($this->notesOf($r), 65000)]);
+        $this->db->prepare('INSERT INTO families (tree_id, notes, restriction) VALUES (?, ?, ?)')
+            ->execute([$treeId, self::cut($this->notesOf($r), 65000), GedcomTags::restriction($this->value($this->child($r, 'RESN')))]);
         $familyId = (int) $this->db->lastInsertId();
         if ($r['xref']) $this->famIds[$r['xref']] = $familyId;
         $this->insertMembers($familyId, $members);
+        $this->saveIdentifiers('family', $familyId, $r);
         $this->stats['families']++;
 
         // Quellenangaben direkt an der Familie (FAM.SOUR)
@@ -1407,6 +1841,8 @@ final class GedcomImporter
             $this->db->prepare('UPDATE families SET notes = ? WHERE id = ? AND (notes IS NULL OR notes = \'\')')
                 ->execute([self::cut($fileNotes, 65000), $familyId]);
         }
+        $resn = GedcomTags::restriction($this->value($this->child($r, 'RESN')));
+        if ($resn !== null) $this->db->prepare('UPDATE families SET restriction = ? WHERE id = ? AND restriction IS NULL')->execute([$resn, $familyId]);
 
         $this->mergeCitations($r, $familyId, 'family_citations',
                               $this->citationInsert('family_citations', 'family_id'), 'family_id');
@@ -1433,8 +1869,8 @@ final class GedcomImporter
         $assoTable   = $isPerson ? 'event_associations' : 'family_event_associations';
         $withDetails = true;
         $fields      = $isPerson
-            ? ['event_date', 'place_id', 'event_value', 'event_descriptor', 'age', 'cause', 'agency', 'religion', 'event_time', 'notes']
-            : ['event_date', 'place_id', 'event_value', 'event_descriptor', 'husb_age', 'wife_age', 'cause', 'agency', 'religion', 'event_time', 'notes'];
+            ? ['event_date', 'place_id', 'event_value', 'event_descriptor', 'age', 'cause', 'agency', 'religion', 'event_time', 'notes', ...self::EVENT_EXTRA_COLS]
+            : ['event_date', 'place_id', 'event_value', 'event_descriptor', 'husb_age', 'wife_age', 'cause', 'agency', 'religion', 'event_time', 'notes', ...self::EVENT_EXTRA_COLS];
 
         $stmt = $this->db->prepare('SELECT id, event_type, sort_order, ' . implode(', ', $fields)
                                  . " FROM $table WHERE $ownerCol = ? ORDER BY sort_order, id");
@@ -1481,6 +1917,7 @@ final class GedcomImporter
                     foreach ($existing as &$x) if ($x['id'] === $e['id']) $x = [...$x, ...$merged];
                     unset($x);
                 }
+                if ($isPerson) $this->noteFamc($c, (int) $e['id']);
                 $this->mergeCitations($c, (int) $e['id'], $citTable, $citStmt);
                 $this->linkMedia($mediaKind, (int) $e['id'], $c);
                 $this->collectAssociations($c, (int) $e['id'], $assoTable);
@@ -1503,6 +1940,7 @@ final class GedcomImporter
             $eventId    = (int) $this->db->lastInsertId();
             $existing[] = ['id' => $eventId, 'event_type' => $type, 'sort_order' => $order, ...$file];
             $this->stats['events_added']++;
+            if ($isPerson) $this->noteFamc($c, $eventId);
             foreach ($this->children($c, 'SOUR') as $j => $s) $this->importCitation($s, $eventId, $j, $citStmt);
             $this->linkMedia($mediaKind, $eventId, $c);
             $this->collectAssociations($c, $eventId, $assoTable);
@@ -1540,9 +1978,9 @@ final class GedcomImporter
         if (!$isPtr && $v !== '') $text = trim($v . ($text !== '' ? "\n" . $text : ''));   // Quelle als Freitext
         $page = $this->value($this->child($s, 'PAGE'));
         $url  = $this->value($this->child($s, 'WWW')) ?: $this->value($this->child($s, '_LINK'));
-        $media = $this->mediaItems('citation', $s);   // SOUR.OBJE: Scan des zitierten Eintrags
+        $media = isset($this->citationKinds[$stmt]) ? $this->mediaItems('citation', $s) : [];   // SOUR.OBJE: Scan des zitierten Eintrags
 
-        if (!$sourceId && $page === '' && $text === '' && $url === '' && !$media) return false;
+        if (!$sourceId && $page === '' && $text === '' && $url === '' && !$media && !$this->child($s, 'NOTE')) return false;
 
         if ($seen !== null) {
             $key = ($sourceId ?? '') . '|' . DuplicateMatcher::normalize($page);
@@ -1551,11 +1989,36 @@ final class GedcomImporter
         }
 
         $quay = $this->value($this->child($s, 'QUAY'));   // Verlässlichkeit 0–3
-        $stmt->execute([$eventId, $sourceId, self::cut($page, 250), self::cut($text, 65000),
-                        self::cut($url, 500), preg_match('/^[0-3]$/', $quay) ? (int) $quay : null, min($order, 255)]);
+        [$event, $role] = $this->citedEvent($this->child($s, 'EVEN'));
+        $stmt->execute([$eventId, $sourceId, self::cut($page, 250), self::cut($text, 65000), self::cut($url, 500),
+                        ...array_values(GedcomTags::citationDetails([
+                            'entry_date'  => $this->value($this->child($this->child($s, 'DATA'), 'DATE')),
+                            'cited_event' => $event, 'cited_role' => $role, 'notes' => $this->notesOf($s),
+                        ])),
+                        preg_match('/^[0-3]$/', $quay) ? (int) $quay : null, min($order, 255)]);
         if ($media) $this->links->insert($this->citationKinds[$stmt], (int) $this->db->lastInsertId(), $media);
         $this->stats['citations']++;
         return true;
+    }
+
+    /**
+     * Zitiertes Ereignis und Rolle der Person darin (SOUR.EVEN, EVEN.ROLE) → [Ereignis, Rolle], je als Kürzel oder Freitext.
+     * 5.5.1: „EVEN BIRT, CHR“ / „ROLE CHIL“ oder „ROLE (Pate)“; 7.0: „EVEN EVEN / PHRASE …“, „ROLE OTHER / PHRASE …“.
+     * Ein PHRASE neben einem bestimmten Kürzel bleibt unberücksichtigt.
+     */
+    private function citedEvent(?array $even): array
+    {
+        if ($even === null) return [null, null];
+        $event  = $this->value($even);
+        $phrase = $this->value($this->child($even, 'PHRASE'));
+        if ($phrase !== '' && ($event === '' || strtoupper($event) === 'EVEN')) $event = $phrase;
+        $role   = $this->child($even, 'ROLE');
+        $value  = $this->value($role);
+        $phrase = $this->value($this->child($role, 'PHRASE'));
+        if (preg_match('/^\((.*)\)$/s', $value, $m)) $value = trim($m[1]);              // 5.5.1-Freitext „(Pate)“
+        if (in_array(strtoupper($value), GedcomTags::ASSO_ROLES, true)) $value = strtoupper($value);
+        if ($phrase !== '' && ($value === '' || $value === 'OTHER')) $value = $phrase;
+        return [$event !== '' ? $event : null, $value !== '' ? $value : null];
     }
 
     /**
@@ -1580,12 +2043,22 @@ final class GedcomImporter
             $ref = $this->value($a);
             if (preg_match('/^@[^@]+@$/', $ref)) $this->pendingAssos[] = [$table, $ownerId, $ref, 'alias', '', $this->notesOf($a)];
         }
-        // „_WITN @I12@“ / „_GODP @I12@“: Verweis statt Name → verknüpfte Person mit passender Rolle
+        // „_WITN @I12@“ / „_GODP Max Mustermann“: verknüpfte Person bzw. Beteiligte nur mit Namen, mit passender Rolle
         foreach (self::NAMED_PERSON_TAGS as $tag) {
             foreach ($this->children($node, $tag) as $n) {
-                $ref = $this->value($n);
-                if (!preg_match('/^@[^@]+@$/', $ref)) continue;
-                $this->pendingAssos[] = [$table, $ownerId, $ref, str_contains($tag, 'GOD') ? 'GODP' : 'WITN', '', $this->notesOf($n)];
+                $ref  = $this->fullText($n);
+                $role = str_contains($tag, 'GOD') ? 'GODP' : 'WITN';
+                if (preg_match('/^@[^@]+@$/', $ref)) $this->pendingAssos[] = [$table, $ownerId, $ref, $role, '', $this->notesOf($n)];
+                elseif ($ref !== '' && $table !== 'person_associations') $this->pendingAssos[] = [$table, $ownerId, null, $role, '', $this->notesOf($n), $ref];
+            }
+        }
+        // GEDCOM 7: „ASSO @VOID@ / PHRASE Otto Mustermann“ – Beteiligte ohne Datensatz (so schreibt der Export Namen)
+        if ($table !== 'person_associations') {
+            foreach ($this->children($node, 'ASSO') as $a) {
+                if ($this->value($a) !== '@VOID@' || ($name = $this->value($this->child($a, 'PHRASE'))) === '') continue;
+                $role = $this->child($a, 'ROLE');
+                $this->pendingAssos[] = [$table, $ownerId, null, $this->value($role), $this->value($this->child($role, 'PHRASE')),
+                                         $this->notesOf($a), $name];
             }
         }
     }
@@ -1617,8 +2090,8 @@ final class GedcomImporter
     {
         if (!$this->pendingAssos) return;
         $sql = [
-            'event_associations'        => 'INSERT INTO event_associations (event_id, person_id, role, role_phrase, sort_order) VALUES (?, ?, ?, ?, ?)',
-            'family_event_associations' => 'INSERT INTO family_event_associations (event_id, person_id, role, role_phrase, sort_order) VALUES (?, ?, ?, ?, ?)',
+            'event_associations'        => 'INSERT INTO event_associations (event_id, person_id, role, role_phrase, sort_order, notes, name) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            'family_event_associations' => 'INSERT INTO family_event_associations (event_id, person_id, role, role_phrase, sort_order, notes, name) VALUES (?, ?, ?, ?, ?, ?, ?)',
             'person_associations'       => 'INSERT INTO person_associations (person_id, associate_id, role, role_phrase, sort_order, notes) VALUES (?, ?, ?, ?, ?, ?)',
         ];
         // Spalten [Besitzer, verknüpfte Person] – fest im Code
@@ -1629,16 +2102,19 @@ final class GedcomImporter
         ];
         $stmts = [];
         $order = [];
-        foreach ($this->pendingAssos as [$table, $ownerId, $ref, $rela, $phrase, $notes]) {
-            $personId = $this->persons[$ref] ?? null;
-            if (!$personId) continue;
+        foreach ($this->pendingAssos as $pending) {
+            [$table, $ownerId, $ref, $rela, $phrase, $notes] = $pending;
+            $name     = $ref === null ? self::cut($pending[6] ?? null, 250) : null;   // Beteiligte nur mit Namen
+            $personId = $ref !== null ? ($this->persons[$ref] ?? null) : null;
+            if (!$personId && $name === null) continue;
             if ($table === 'person_associations' && $personId === $ownerId) continue;
             [$ownerCol, $personCol] = $cols[$table];
             $okey = "$table:$ownerId";
-            // Beim Import in einen bestehenden Baum: dieselbe Person nicht zweimal verknüpfen, hinten anfügen
+            // Beim Import in einen bestehenden Baum: dieselbe Person (denselben Namen) nicht zweimal verknüpfen, hinten anfügen
             if ($this->merge) {
-                $chk = $this->db->prepare("SELECT 1 FROM $table WHERE $ownerCol = ? AND $personCol = ?");
-                $chk->execute([$ownerId, $personId]);
+                $chk = $this->db->prepare($personId ? "SELECT 1 FROM $table WHERE $ownerCol = ? AND $personCol = ?"
+                                                    : "SELECT 1 FROM $table WHERE $ownerCol = ? AND $personCol IS NULL AND name = ?");
+                $chk->execute([$ownerId, $personId ?: $name]);
                 if ($chk->fetch()) continue;
                 if (!isset($order[$okey])) {
                     $max = $this->db->prepare("SELECT COALESCE(MAX(sort_order), -1) FROM $table WHERE $ownerCol = ?");
@@ -1648,8 +2124,8 @@ final class GedcomImporter
             }
             [$role, $phrase] = self::assoRole((string) $rela, (string) $phrase);
             $n = $order[$okey] = ($order[$okey] ?? -1) + 1;
-            $params = [$ownerId, $personId, $role, self::cut($phrase, 200), min($n, 255)];
-            if ($table === 'person_associations') $params[] = self::cut($notes, 65000);
+            $params = [$ownerId, $personId, $role, self::cut($phrase, 200), min($n, 255), self::cut($notes, 65000)];
+            if ($table !== 'person_associations') $params[] = $name;
             ($stmts[$table] ??= $this->db->prepare($sql[$table]))->execute($params);
             $this->stats['associations']++;
         }
@@ -1658,13 +2134,39 @@ final class GedcomImporter
 
     // ── Kleine Helfer zum Schreiben ───────────────────────
 
-    private function insertName(int $personId, array $p, int $order): void
+    /** Name mit Notiz, Quellenangaben und Umschriften (ROMN, FONE, TRAN) anlegen; $n: der Namensknoten */
+    private function insertName(int $personId, array $p, int $order, array $n): void
     {
         $this->db->prepare('
             INSERT INTO person_names
-                (person_id, name_type, name_prefix, given_name, nickname, surname_prefix, surname, name_suffix, sort_order)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ')->execute([$personId, $p['type'], $p['npfx'], $p['givn'], $p['nick'], $p['spfx'], $p['surn'], $p['nsfx'], min($order, 255)]);
+                (person_id, name_type, name_type_phrase, name_prefix, given_name, call_name, nickname, surname_prefix, surname, name_suffix,
+                 notes, sort_order)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ')->execute([$personId, $p['type'], $p['type_phrase'], $p['npfx'], $p['givn'], $p['call'], $p['nick'], $p['spfx'], $p['surn'], $p['nsfx'],
+                     self::cut($this->notesOf($n), 65000), min($order, 255)]);
+        $nameId = (int) $this->db->lastInsertId();
+
+        $this->nameCitations ??= $this->citationInsert('person_name_citations', 'name_id');
+        $i = 0;
+        foreach ($this->children($n, 'SOUR') as $s) $this->importCitation($s, $nameId, $i, $this->nameCitations) && $i++;
+
+        $vars = [...$this->children($n, 'ROMN'), ...$this->children($n, 'FONE'), ...$this->children($n, 'TRAN')];
+        foreach ($vars as $j => $v) {
+            $vp = $this->parseName($v);
+            if (!array_filter([$vp['npfx'], $vp['givn'], $vp['nick'], $vp['spfx'], $vp['surn'], $vp['nsfx']])) continue;
+            $kind   = $v['tag'];
+            $method = $this->value($this->child($v, $kind === 'TRAN' ? 'LANG' : 'TYPE'));
+            // so schreibt der 7.0-Export ROMN und FONE (siehe GedcomExporter::nameVariant)
+            if ($kind === 'TRAN' && preg_match('/^und-(Latn(?:-x-(.+))?|x-phonetic(?:-(.+))?)$/', $method, $m)) {
+                [$kind, $method] = [str_starts_with($m[1], 'Latn') ? 'ROMN' : 'FONE', ($m[2] ?? '') ?: ($m[3] ?? '')];
+            }
+            $this->db->prepare('
+                INSERT INTO person_name_variants
+                    (name_id, kind, method, name_prefix, given_name, nickname, surname_prefix, surname, name_suffix, sort_order)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ')->execute([$nameId, $kind, self::cut($method !== '' ? $method : null, 120),
+                         $vp['npfx'], $vp['givn'], $vp['nick'], $vp['spfx'], $vp['surn'], $vp['nsfx'], min($j, 255)]);
+        }
     }
 
     private function insertMembers(int $familyId, array $members): void
@@ -1677,9 +2179,70 @@ final class GedcomImporter
     {
         return $this->db->prepare('
             INSERT INTO person_events (person_id, event_type, event_date, place_id,
-                                       event_value, event_descriptor, age, cause, agency, religion, event_time, notes, sort_order)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                       event_value, event_descriptor, age, cause, agency, religion, event_time, notes,
+                                       address, postal_code, city, state, country, phone, email, fax, website, restriction,
+                                       temple, ordinance_status, status_date, sort_order)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ');
+    }
+
+    /**
+     * Anschrift und Kontakt eines Knotens (Ereignis, Archiv) nach GedcomTags::ADDRESS_FIELDS. ADDR enthält die ganze
+     * Anschrift; ADR1–3 nur, wenn ADDR selbst leer ist (sonst wiederholen sie dessen Zeilen). PHON, EMAIL, FAX, WWW stehen
+     * neben ADDR, bei manchen Programmen darunter; mehrere je Zeile.
+     */
+    private function address(?array $node): array
+    {
+        $addr  = $this->child($node, 'ADDR');
+        $text  = $addr ? trim(str_replace("\r", '', (string) ($addr['value'] ?? ''))) : '';
+        if ($text === '' && $addr) {
+            $text = implode("\n", array_filter(array_map(fn($t) => $this->value($this->child($addr, $t)), ['ADR1', 'ADR2', 'ADR3'])));
+        }
+        $multi = fn(string $tag) => implode("\n", array_filter(array_map(fn($n) => $this->value($n),
+                                         [...$this->children($node, $tag), ...$this->children($addr, $tag)])));
+        return GedcomTags::addressInput([
+            'address' => $text,
+            'postal_code' => $this->value($this->child($addr, 'POST')), 'city' => $this->value($this->child($addr, 'CITY')),
+            'state' => $this->value($this->child($addr, 'STAE')), 'country' => $this->value($this->child($addr, 'CTRY')),
+            'phone' => $multi('PHON'), 'email' => $multi('EMAIL'), 'fax' => $multi('FAX'), 'website' => $multi('WWW'),
+        ]);
+    }
+
+    /** Anschrift, Kontakt, Datenschutz und LDS-Angaben eines Ereignisses – die letzten Spalten von person_events/family_events */
+    private function eventExtras(array $c): array
+    {
+        $stat = $this->child($c, 'STAT');
+        return [...array_values($this->address($c)), GedcomTags::restriction($this->value($this->child($c, 'RESN'))),
+                ...array_values(GedcomTags::ldsInput([
+                    'temple' => $this->value($this->child($c, 'TEMP')), 'ordinance_status' => $this->value($stat),
+                    'status_date' => $this->value($this->child($stat, 'DATE')),
+                ], $c['tag']))];
+    }
+
+    /** Spaltennamen zu eventExtras() */
+    private const EVENT_EXTRA_COLS = ['address', 'postal_code', 'city', 'state', 'country', 'phone', 'email', 'fax', 'website', 'restriction',
+                                      'temple', 'ordinance_status', 'status_date'];
+
+    /**
+     * Familie eines Ereignisses (FAMC bei Geburt, Taufe, Adoption, Siegelung an die Eltern) und bei der Adoption,
+     * wer adoptiert hat (ADOP.FAMC.ADOP): die Familie ist erst nach dem Import der Familien bekannt
+     */
+    private function noteFamc(array $c, int $eventId): void
+    {
+        if (!in_array($c['tag'], GedcomTags::FAMC_EVENTS, true)) return;
+        $famc = $this->child($c, 'FAMC');
+        if (($xref = $this->value($famc)) === '') return;
+        $by = strtoupper($this->value($this->child($famc, 'ADOP')));
+        $this->pendingFamc[] = [$eventId, $xref, $c['tag'] === 'ADOP' && in_array($by, GedcomTags::ADOPTERS, true) ? $by : null];
+    }
+
+    private function applyFamc(): void
+    {
+        $stmt = $this->db->prepare('UPDATE person_events SET famc_id = COALESCE(famc_id, ?), adopted_by = COALESCE(adopted_by, ?) WHERE id = ?');
+        foreach ($this->pendingFamc as [$eventId, $famc, $by]) {
+            if (isset($this->famIds[$famc])) $stmt->execute([$this->famIds[$famc], $by, $eventId]);
+        }
+        $this->pendingFamc = [];
     }
 
     /** Wert und Details eines Ereignisses/Merkmals: [value, descriptor (TYPE), age, cause, agency, religion, time, notes] */
@@ -1696,6 +2259,7 @@ final class GedcomImporter
             self::cut($this->value($this->child($c, 'RELI')), 120),
             self::cut($this->value($this->child($this->child($c, 'DATE'), 'TIME')), 20),
             self::cut($this->eventNotes($c), 65000),
+            ...$this->eventExtras($c),
         ];
     }
 
@@ -1713,6 +2277,17 @@ final class GedcomImporter
                                 WHERE family_id = ? AND person_id = ? AND role = 'CHIL' AND pedigree IS NULL")
                 ->execute([$pedigree, $familyId, $personId]);
         }
+        // Notiz zur Zugehörigkeit (FAMC.NOTE als Kind, FAMS.NOTE als Partner) – vorhandene bleibt
+        foreach (['FAMC' => "role = 'CHIL'", 'FAMS' => "role <> 'CHIL'"] as $tag => $role) {
+            foreach ($this->children($r, $tag) as $link) {
+                $familyId = $this->famIds[$this->value($link)] ?? null;
+                $note     = $this->notesOf($link);
+                if (!$familyId || $note === null) continue;
+                $this->db->prepare("UPDATE family_members SET notes = ? WHERE family_id = ? AND person_id = ? AND $role
+                                    AND (notes IS NULL OR notes = '')")
+                    ->execute([self::cut($note, 65000), $familyId, $personId]);
+            }
+        }
         // Adoptionsereignis mit der Familie, die adoptiert hat (ADOP.FAMC) – nach PEDI, das Vorrang hat
         foreach ($this->children($r, 'ADOP') as $adop) {
             $familyId = $this->famIds[$this->value($this->child($adop, 'FAMC'))] ?? null;
@@ -1725,8 +2300,10 @@ final class GedcomImporter
 
     private function citationInsert(string $table, string $ownerCol = 'event_id'): PDOStatement
     {
-        $stmt = $this->db->prepare("INSERT INTO $table ($ownerCol, source_id, page, transcription, url, quality, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)");
-        $this->citationKinds[$stmt] = MediaLinks::CITATION_KINDS[$table];   // für die Medien der Quellenangabe
+        $stmt = $this->db->prepare("INSERT INTO $table ($ownerCol, source_id, page, transcription, url,
+                                                        entry_date, cited_event, cited_role, notes, quality, sort_order)
+                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        if (isset(MediaLinks::CITATION_KINDS[$table])) $this->citationKinds[$stmt] = MediaLinks::CITATION_KINDS[$table];   // für die Medien der Quellenangabe
         return $stmt;
     }
 
@@ -1734,8 +2311,10 @@ final class GedcomImporter
     {
         return $this->db->prepare('
             INSERT INTO family_events (family_id, event_type, event_date, place_id, event_value, event_descriptor,
-                                       husb_age, wife_age, cause, agency, religion, event_time, notes, sort_order)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                       husb_age, wife_age, cause, agency, religion, event_time, notes,
+                                       address, postal_code, city, state, country, phone, email, fax, website, restriction,
+                                       temple, ordinance_status, status_date, sort_order)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ');
     }
 
@@ -1754,6 +2333,7 @@ final class GedcomImporter
             self::cut($this->value($this->child($c, 'RELI')), 120),
             self::cut($this->value($this->child($this->child($c, 'DATE'), 'TIME')), 20),
             self::cut($this->eventNotes($c), 65000),
+            ...$this->eventExtras($c),
         ];
     }
 
@@ -1788,12 +2368,13 @@ final class GedcomImporter
 
     /**
      * INDI vereinheitlichen: Militärdienst-Erweiterungen → Sonstiges Ereignis mit Art „Militärdienst“,
-     * _INTE (Bestattung/interment) → Begräbnis, EXID/_FSFTID/REFN → Kennnummer (IDNO)
+     * _INTE (Bestattung/interment) → Begräbnis, EXID/_FSFTID/REFN/AFN/RFN/UID → Kennnummer (IDNO)
      */
     private function normalizeIndi(array $r): array
     {
         foreach ($r['children'] as &$c) {
             if ($c['tag'] === '_INTE') { $c['tag'] = 'BURI'; continue; }
+            if ($c['tag'] === '_INIL') { $c['tag'] = 'INIL'; continue; }   // Initiatory (LDS) in 5.5.1, siehe GedcomExporter::ordinance
             // GEDCOM 7: externe Kennung (z. B. FamilySearch, Wikidata) → Kennnummer mit der URI als Art;
             // der 7.0-Export schreibt sie wieder als EXID
             if ($c['tag'] === 'EXID') { $c['tag'] = 'IDNO'; continue; }
@@ -1810,6 +2391,12 @@ final class GedcomImporter
                 $c = ['tag' => 'IDNO', 'xref' => null, 'value' => $c['value'],
                       'children' => [['tag' => 'TYPE', 'xref' => null, 'value' => GedcomTags::refnDescriptor($type), 'children' => []],
                                      ...array_filter($c['children'], fn($k) => $k['tag'] !== 'TYPE')]];
+                continue;
+            }
+            // Ancestral File Number, Record File Number und eindeutige Kennung → Kennnummer mit dem Tag als Art
+            if (in_array($c['tag'], ['AFN', 'RFN', 'UID', '_UID'], true)) {
+                $c = ['tag' => 'IDNO', 'xref' => null, 'value' => $c['value'],
+                      'children' => [['tag' => 'TYPE', 'xref' => null, 'value' => ltrim($c['tag'], '_'), 'children' => []], ...$c['children']]];
                 continue;
             }
             if (!in_array($c['tag'], self::MILITARY_TAGS, true)) continue;
@@ -1905,11 +2492,25 @@ final class GedcomImporter
         return $names;
     }
 
-    /** Rufname (GEDCOM-L _RUFNAME) ins Feld „Spitzname / Rufname“; beides vorhanden → „Sepp, Josef“ */
-    private static function nickWithCallName(?string $nick, ?string $call): ?string
+    /**
+     * Namensart aus NAME.TYPE → [Art, Freitext]: bekannte Arten (5.5.1 klein, 7.0 groß), 7.0 „OTHER“ mit PHRASE,
+     * sonst OTHER mit dem Text aus der Datei („adopted“, „pseudonym“)
+     */
+    private function nameType(array $n): array
     {
-        if ($call === null || ($nick !== null && mb_strtolower($nick) === mb_strtolower($call))) return $nick;
-        return $nick === null ? $call : "$nick, $call";
+        if (isset(self::EXTRA_NAME_TAGS[$n['tag']])) return [self::EXTRA_NAME_TAGS[$n['tag']], null];
+        $node   = $this->child($n, 'TYPE');
+        $raw    = $this->value($node);
+        $phrase = self::cut($this->value($this->child($node, 'PHRASE')) ?: null, 120);
+        $key    = strtoupper($raw);
+        if ($raw === '') return ['BIRTH', null];
+        if ($key === 'OTHER') {
+            // so schreibt der 7.0-Export FORMAL und RELIGIOUS
+            if (isset(self::NAME_TYPE_MAP[strtoupper((string) $phrase)])) return [self::NAME_TYPE_MAP[strtoupper($phrase)], null];
+            return $phrase !== null ? ['OTHER', $phrase] : ['BIRTH', null];
+        }
+        if (isset(self::NAME_TYPE_MAP[$key])) return [self::NAME_TYPE_MAP[$key], $phrase];
+        return ['OTHER', self::cut($raw, 120)];
     }
 
     /** „Johann Georg /von Berg/ Jr.“ + Unterfelder → Namensbestandteile */
@@ -1924,15 +2525,17 @@ final class GedcomImporter
         }
 
         $sub  = fn(string $tag) => ($x = $this->value($this->child($n, $tag))) !== '' ? $x : null;
-        $type = strtoupper($this->value($this->child($n, 'TYPE')));
-        // GEDCOM 7: „TYPE OTHER / PHRASE Formal“ (so schreibt der Export FORMAL und RELIGIOUS)
-        if ($type === 'OTHER') $type = strtoupper($this->value($this->child($this->child($n, 'TYPE'), 'PHRASE')));
+        [$type, $phrase] = $this->nameType($n);
+        // GIVN trennt Vornamen mit Komma („Max, Manfred“) – gespeichert wie in der NAME-Zeile, mit Leerzeichen
+        $givnSub = $sub('GIVN') !== null ? trim(preg_replace('/\s*,\s*/', ' ', $sub('GIVN'))) : null;
 
         return [
-            'type' => self::EXTRA_NAME_TAGS[$n['tag']] ?? self::NAME_TYPE_MAP[$type] ?? 'BIRTH',
+            'type' => $type,
+            'type_phrase' => $phrase,
             'npfx' => self::cut($sub('NPFX'), 30),
-            'givn' => self::cut($sub('GIVN') ?? $givn, 100),
-            'nick' => self::cut(self::nickWithCallName($sub('NICK'), $sub('_RUFNAME')), 100),
+            'givn' => self::cut(($givnSub ?: null) ?? $givn, 100),
+            'call' => self::cut($sub('_RUFNAME'), 100),
+            'nick' => self::cut($sub('NICK'), 100),
             'spfx' => self::cut($sub('SPFX'), 30),
             'surn' => self::cut($sub('SURN') ?? $surn, 100),
             'nsfx' => self::cut($sub('NSFX') ?? $nsfx, 30),

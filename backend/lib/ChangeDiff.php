@@ -24,6 +24,10 @@ final class ChangeDiff
         'event_date' => 'date', 'event_time' => 'time', 'place' => 'place', 'event_value' => 'value',
         'event_descriptor' => 'descriptor', 'age' => 'age', 'husb_age' => 'husb_age', 'wife_age' => 'wife_age',
         'cause' => 'cause', 'agency' => 'agency', 'religion' => 'religion', 'notes' => 'notes',
+        'address' => 'address', 'postal_code' => 'postal_code', 'city' => 'city', 'state' => 'state', 'country' => 'country',
+        'phone' => 'phone', 'email' => 'email', 'fax' => 'fax', 'website' => 'website', 'restriction' => 'restriction',
+        'temple' => 'temple', 'ordinance_status' => 'ordinance_status', 'status_date' => 'status_date', 'famc_id' => 'famc',
+        'adopted_by' => 'adopted_by',
     ];
 
     public function __construct(private readonly PDO $db) {}
@@ -37,17 +41,21 @@ final class ChangeDiff
             'family'     => $this->family($id),
             'fevent'     => $this->familyEvent($id),
             'source'     => $this->row('SELECT s.title, s.abbreviation, s.author, s.publication, r.name AS repository,
-                                               pa.full_name AS parish, s.call_number, s.media_type, s.source_text, s.notes
+                                               pa.full_name AS parish, s.call_number, s.media_type, s.repository_notes,
+                                               s.data_agency, s.data_notes, s.source_text, s.notes
                                         FROM sources s LEFT JOIN repositories r ON r.id = s.repository_id
                                              LEFT JOIN places pa ON pa.id = s.parish_id WHERE s.id = ?', $id,
-                                       fn() => $this->mediaItems('source_media', 'source_id', $id)),
-            'repository' => $this->row('SELECT name, address, postal_code, city, country, phone, email, website, notes
-                                        FROM repositories WHERE id = ?', $id),
-            'place'      => $this->row('SELECT p.name, pp.full_name AS parent, p.place_type, p.latitude, p.longitude,
-                                               p.gov_id, p.wikidata_id, p.notes
+                                       fn() => $this->mediaItems('source_media', 'source_id', $id) + $this->sourceDetails($id)
+                                                + $this->identifierItems('source', $id)),
+            'repository' => $this->row('SELECT name, address, postal_code, city, state, country, phone, email, fax, website, notes
+                                        FROM repositories WHERE id = ?', $id, fn() => $this->identifierItems('repository', $id)),
+            'place'      => $this->row('SELECT p.name, p.name_language, p.name_date, pp.full_name AS parent, p.place_type, p.type_date,
+                                               p.religion, p.latitude, p.longitude, p.gov_id, p.wikidata_id, p.notes
                                         FROM places p LEFT JOIN places pp ON pp.id = p.parent_id WHERE p.id = ?', $id,
-                                       fn() => $this->placeNames($id) + $this->placeParishes($id)),
-            'media'      => $this->row('SELECT title, media_date, notes FROM media WHERE id = ?', $id),
+                                       fn() => $this->placeNames($id) + $this->placeParishes($id) + $this->placeJurisdictions($id)
+                                                + $this->placeFacts($id)),
+            'media'      => $this->row('SELECT title, media_date, media_type, notes FROM media WHERE id = ?', $id,
+                                       fn() => $this->identifierItems('media', $id) + $this->mediaCitations($id) + $this->mediaFiles($id)),
             default      => null,
         };
     }
@@ -118,14 +126,102 @@ final class ChangeDiff
         return $items;
     }
 
+    /** Zugehörigkeiten eines Orts, nach Inhalt verglichen */
+    private function placeJurisdictions(int $placeId): array
+    {
+        $stmt = $this->db->prepare('SELECT j.kind, j.date_period, p.full_name FROM place_jurisdictions j JOIN places p ON p.id = j.parent_id
+                                    WHERE j.place_id = ? ORDER BY j.sort_order, j.id');
+        $stmt->execute([$placeId]);
+        $items = [];
+        foreach ($stmt->fetchAll() as $r) {
+            $text = "{$r['full_name']} ({$r['kind']}" . ($r['date_period'] ? ", {$r['date_period']}" : '') . ')';
+            $items['jurisdiction:' . $text] = ['l' => 'jurisdiction', 'p' => ['' => $text]];
+        }
+        return $items;
+    }
+
+    /** Weitere Angaben eines Orts (Postleitzahl, Einwohnerzahl …), nach Inhalt verglichen */
+    private function placeFacts(int $placeId): array
+    {
+        $stmt = $this->db->prepare('SELECT f.fact, f.value, f.kind, f.date_period, f.notes, n.name FROM place_facts f
+                                    LEFT JOIN place_names n ON n.id = f.place_name_id WHERE f.place_id = ? ORDER BY f.sort_order, f.id');
+        $stmt->execute([$placeId]);
+        $items = [];
+        foreach ($stmt->fetchAll() as $f) {
+            $text = implode(', ', array_filter([$f['fact'] . ': ' . ($f['value'] ?? ''), $f['kind'], $f['date_period'], $f['name'], $f['notes']],
+                                               fn($v) => ($v ?? '') !== ''));
+            $items['place_fact:' . $text] = ['l' => 'place_fact', 'p' => ['' => $text]];
+        }
+        return $items;
+    }
+
+    /** Kennungen (REFN, UID, EXID), nach Inhalt verglichen */
+    private function identifierItems(string $owner, int $id): array
+    {
+        $items = [];
+        foreach ((new Identifiers($this->db))->fetch($owner, [$id])[$id] ?? [] as $r) {
+            $text = Identifiers::label($r);
+            $items['identifier:' . $text] = ['l' => 'identifier', 'p' => ['' => $text]];
+        }
+        return $items;
+    }
+
+    /** Weitere Dateien eines Mediums (Titel bzw. Dateiname, Art; „fehlt“ ohne Datei) */
+    private function mediaFiles(int $id): array
+    {
+        $stmt = $this->db->prepare('SELECT id, title, original_name, file_ref, media_type, file_name FROM media_files WHERE media_id = ? ORDER BY sort_order, id');
+        $stmt->execute([$id]);
+        $items = [];
+        foreach ($stmt->fetchAll() as $f) {
+            $text = implode(', ', array_filter([$f['title'] ?: ($f['original_name'] ?: $f['file_ref']), $f['media_type'],
+                                                $f['file_name'] === null ? '–' : null], fn($v) => ($v ?? '') !== ''));
+            $items['file:' . $f['id']] = ['l' => 'media_file', 'p' => ['' => $text]];
+        }
+        return $items;
+    }
+
+    /** Quellenangaben eines Mediums */
+    private function mediaCitations(int $id): array
+    {
+        $stmt = $this->db->prepare('SELECT c.id, COALESCE(s.abbreviation, s.title) AS source, c.page FROM media_citations c
+                                    LEFT JOIN sources s ON s.id = c.source_id WHERE c.media_id = ? ORDER BY c.sort_order, c.id');
+        $stmt->execute([$id]);
+        $items = [];
+        foreach ($stmt->fetchAll() as $c) {
+            $items['citation:' . $c['id']] = ['l' => 'citation', 'p' => ['' => implode(', ', array_filter([$c['source'], $c['page']]))]];
+        }
+        return $items;
+    }
+
+    /** Weitere Archive und erfasste Angaben einer Quelle, nach Inhalt verglichen */
+    private function sourceDetails(int $sourceId): array
+    {
+        $items = [];
+        $stmt = $this->db->prepare('SELECT r.name, x.call_number, x.media_type, x.notes FROM source_repositories x
+                                    LEFT JOIN repositories r ON r.id = x.repository_id WHERE x.source_id = ? ORDER BY x.sort_order, x.id');
+        $stmt->execute([$sourceId]);
+        foreach ($stmt->fetchAll() as $r) {
+            $text = implode(', ', array_filter([$r['name'], $r['call_number'], $r['media_type'], $r['notes']], fn($v) => ($v ?? '') !== ''));
+            $items['extra_repository:' . $text] = ['l' => 'extra_repository', 'p' => ['' => $text]];
+        }
+        $stmt = $this->db->prepare('SELECT events, date_period, place FROM source_data_events WHERE source_id = ? ORDER BY sort_order, id');
+        $stmt->execute([$sourceId]);
+        foreach ($stmt->fetchAll() as $e) {
+            $text = implode(', ', array_filter([$e['events'], $e['date_period'], $e['place']], fn($v) => ($v ?? '') !== ''));
+            $items['data_event:' . $text] = ['l' => 'data_event', 'p' => ['' => $text]];
+        }
+        return $items;
+    }
+
     private function placeNames(int $placeId): array
     {
         // Andere Namen werden beim Speichern neu angelegt → nach Inhalt vergleichen
-        $stmt = $this->db->prepare('SELECT name, language, date_period FROM place_names WHERE place_id = ? ORDER BY sort_order, id');
+        $stmt = $this->db->prepare('SELECT name, language, variant, method, date_period FROM place_names WHERE place_id = ? ORDER BY sort_order, id');
         $stmt->execute([$placeId]);
         $items = [];
         foreach ($stmt->fetchAll() as $n) {
-            $text = $n['name'] . ($n['language'] ? " ({$n['language']})" : '') . ($n['date_period'] ? ", {$n['date_period']}" : '');
+            $lang = implode(' ', array_filter([$n['variant'], $n['method'], $n['language']], fn($v) => ($v ?? '') !== ''));
+            $text = $n['name'] . ($lang !== '' ? " ($lang)" : '') . ($n['date_period'] ? ", {$n['date_period']}" : '');
             $items['altname:' . $text] = ['l' => 'altname', 'p' => ['' => $text]];
         }
         return $items;
@@ -147,11 +243,24 @@ final class ChangeDiff
 
         $stmt = $this->db->prepare('SELECT * FROM person_names WHERE person_id = ? ORDER BY sort_order, id');
         $stmt->execute([$id]);
-        foreach ($stmt->fetchAll() as $n) {
-            $given = trim(implode(' ', array_filter([$n['name_prefix'], $n['given_name'], $n['nickname'] ? "„{$n['nickname']}“" : null])));
-            $sur   = trim(implode(' ', array_filter([$n['surname_prefix'], $n['surname'], $n['name_suffix']])));
-            $text  = trim("$given $sur") . ($n['name_type'] !== 'BIRTH' ? " [{$n['name_type']}]" : '');
-            $items['name:' . $n['id']] = ['l' => 'name', 'p' => ['' => $text]];
+        $names = $stmt->fetchAll();
+        $ids   = array_map(fn($n) => (int) $n['id'], $names);
+        $cits  = $this->citations('person_name_citations', 'name_id', $ids);
+        $vars  = [];
+        if ($ids) {
+            foreach ($this->db->query('SELECT * FROM person_name_variants WHERE name_id IN (' . implode(',', $ids) . ') ORDER BY sort_order, id') as $v) {
+                $vars[(int) $v['name_id']][(int) $v['id']] = self::nameText($v) . ' [' . $v['kind'] . ($v['method'] ? ", {$v['method']}" : '') . ']';
+            }
+        }
+        foreach ($names as $n) {
+            $nid   = (int) $n['id'];
+            $type  = $n['name_type'] === 'OTHER' ? (string) $n['name_type_phrase']
+                   : $n['name_type'] . (($n['name_type_phrase'] ?? '') !== '' ? ": {$n['name_type_phrase']}" : '');
+            $parts = ['' => self::nameText($n) . ($n['name_type'] !== 'BIRTH' ? " [$type]" : ''),
+                      'call_name' => self::str($n['call_name'] ?? null), 'notes' => self::str($n['notes'] ?? null)];
+            foreach ($cits[$nid] ?? [] as $k => $v) $parts["citation:$k"] = $v;
+            foreach ($vars[$nid] ?? [] as $k => $v) $parts["variant:$k"]  = $v;
+            $items['name:' . $nid] = ['l' => 'name', 'p' => $parts];
         }
 
         $items += $this->events('person_events', 'person_id', $id, 'event',
@@ -185,15 +294,18 @@ final class ChangeDiff
 
     private function family(int $id): ?array
     {
-        $stmt = $this->db->prepare('SELECT notes FROM families WHERE id = ?');
+        $stmt = $this->db->prepare('SELECT notes, restriction FROM families WHERE id = ?');
         $stmt->execute([$id]);
         $f = $stmt->fetch();
         if (!$f) return null;
-        $items = self::str($f['notes']) !== '' ? ['notes' => ['l' => 'notes', 'p' => ['' => self::str($f['notes'])]]] : [];
+        $items = [];
+        foreach (['notes', 'restriction'] as $k) {
+            if (self::str($f[$k]) !== '') $items[$k] = ['l' => $k, 'p' => ['' => self::str($f[$k])]];
+        }
         foreach ($this->citations('family_citations', 'family_id', [$id])[$id] ?? [] as $cid => $text) {
             $items['citation:' . $cid] = ['l' => 'citation', 'p' => ['' => $text]];
         }
-        return $items + $this->mediaItems('family_media', 'family_id', $id);
+        return $items + $this->mediaItems('family_media', 'family_id', $id) + $this->identifierItems('family', $id);
     }
 
     private function familyEvent(int $eventId): ?array
@@ -210,6 +322,14 @@ final class ChangeDiff
     // ── Gemeinsame Bausteine ─────────────────────────────────────────────────────
 
     /** Ereignisse eines Besitzers mit Quellen, Beteiligten und Medien als Teile */
+    /** „Dr. Johann „Hans“ von Berg Jr.“ */
+    private static function nameText(array $n): string
+    {
+        $given = trim(implode(' ', array_filter([$n['name_prefix'], $n['given_name'], $n['nickname'] ? "„{$n['nickname']}“" : null])));
+        $sur   = trim(implode(' ', array_filter([$n['surname_prefix'], $n['surname'], $n['name_suffix']])));
+        return trim("$given $sur");
+    }
+
     private function events(string $table, string $ownerCol, int $ownerId, string $prefix,
                             string $citTable, string $assoTable, string $mediaTable): array
     {
@@ -224,8 +344,9 @@ final class ChangeDiff
         $cits = $this->citations($citTable, 'event_id', $ids);
 
         $assos = [];
-        foreach ($this->db->query("SELECT id, event_id, person_id, role, role_phrase FROM $assoTable WHERE event_id IN ($in) ORDER BY sort_order, id") as $a) {
-            $assos[(int) $a['event_id']][(int) $a['id']] = $this->personName((int) $a['person_id']) . self::roleText($a['role'], $a['role_phrase']);
+        foreach ($this->db->query("SELECT id, event_id, person_id, name, role, role_phrase, notes FROM $assoTable WHERE event_id IN ($in) ORDER BY sort_order, id") as $a) {
+            $who = $a['person_id'] !== null ? $this->personName((int) $a['person_id']) : (string) $a['name'];
+            $assos[(int) $a['event_id']][(int) $a['id']] = $who . self::roleText($a['role'], $a['role_phrase']) . ($a['notes'] ? ' · ' . $a['notes'] : '');
         }
         $media = [];
         foreach ($this->db->query("SELECT x.event_id, m.id, COALESCE(NULLIF(m.title, ''), m.original_name) AS title
@@ -237,6 +358,8 @@ final class ChangeDiff
         foreach ($events as $e) {
             $eid   = (int) $e['id'];
             $parts = [];
+            // Familie des Ereignisses mit den Namen der Eltern statt der Nummer
+            if (($e['famc_id'] ?? null) !== null) $e['famc_id'] = $this->familyName((int) $e['famc_id']);
             foreach (self::EVENT_PARTS as $col => $part) {
                 if (array_key_exists($col, $e)) $parts[$part] = self::str($e[$col]);
             }
@@ -257,6 +380,7 @@ final class ChangeDiff
         $out  = [];
         $mediaTable = MediaLinks::KINDS[MediaLinks::CITATION_KINDS[$table]][0];
         foreach ($this->db->query("SELECT c.id, c.$ownerCol AS owner, c.page, c.transcription, c.url, c.quality,
+                                          c.entry_date, c.cited_event, c.cited_role, c.notes,
                                           COALESCE(NULLIF(s.abbreviation, ''), s.title) AS source,
                                           (SELECT GROUP_CONCAT(CONCAT(COALESCE(NULLIF(m.title, ''), m.original_name),
                                                          IF(x.crop_width IS NULL, '', CONCAT(' ⬚ ', ROUND(x.crop_left, 3), ',', ROUND(x.crop_top, 3), ' ',
@@ -268,7 +392,9 @@ final class ChangeDiff
             $text = implode(', ', array_filter([
                 $c['source'], $c['page'],
                 $c['quality'] !== null ? str_repeat('★', (int) $c['quality']) . str_repeat('☆', 3 - (int) $c['quality']) : null,
+                $c['entry_date'], trim(($c['cited_event'] ?? '') . ' ' . ($c['cited_role'] ?? '')),
                 $c['url'], $c['transcription'] ? '„' . self::cut((string) $c['transcription']) . '“' : null,
+                $c['notes'] !== null && $c['notes'] !== '' ? '(' . self::cut((string) $c['notes']) . ')' : null,
                 $c['media'] !== null ? '[' . $c['media'] . ']' : null,
             ], fn($v) => $v !== null && $v !== ''));
             $out[(int) $c['owner']][(int) $c['id']] = $text;
@@ -293,6 +419,15 @@ final class ChangeDiff
     }
 
     private array $names = [];
+
+    /** „Vater & Mutter“ einer Familie */
+    private function familyName(int $id): string
+    {
+        $stmt = $this->db->prepare("SELECT person_id FROM family_members WHERE family_id = ? AND role IN ('HUSB', 'WIFE') ORDER BY role");
+        $stmt->execute([$id]);
+        $names = array_map(fn($p) => $this->personName((int) $p), $stmt->fetchAll(PDO::FETCH_COLUMN));
+        return $names ? implode(' & ', $names) : "#$id";
+    }
 
     private function personName(int $id): string
     {

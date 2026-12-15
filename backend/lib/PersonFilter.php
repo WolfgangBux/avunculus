@@ -157,12 +157,13 @@ final class PersonFilter
         $stmt = $this->db->prepare("
             SELECT e.person_id FROM event_citations c JOIN person_events e ON e.id = c.event_id WHERE $cond
             UNION SELECT c.person_id FROM person_citations c WHERE $cond
+            UNION SELECT n.person_id FROM person_name_citations c JOIN person_names n ON n.id = c.name_id WHERE $cond
             UNION SELECT m.person_id FROM family_event_citations c JOIN family_events e ON e.id = c.event_id
                   JOIN family_members m ON m.family_id = e.family_id AND m.role <> 'CHIL' WHERE $cond
             UNION SELECT m.person_id FROM family_citations c
                   JOIN family_members m ON m.family_id = c.family_id AND m.role <> 'CHIL' WHERE $cond
         ");
-        $stmt->execute([...$one, ...$one, ...$one, ...$one]);
+        $stmt->execute([...$one, ...$one, ...$one, ...$one, ...$one]);
         return array_intersect_key(array_fill_keys(array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)), true), $this->all());
     }
 

@@ -13,7 +13,7 @@ import { ref } from 'vue'
 export const lightbox = ref(null)
 
 /** Typen, die die Großansicht selbst zeigen kann; andere Dateien öffnen weiter in einem neuen Tab */
-export const canShowInLightbox = m => /^(image\/(jpeg|png|gif|webp|bmp|svg\+xml)|application\/pdf|video\/|audio\/)/.test(m?.mime_type ?? '')
+export const canShowInLightbox = m => !m?.missing && !m?.url && /^(image\/(jpeg|png|gif|webp|bmp|svg\+xml)|application\/pdf|video\/|audio\/)/.test(m?.mime_type ?? '')
 
 export function openLightbox(media, { crop = null, marks = null, editNow = null } = {}) {
   lightbox.value = { media, crop, marks, editNow }

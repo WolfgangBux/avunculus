@@ -65,6 +65,27 @@ final class MediaStore
         return ['file_name' => $name, 'mime_type' => $mime, ...$info];
     }
 
+    /**
+     * Datei einem Medium ohne Datei zuordnen (Import, Nachreichen): übernehmen und den Datensatz ergänzen;
+     * file_ref entfällt damit. Der ursprüngliche Dateiname bleibt, wenn es schon einen gibt.
+     * $table media_files: $id ist eine weitere Datei eines Mediums (siehe media_files).
+     */
+    public static function attach(PDO $db, int $treeId, int $id, string $tmpFile, string $originalName, bool $move = true,
+                                  string $table = 'media'): array
+    {
+        $stored = self::store($treeId, $tmpFile, $originalName, $move);
+        [$extra, $scope] = $table === 'media_files'
+            ? ['', 'media_id IN (SELECT m.id FROM media m WHERE m.tree_id = ?)']
+            : [', file_regions = NULL', 'tree_id = ?'];
+        $db->prepare("UPDATE " . ($table === 'media_files' ? 'media_files' : 'media') . "
+                      SET file_name = ?, mime_type = ?, file_size = ?, width = ?, height = ?, checksum = ?,
+                          original_name = COALESCE(original_name, ?), file_ref = NULL$extra
+                      WHERE id = ? AND $scope AND file_name IS NULL")
+           ->execute([$stored['file_name'], $stored['mime_type'], $stored['file_size'], $stored['width'], $stored['height'],
+                      $stored['checksum'], mb_substr($originalName, 0, 255), $id, $treeId]);
+        return $stored;
+    }
+
     /** @return array{file_size: int, width: ?int, height: ?int, checksum: string} */
     public static function describe(string $file, string $mime): array
     {
@@ -84,6 +105,84 @@ final class MediaStore
             if ($byExt !== false) return $byExt;
         }
         return $mime;
+    }
+
+    /**
+     * MIME-Typ eines Mediums ohne Datei – aus FORM (7.0: MIME-Typ, 5.5.1: Endung wie „jpg“), sonst aus der
+     * Endung des Pfads
+     */
+    public static function mimeByName(string $path, string $form = ''): string
+    {
+        $form = strtolower(trim($form));
+        if (preg_match('#^[a-z]+/[a-z0-9.+-]+$#', $form)) return $form;
+        $ext = $form !== '' ? $form : strtolower(pathinfo(parse_url($path, PHP_URL_PATH) ?: $path, PATHINFO_EXTENSION));
+        $ext = ['jpeg' => 'jpg', 'jpe' => 'jpg', 'tiff' => 'tif', 'mpeg' => 'mp3', 'htm' => 'html'][$ext] ?? $ext;
+        if ($ext === 'html') return 'text/html';
+        return array_search($ext, self::EXT, true) ?: 'application/octet-stream';
+    }
+
+    /** Übliche Endung zu einem MIME-Typ (GEDCOM 5.5.1 FORM), null wenn unbekannt */
+    public static function extFor(string $mime): ?string
+    {
+        return self::EXT[$mime] ?? null;
+    }
+
+    /** Ist FILE eine Webadresse (dann gibt es keine Datei zum Übernehmen, nur den Link)? */
+    public static function isUrl(?string $ref): bool
+    {
+        return $ref !== null && preg_match('#^https?://\S+$#i', trim($ref)) === 1;
+    }
+
+    // ── Dateien zu FILE-Pfaden finden ─────────────────────────────
+
+    /**
+     * Pfadende (klein) → Pfad, für alle Dateien in einem Ordner samt Unterordnern. Versteckte Dateien und
+     * symbolische Links werden übergangen – gefunden wird nur, was wirklich in diesem Ordner liegt.
+     */
+    public static function indexDir(string $dir): array
+    {
+        $index = [];
+        $root  = rtrim(str_replace('\\', '/', (string) realpath($dir)), '/');
+        if ($root === '' || !is_dir($root)) return [];
+        $it = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(
+            new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS | FilesystemIterator::UNIX_PATHS),
+            fn(SplFileInfo $f) => !str_starts_with($f->getFilename(), '.') && !$f->isLink()
+        ));
+        foreach ($it as $f) {
+            if (!$f->isFile()) continue;
+            $abs = str_replace('\\', '/', $f->getPathname());
+            self::addTails($index, substr($abs, strlen($root) + 1), $abs);
+        }
+        return $index;
+    }
+
+    /** Alle Enden eines relativen Pfads (klein geschrieben) als Schlüssel auf $target eintragen; das erste gewinnt */
+    public static function addTails(array &$index, string $relative, string $target): void
+    {
+        $parts = explode('/', mb_strtolower($relative));
+        for ($k = 0, $n = count($parts); $k < $n; $k++) {
+            $index[implode('/', array_slice($parts, $k))] ??= $target;
+        }
+    }
+
+    /**
+     * Eintrag zu einem FILE-Pfad. Programme schreiben absolute Windows-Pfade („C:\Fotos\Oma.jpg“),
+     * relative Pfade oder URLs – gesucht wird daher über das Pfadende, vom längsten zum kürzesten
+     * (zuletzt nur der Dateiname).
+     */
+    public static function lookupPath(array $index, string $path): ?string
+    {
+        $path = trim($path);
+        if ($path === '') return null;
+        foreach (array_unique([$path, rawurldecode($path)]) as $p) {
+            $p = preg_replace('#^file:(//)?#i', '', str_replace('\\', '/', $p));
+            $parts = array_values(array_filter(explode('/', mb_strtolower($p)), fn($x) => $x !== '' && $x !== '.'));
+            for ($k = 0, $n = count($parts); $k < $n; $k++) {
+                $tail = implode('/', array_slice($parts, $k));
+                if (isset($index[$tail])) return $index[$tail];
+            }
+        }
+        return null;
     }
 
     public static function delete(int $treeId, string $fileName): void

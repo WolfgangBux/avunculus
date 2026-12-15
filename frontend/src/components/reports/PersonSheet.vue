@@ -3,7 +3,7 @@ import { computed, watch } from 'vue'
 import { fetchPerson } from '../../api/persons.js'
 import { fetchPersonFamilies } from '../../api/families.js'
 import { mediaFileUrl, isImage } from '../../api/media.js'
-import { eventTitle, viewFields, fullName } from '../../personModel.js'
+import { eventTitle, viewFields, fullName, nameTypeLabel } from '../../personModel.js'
 import { useReportData, datePlace, lifeSpan, assoText } from './reportFormat.js'
 import { assoRole } from '../../format.js'
 import { dateKey } from '../../gedcom.js'
@@ -84,7 +84,7 @@ const sources = computed(() => {
         <table class="report-table">
           <tbody>
             <tr v-for="(n, i) in person.names" :key="i">
-              <th>{{ t('person.nameTypes.' + n.name_type) }}</th><td><strong>{{ fullName(n) || '–' }}</strong></td>
+              <th>{{ nameTypeLabel(n) }}</th><td><strong>{{ fullName(n) || '–' }}</strong></td>
             </tr>
             <tr><th>{{ t('sex.label') }}</th><td>{{ t('sex.' + (person.sex || 'U')) }}</td></tr>
           </tbody>

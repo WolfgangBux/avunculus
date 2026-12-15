@@ -15,7 +15,7 @@ import SavedSearchSelect from './SavedSearchSelect.vue'
 import SourcePicker from './SourcePicker.vue'
 import RuleGroup from './RuleGroup.vue'
 import { t, locale } from '../i18n/index.js'
-import { EVENT_TYPE_VALUES, ATTRIBUTE_VALUES, isAttribute } from '../personModel.js'
+import { EVENT_TYPE_VALUES, ATTRIBUTE_VALUES, LDS_VALUES, isAttribute } from '../personModel.js'
 import { blankRule, ANY, RULES, FAMILY_EVENT_TYPES } from '../ruleModel.js'
 
 const props = defineProps({
@@ -43,6 +43,7 @@ const typeOptions = computed(() => {
     { value: ANY, label: t('advSearch.anyEvent') },
     { value: '__events', label: t('person.eventGroups.events'), header: true }, ...sorted(EVENT_TYPE_VALUES),
     { value: '__attributes', label: t('person.eventGroups.attributes'), header: true }, ...sorted(ATTRIBUTE_VALUES),
+    { value: '__lds', label: t('person.eventGroups.lds'), header: true }, ...sorted(LDS_VALUES),
   ]
 })
 const showValue = r => !isFamily.value && (r.type === ANY || r.type === 'EVEN' || isAttribute(r.type))

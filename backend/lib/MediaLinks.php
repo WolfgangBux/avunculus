@@ -27,6 +27,7 @@ final class MediaLinks
         'family_citation'       => ['family_citation_media',       'citation_id'],
         'event_citation'        => ['event_citation_media',        'citation_id'],
         'family_event_citation' => ['family_event_citation_media', 'citation_id'],
+        'person_name_citation'  => ['person_name_citation_media',  'citation_id'],
     ];
 
     /** Tabelle der Quellenangaben → Art ihrer Medien-Verknüpfungen */
@@ -35,6 +36,7 @@ final class MediaLinks
         'family_citations'       => 'family_citation',
         'event_citations'        => 'event_citation',
         'family_event_citations' => 'family_event_citation',
+        'person_name_citations'  => 'person_name_citation',
     ];
 
     public function __construct(private readonly PDO $db, private readonly int $treeId) {}
@@ -62,7 +64,7 @@ final class MediaLinks
         };
         $in    = implode(',', array_fill(0, count($ownerIds), '?'));
         $stmt  = $this->db->prepare("
-            SELECT l.$col AS owner_id, $extra m.id, m.title, m.original_name, m.mime_type, m.width, m.height
+            SELECT l.$col AS owner_id, $extra m.id, m.title, m.original_name, m.mime_type, m.width, m.height, m.file_name, m.file_ref
             FROM $table l JOIN media m ON m.id = l.media_id
             WHERE l.$col IN ($in)" . Privacy::mediaSql('m') . "
             ORDER BY l.$col, l.sort_order, l.id
@@ -97,7 +99,15 @@ final class MediaLinks
             'width'      => $r['width'] !== null ? (int) $r['width'] : null,
             'height'     => $r['height'] !== null ? (int) $r['height'] : null,
             'is_primary' => (bool) ($r['is_primary'] ?? false),
-        ];
+        ] + (array_key_exists('file_name', $r) ? self::fileState($r) : []);
+    }
+
+    /** Datei fehlt (missing) bzw. Medium ist nur ein Link (url) – für Platzhalter statt Vorschaubild */
+    public static function fileState(array $r): array
+    {
+        $missing = $r['file_name'] === null;
+        return ['missing' => $missing && !MediaStore::isUrl($r['file_ref'] ?? null),
+                'url'     => $missing && MediaStore::isUrl($r['file_ref'] ?? null) ? trim($r['file_ref']) : null];
     }
 
     // ── Ausschnitt (Person auf dem Bild) ─────────────────────────────

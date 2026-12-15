@@ -13,37 +13,80 @@ export function splitNameQuery(q) {
   return { surname: words.pop() ?? '', given_name: words.join(' ') }
 }
 
-export const NAME_TYPE_VALUES  = ['BIRTH','MARRIED','AKA','IMMIGRANT','FORMAL','PROFESSIONAL','RELIGIOUS']
+export const NAME_TYPE_VALUES  = ['BIRTH','MAIDEN','MARRIED','AKA','IMMIGRANT','FORMAL','PROFESSIONAL','RELIGIOUS','OTHER']
+/** Ereignisse mit Familie (FAMC): Eltern bei Geburt und Taufe, Adoptiveltern, Siegelung an die Eltern */
+export const FAMC_EVENT_TYPES  = ['BIRT', 'CHR', 'ADOP', 'SLGC']
+/** Wer adoptiert hat (ADOP.FAMC.ADOP) */
+export const ADOPTER_VALUES    = ['HUSB', 'WIFE', 'BOTH']
+/** Art eines Namens zum Anzeigen; eigene Arten (OTHER) mit ihrem Text, sonst mit Zusatz in Klammern */
+export const nameTypeLabel = n => n?.name_type === 'OTHER'
+  ? (n.name_type_phrase || t('person.nameTypes.OTHER'))
+  : t('person.nameTypes.' + (n?.name_type || 'BIRTH')) + (n?.name_type_phrase ? ` (${n.name_type_phrase})` : '')
 // muss zu GedcomTags (Backend) passen
 export const EVENT_TYPE_VALUES = ['BIRT','CHR','BAPM','CHRA','FCOM','CONF','BARM','BASM','BLES','ADOP',
                                   'GRAD','ORDN','CENS','RESI','EMIG','IMMI','NATU','RETI',
                                   'DEAT','BURI','CREM','PROB','WILL','EVEN']
 export const ATTRIBUTE_VALUES  = ['OCCU','EDUC','RELI','TITL','NATI','DSCR','PROP','IDNO','SSN','CAST','NCHI','NMR','FACT']
+export const FAMILY_EVENT_VALUES = ['MARR', 'MARB', 'MARC', 'MARL', 'MARS', 'ENGA', 'DIV', 'DIVF', 'ANUL', 'CENS', 'RESI', 'NCHI', 'EVEN', 'SLGS']
+// LDS-Verordnungen (GedcomTags::LDS_PERSON bzw. SLGS bei Familien) mit Tempel, Status und Statusdatum
+export const LDS_VALUES       = ['BAPL', 'CONL', 'ENDL', 'INIL', 'SLGC']
+export const LDS_STATUSES     = ['BIC', 'CANCELED', 'CHILD', 'COMPLETED', 'DNS', 'DNS_CAN', 'EXCLUDED', 'INFANT', 'PRE_1970',
+                                 'STILLBORN', 'SUBMITTED', 'UNCLEARED']
+export const LDS_FIELDS       = ['temple', 'ordinance_status', 'status_date']
+export const isOrdinance      = type => LDS_VALUES.includes(type) || type === 'SLGS'
 export const RESTRICTION_VALUES = ['CONFIDENTIAL', 'LOCKED', 'PRIVACY']
 export const ROLE_VALUES       = ['WITN','GODP','CLERGY','OFFICIATOR','HUSB','WIFE','SPOU',
                                   'FATH','MOTH','PARENT','CHIL','FRIEND','NGHBR','MULTIPLE','OTHER']
 export const SEX_SYMBOLS       = { M: '♂', F: '♀', X: '⚧', U: '?' }
 // Typen, bei denen GEDCOM eine genauere Art (TYPE) vorsieht
 const DESCRIPTOR_TYPES = ['EVEN', 'FACT', 'IDNO']
-const DETAIL_FIELDS    = ['event_time', 'age', 'cause', 'agency', 'religion', 'notes']
+// Anschrift und Kontakt eines Ereignisses (GEDCOM ADDR, PHON, EMAIL, FAX, WWW; mehrere je Zeile) und Datenschutz (RESN)
+export const ADDRESS_FIELDS = ['address', 'postal_code', 'city', 'state', 'country', 'phone', 'email', 'fax', 'website']
+export const EVENT_EXTRA_FIELDS = [...ADDRESS_FIELDS, 'restriction', ...LDS_FIELDS]
+export const eventExtras = e => Object.fromEntries(EVENT_EXTRA_FIELDS.map(k => [k, e?.[k] ?? '']))
+/** Anschrift in einer Zeile: „Hauptstr. 1, 12345 Ort, Bayern, Deutschland“ */
+export const addressLine = e => [String(e.address ?? '').replace(/\s*\n\s*/g, ', '),
+  [e.postal_code, e.city].filter(Boolean).join(' '), e.state, e.country]
+  .filter(v => v && !String(e.address ?? '').includes(v)).join(', ')
+  || String(e.address ?? '').replace(/\s*\n\s*/g, ', ')
+export const hasAddress = e => ADDRESS_FIELDS.some(k => String(e?.[k] ?? '').trim())
+const DETAIL_FIELDS    = ['event_time', 'age', 'cause', 'agency', 'religion', 'notes', 'restriction']
 
 // Genealogische Zeichen für die wichtigsten Ereignisse, sonst ein Symbol
 const EVENT_SYMBOLS = { BIRT: '*', BAPM: '~', CHR: '~', CHRA: '~', DEAT: '†', BURI: '▭', CREM: '▭' }
 const EVENT_ICONS   = { OCCU: 'pi-briefcase', EDUC: 'pi-graduation-cap', RELI: 'pi-book', TITL: 'pi-id-card',
                         NATI: 'pi-flag', PROP: 'pi-home', RESI: 'pi-home', IDNO: 'pi-id-card', SSN: 'pi-id-card',
-                        EMIG: 'pi-globe', IMMI: 'pi-globe', NATU: 'pi-flag', FCOM: 'pi-sun', CONF: 'pi-sun' }
+                        EMIG: 'pi-globe', IMMI: 'pi-globe', NATU: 'pi-flag', FCOM: 'pi-sun', CONF: 'pi-sun',
+                        ...Object.fromEntries(['BAPL', 'CONL', 'ENDL', 'INIL', 'SLGC'].map(k => [k, 'pi-building-columns'])) }
 
 // ── Leere Einträge ─────────────────────────────────────────────
 export const blankName = () => ({
-  name_type: 'BIRTH', name_prefix: '', given_name: '',
+  name_type: 'BIRTH', name_type_phrase: '', name_prefix: '', given_name: '', call_name: '',
   nickname: '', surname_prefix: '', surname: '', name_suffix: '',
+  notes: '', citations: [], variants: [],
 })
-export const blankCitation    = () => ({ source_id: '', source_label: '', page: '', transcription: '', url: '', quality: null, media: [] })
-export const blankAssociation = () => ({ person_id: '', person_label: '', role: '', role_phrase: '' })
+// Umschrift eines Namens: ROMN (lateinische Umschrift), FONE (Lautschrift), TRAN (GEDCOM 7, mit Sprache)
+export const VARIANT_KINDS  = ['ROMN', 'FONE', 'TRAN']
+export const blankVariant   = () => ({ kind: 'ROMN', method: '', name_prefix: '', given_name: '', nickname: '',
+                                       surname_prefix: '', surname: '', name_suffix: '' })
+const VARIANT_PARTS = ['name_prefix', 'given_name', 'nickname', 'surname_prefix', 'surname', 'name_suffix']
+export const isFilledVariant = v => VARIANT_PARTS.some(k => String(v[k] ?? '').trim())
+// Weitere Angaben einer Quellenangabe (GEDCOM DATA.DATE, EVEN, EVEN.ROLE, NOTE), im Formular als Text ('' = leer)
+export const CITATION_DETAILS = ['entry_date', 'cited_event', 'cited_role', 'notes']
+export const citationDetails  = c => Object.fromEntries(CITATION_DETAILS.map(k => [k, c?.[k] ?? '']))
+/** Zitiertes Ereignis (GEDCOM-Kürzel oder Freitext) zum Anzeigen; „BIRT, CHR“ wird Stück für Stück übersetzt */
+export const citedEventLabel = v => String(v ?? '').split(/\s*,\s*/).filter(Boolean).map(k =>
+  [...EVENT_TYPE_VALUES, ...ATTRIBUTE_VALUES].includes(k) ? t('person.eventTypes.' + k)
+    : FAMILY_EVENT_VALUES.includes(k) ? t('family.eventTypes.' + k) : k).join(', ')
+/** Rolle im zitierten Ereignis (Kürzel oder Freitext) zum Anzeigen */
+export const citedRoleLabel  = v => ROLE_VALUES.includes(v) ? t('person.associations.roles.' + v) : (v ?? '')
+export const hasCitationDetails = c => CITATION_DETAILS.some(k => String(c?.[k] ?? '').trim())
+export const blankCitation    = () => ({ source_id: '', source_label: '', page: '', transcription: '', url: '', quality: null, ...citationDetails(), media: [] })
+export const blankAssociation = () => ({ person_id: '', person_label: '', name: '', role: '', role_phrase: '', notes: '' })
 export const blankEvent       = (type = 'BIRT') => ({
   event_type: type, event_date: '', place_id: null, event_place: '',
   event_value: '', event_descriptor: '', age: '', cause: '', agency: '', religion: '', event_time: '', notes: '',
-  citations: [], associations: [], media: [],
+  ...eventExtras(), famc_id: null, adopted_by: null, citations: [], associations: [], media: [],
 })
 
 // ── Ereignistypen ──────────────────────────────────────────────
@@ -52,7 +95,10 @@ export const isAttribute   = type => ATTRIBUTE_VALUES.includes(type)
 export const isPeriodType  = type => isAttribute(type) || type === 'RESI'
 export const hasValueField = type => isAttribute(type) || type === 'EVEN'
 export const hasDescriptor = type => DESCRIPTOR_TYPES.includes(type)
+// Art (TYPE) und Wert gibt GEDCOM bei jedem Ereignis her; wo das Formular sie nicht in der ersten Zeile zeigt, stehen sie bei den Details
 export const hasDetails    = evt => DETAIL_FIELDS.some(f => evt[f])
+  || (!!evt.famc_id && FAMC_EVENT_TYPES.includes(evt.event_type) && evt.event_type !== 'SLGC')
+  || (!hasDescriptor(evt.event_type) && !!evt.event_descriptor) || (!hasValueField(evt.event_type) && !!evt.event_value)
 export const eventSymbol   = type => EVENT_SYMBOLS[type] ?? ''
 export const eventIcon     = type => EVENT_ICONS[type] ?? (isAttribute(type) ? 'pi-tag' : 'pi-calendar')
 export const eventTitle    = evt => (hasDescriptor(evt.event_type) && evt.event_descriptor) || t('person.eventTypes.' + evt.event_type)
@@ -69,7 +115,7 @@ export function datePreview(evt) {
   return out !== normalizeGedcomDate(evt.event_date) && isValidGedcomDate(out) ? out : ''
 }
 
-export const isFilledCitation = c => c.source_id || c.page || c.transcription || c.url || c.media?.length
+export const isFilledCitation = c => c.source_id || c.page || c.transcription || c.url || hasCitationDetails(c) || c.media?.length
 export const filledCitations  = list => list.filter(isFilledCitation)
 
 // ── Quellenangabe von einem anderen Ereignis übernehmen ────────
@@ -81,7 +127,7 @@ const sameRecord = (a, b) => a !== b && CITATION_GROUPS.some(g => g.includes(a) 
 /** Kopie einer Quellenangabe als neue Zeile (ohne ID); Originale werden nur verknüpft, mit ihrem markierten Bereich */
 export const copyCitation = c => ({
   source_id: c.source_id ?? '', source_label: c.source_label ?? '', page: c.page ?? '', transcription: c.transcription ?? '',
-  url: c.url ?? '', quality: c.quality ?? null, media: (c.media ?? []).map(m => ({ ...m })),
+  url: c.url ?? '', quality: c.quality ?? null, ...citationDetails(c), media: (c.media ?? []).map(m => ({ ...m })),
 })
 
 /**
@@ -106,15 +152,36 @@ export function citationChoices(target, others) {
 }
 
 /** Felder der Leseansicht eines Ereignisses – nur ausgefüllte */
+/** Anschrift, Kontakt und Datenschutz eines Ereignisses für die Leseansicht (Personen- und Familienereignisse) */
+export function eventExtraView(evt) {
+  const f = (key, label, value) => value ? [{ key, label, value }] : []
+  return [
+    ...f('address', t('person.eventFields.address'), addressLine(evt)),
+    ...['phone', 'email', 'fax', 'website'].flatMap(k => f(k, t('repository.fields.' + k), String(evt[k] ?? '').replace(/\n/g, ', '))),
+    ...f('restriction', t('person.restriction.label'),
+      String(evt.restriction ?? '').split(',').map(x => x.trim()).filter(Boolean).map(x => t('person.restriction.' + x)).join(', ')),
+    ...f('temple', t('lds.temple'), evt.temple),
+    ...f('ordinance_status', t('lds.status'), ldsStatusLabel(evt.ordinance_status)
+      + (evt.status_date ? ` (${t('lds.since', { date: displayDate(evt.status_date) })})` : '')),
+    // Familie des Ereignisses (Eltern, Adoptiveltern, Siegelung) und wer adoptiert hat
+    ...f('famc', t(evt.event_type === 'SLGC' ? 'lds.family' : evt.event_type === 'ADOP' ? 'person.eventFields.adoptiveFamily' : 'person.eventFields.parentFamily'),
+      evt.famc_id ? (evt.famc_label || t('lds.familyNo', { id: evt.famc_id }))
+        + (evt.event_type === 'ADOP' && evt.adopted_by ? ` – ${t('person.eventFields.adoptedBy')} ${t('person.eventFields.adopters.' + evt.adopted_by)}` : '') : ''),
+  ]
+}
+
+export const ldsStatusLabel = v => !v ? '' : LDS_STATUSES.includes(v) ? t('lds.statuses.' + v) : v
+
 export function viewFields(evt) {
   const f = (key, value) => value ? [{ key, label: t('person.eventFields.' + key), value }] : []
   return [
-    ...(hasDescriptor(evt.event_type) && evt.event_descriptor ? f('descriptor', evt.event_descriptor) : []),
-    ...(hasValueField(evt.event_type) ? f(evt.event_type === 'EVEN' ? 'description' : 'value', evt.event_value) : []),
+    ...f('descriptor', evt.event_descriptor),
+    ...f(evt.event_type === 'EVEN' ? 'description' : 'value', evt.event_value),
     ...f('dateLabel', evt.event_date && displayDate(evt.event_date) + (evt.event_time ? ', ' + evt.event_time : '')),
     ...f('placeLabel', evt.event_place),
     ...f('age', evt.age), ...f('cause', evt.cause), ...f('agency', evt.agency),
     ...(evt.event_type !== 'RELI' ? f('religion', evt.religion) : []),
+    ...eventExtraView(evt),
     ...f('notes', evt.notes),
   ]
 }
@@ -148,6 +215,7 @@ export const citationFromApi = c => ({
   id: c.id ?? null,
   source_id: str(c.source_id), source_label: c.source_abbreviation || c.source_title || '', page: str(c.page), transcription: str(c.transcription), url: str(c.url),
   quality: c.quality ?? null,
+  ...citationDetails(c),
   media: citationMediaFromApi(c),
 })
 
@@ -170,9 +238,15 @@ export function personFromApi(person) {
     names: (person.names ?? []).length
       ? person.names.map(n => ({
           id: n.id ?? null,
-          name_type: n.name_type ?? 'BIRTH', name_prefix: str(n.name_prefix), given_name: str(n.given_name),
+          name_type: n.name_type ?? 'BIRTH', name_type_phrase: str(n.name_type_phrase),
+          name_prefix: str(n.name_prefix), given_name: str(n.given_name), call_name: str(n.call_name),
           nickname: str(n.nickname), surname_prefix: str(n.surname_prefix), surname: str(n.surname),
-          name_suffix: str(n.name_suffix),
+          name_suffix: str(n.name_suffix), notes: str(n.notes),
+          citations: (n.citations ?? []).map(citationFromApi),
+          variants: (n.variants ?? []).map(v => ({
+            id: v.id ?? null, kind: v.kind ?? 'ROMN', method: str(v.method),
+            ...Object.fromEntries(VARIANT_PARTS.map(k => [k, str(v[k])])),
+          })),
         }))
       : [blankName()],
     events: (person.events ?? []).length
@@ -181,11 +255,13 @@ export function personFromApi(person) {
           event_type: e.event_type ?? 'EVEN', event_date: str(e.event_date), place_id: e.place_id ?? null,
           event_place: str(e.event_place), event_value: str(e.event_value), event_descriptor: str(e.event_descriptor),
           age: str(e.age), cause: str(e.cause), agency: str(e.agency), religion: str(e.religion),
-          event_time: str(e.event_time), notes: str(e.notes),
+          event_time: str(e.event_time), notes: str(e.notes), ...eventExtras(e),
+          famc_id: e.famc_id ?? null, famc_label: e.famc_label ?? '', adopted_by: e.adopted_by ?? null,
           citations: (e.citations ?? []).map(citationFromApi),
           media: (e.media ?? []).map(mediaItem),
           associations: (e.associations ?? []).map(a => ({
-            id: a.id ?? null, person_id: str(a.person_id), person_label: str(a.display_name), role: str(a.role), role_phrase: str(a.role_phrase),
+            id: a.id ?? null, person_id: str(a.person_id), person_label: a.person_id ? str(a.display_name) : '',
+            name: str(a.name), role: str(a.role), role_phrase: str(a.role_phrase), notes: str(a.notes),
           })),
         }))
       : [blankEvent()],
@@ -194,14 +270,17 @@ export function personFromApi(person) {
 
 // ── Formular → API ─────────────────────────────────────────────
 const hasPerson = a => a.person_id !== '' && a.person_id !== null
-const associationsToApi = (list, withNotes) => list
-  .filter(hasPerson)
+// Beteiligte an Ereignissen auch nur mit Namen (ohne Person im Stammbaum)
+const hasEntry  = a => hasPerson(a) || !!String(a.name ?? '').trim()
+const associationsToApi = (list, withName) => list
+  .filter(withName ? hasEntry : hasPerson)
   .map(a => ({
     id:          a.id ?? null,
-    person_id:   Number(a.person_id),
+    person_id:   hasPerson(a) ? Number(a.person_id) : null,
+    ...(withName ? { name: hasPerson(a) ? null : String(a.name ?? '').trim() } : {}),
     role:        a.role || null,
-    role_phrase: a.role === 'OTHER' ? (a.role_phrase.trim() || null) : null,
-    ...(withNotes ? { notes: a.notes.trim() || null } : {}),
+    role_phrase: a.role === 'OTHER' ? (String(a.role_phrase ?? '').trim() || null) : null,
+    notes:       String(a.notes ?? '').trim() || null,
   }))
 
 /** Daten zum Speichern (POST/PUT /persons); Daten in GEDCOM-Form, auch wenn das Feld noch nicht verlassen wurde */
@@ -211,34 +290,42 @@ export function personToApi(s) {
     restriction:  s.restriction.join(', '),
     citations:    filledCitations(s.citations).map(citationToApi),
     media:        s.media.map(m => ({ id: m.id, is_primary: m.is_primary })),
-    associations: associationsToApi(s.associations, true),
+    associations: associationsToApi(s.associations, false),
     notes:        s.notes,
-    names:        s.names.map(n => ({ ...n })),
+    names:        s.names.map(n => ({
+      ...n,
+      citations: filledCitations(n.citations ?? []).map(citationToApi),
+      variants:  (n.variants ?? []).filter(isFilledVariant).map(v => ({ ...v })),
+    })),
     events: s.events.map(e => ({
       id:               e.id ?? null,
       event_type:       e.event_type,
       event_date:       toGedcomDate(e.event_date, { period: isPeriodType(e.event_type) }),
       place_id:         e.place_id ?? null,
       event_place:      e.event_place,
-      event_value:      hasValueField(e.event_type) ? e.event_value : '',
-      event_descriptor: hasDescriptor(e.event_type) ? e.event_descriptor : '',
+      event_value:      e.event_value,
+      event_descriptor: e.event_descriptor,
       age:        e.age,
       cause:      e.cause,
       agency:     e.agency,
       religion:   e.event_type === 'RELI' ? '' : e.religion,
       event_time: e.event_date ? e.event_time : '',
       notes:      e.notes,
+      ...eventExtras(e),
+      famc_id:    FAMC_EVENT_TYPES.includes(e.event_type) ? (e.famc_id ?? null) : null,
+      adopted_by: e.event_type === 'ADOP' && e.famc_id ? (e.adopted_by ?? null) : null,
       citations: filledCitations(e.citations).map(c => ({
         id:            c.id ?? null,
         source_id:     c.source_id !== '' ? c.source_id : null,
         page:          c.page.trim()          || null,
         transcription: c.transcription.trim() || null,
         url:           c.url.trim()           || null,
+        ...Object.fromEntries(CITATION_DETAILS.map(k => [k, String(c[k] ?? '').trim() || null])),
         quality:       c.quality ?? null,
         media:         citationMediaToApi(c.media),
       })),
       media:        e.media.map(m => ({ id: m.id })),
-      associations: associationsToApi(e.associations, false),
+      associations: associationsToApi(e.associations, true),
     })),
   }
 }
@@ -248,10 +335,11 @@ export function personToApi(s) {
 export function sentRows(s) {
   return {
     names:        [...s.names],
+    nameParts:    s.names.map(n => ({ citations: filledCitations(n.citations ?? []), variants: (n.variants ?? []).filter(isFilledVariant) })),
     citations:    filledCitations(s.citations),
     associations: s.associations.filter(hasPerson),
     events: s.events.map(e => ({
-      row: e, citations: filledCitations(e.citations), associations: e.associations.filter(hasPerson),
+      row: e, citations: filledCitations(e.citations), associations: e.associations.filter(hasEntry),
     })),
   }
 }
@@ -270,6 +358,11 @@ export function assignIds(rows, data, person) {
     [rows.associations, data.associations, person.associations],
     [rows.events.map(e => e.row), data.events, events],
   ]
+  rows.nameParts.forEach((n, i) => {
+    const saved = person.names?.[i]
+    lists.push([n.citations, data.names[i].citations, saved?.citations],
+               [n.variants, data.names[i].variants, saved?.variants])
+  })
   rows.events.forEach((e, i) => {
     const saved = events[i]
     lists.push([e.citations, data.events[i].citations, saved?.citations],

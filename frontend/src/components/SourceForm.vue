@@ -19,6 +19,8 @@ import { fetchRepositories } from '../api/repositories.js'
 import MediaStrip from './MediaStrip.vue'
 import PlacePicker from './PlacePicker.vue'
 import { recordHref } from '../links.js'
+import IdentifierList from './IdentifierList.vue'
+import { identifiersFromApi, identifiersToApi, filledIdentifiers, adoptIdentifiers } from '../identifiers.js'
 
 // GEDCOM-Medientypen (REPO.CALN.MEDI), siehe GedcomTags::MEDIA_TYPES
 const MEDIA_TYPES = ['BOOK', 'MANUSCRIPT', 'FILM', 'FICHE', 'ELECTRONIC', 'PHOTO', 'NEWSPAPER', 'MAGAZINE',
@@ -27,11 +29,23 @@ const MEDIA_TYPES = ['BOOK', 'MANUSCRIPT', 'FILM', 'FICHE', 'ELECTRONIC', 'PHOTO
 const blank = () => ({
   title: '', abbreviation: '', author: '',
   publication: '', repository_id: null, parish_id: null, parish_name: '', call_number: '', media_type: null, source_text: '', notes: '',
+  repository_notes: '',
+  repositories: [],   // weitere Archive mit Signatur (REPO/CALN über das erste hinaus)
+  data_events: [],    // erfasste Ereignisse (DATA.EVEN mit Zeitraum und Gebiet)
+  data_agency: '', data_notes: '',
+  identifiers: [],    // REFN, UID, EXID
   media: [],   // verknüpfte Medien (Scans, Fotos der Quelle)
 })
 
+let rowKey = 0
+const blankRepository = () => ({ id: null, key: ++rowKey, repository_id: null, call_number: '', media_type: null, notes: '' })
+const blankDataEvent  = () => ({ id: null, key: ++rowKey, events: '', date_period: '', place: '' })
+const filled = (r, fields) => fields.some(f => typeof r[f] === 'string' ? r[f].trim() !== '' : r[f] != null)
+const REPO_FIELDS = ['repository_id', 'call_number', 'media_type', 'notes']
+const DATA_FIELDS = ['events', 'date_period', 'place']
+
 export default defineComponent({
-  components: { InputText, Textarea, Button, Select, MediaStrip, LastChange, SaveStatus, SourcePicker, PlacePicker, BookmarkButton },
+  components: { IdentifierList, InputText, Textarea, Button, Select, MediaStrip, LastChange, SaveStatus, SourcePicker, PlacePicker, BookmarkButton },
   props: { editSource: { type: Object, default: null } },
   emits: ['source-saved', 'open-repository', 'merged'],
 
@@ -63,6 +77,14 @@ export default defineComponent({
         media_type:   source.media_type   ?? null,
         source_text:  source.source_text  ?? '',
         notes:        source.notes        ?? '',
+        repository_notes: source.repository_notes ?? '',
+        repositories: (source.repositories ?? []).map(r => ({ ...blankRepository(), id: r.id, repository_id: r.repository_id ?? null,
+                        call_number: r.call_number ?? '', media_type: r.media_type ?? null, notes: r.notes ?? '' })),
+        data_events:  (source.data_events ?? []).map(e => ({ ...blankDataEvent(), id: e.id, events: e.events ?? '',
+                        date_period: e.date_period ?? '', place: e.place ?? '' })),
+        data_agency:  source.data_agency  ?? '',
+        data_notes:   source.data_notes   ?? '',
+        identifiers:  identifiersFromApi(source.identifiers),
         media:        (source.media ?? []).map(m => ({ id: m.id, title: m.title ?? '', mime_type: m.mime_type })),
       }
       clearErrors()
@@ -72,7 +94,23 @@ export default defineComponent({
       form, load,
       record:  () => props.editSource,
       enabled: () => canEdit.value,
-      payload: ({ parish_name, ...f }) => ({ ...f, media: f.media.map(m => ({ ...m })) }),
+      payload: ({ parish_name, ...f }) => ({
+        ...f, media: f.media.map(m => ({ ...m })),
+        repositories: f.repositories.filter(r => filled(r, REPO_FIELDS)).map(({ key, ...r }) => r),
+        data_events:  f.data_events.filter(e => filled(e, DATA_FIELDS)).map(({ key, ...e }) => e),
+        identifiers:  identifiersToApi(f.identifiers),
+      }),
+      // neue Zeilen bekommen ihre IDs aus der Antwort (gleiche Reihenfolge wie gesendet)
+      before: f => ({ repositories: f.repositories.filter(r => filled(r, REPO_FIELDS)),
+                      data_events:  f.data_events.filter(e => filled(e, DATA_FIELDS)),
+                      identifiers:  filledIdentifiers(f.identifiers) }),
+      adopt(rows, data, rec) {
+        if (!adoptIdentifiers(rows.identifiers, data.identifiers, rec.identifiers)) return false
+        const lists = [[rows.repositories, data.repositories, rec.repositories], [rows.data_events, data.data_events, rec.data_events]]
+        if (!lists.every(([form, , saved]) => form.length === (saved ?? []).length)) return false
+        for (const [form, sent, saved] of lists) form.forEach((r, i) => { r.id = sent[i].id = saved[i].id })
+        return true
+      },
       validate(f, { current, isNew }) {
         const ok = !!f.title.trim()
         if (current) {
@@ -119,7 +157,17 @@ export default defineComponent({
       }
     }
 
-    return { canEdit, t, form, errors, status, flush, isEditing, repositoryOptions, mediaOptions, emit,
+    // Notiz zum Archiv und Inhaltsangaben erst auf Wunsch zeigen, wenn noch leer
+    const showRepoNotes = ref(false)
+    const showData      = ref(false)
+    watch(() => props.editSource?.id, () => { showRepoNotes.value = false; showData.value = false })
+    const hasData = computed(() => form.value.data_events.length > 0 || !!form.value.data_agency || !!form.value.data_notes)
+    const addRepository = () => form.value.repositories.push(blankRepository())
+    const addDataEvent  = () => { form.value.data_events.push(blankDataEvent()); showData.value = true }
+    const removeRow = (list, i) => list.splice(i, 1)
+
+    return { showRepoNotes, showData, hasData, addRepository, addDataEvent, removeRow,
+             canEdit, t, form, errors, status, flush, isEditing, repositoryOptions, mediaOptions, emit,
              events, eventTotal, eventLabel, ownersLabel, eventHref, displayDate, fmt, mergeId, mergeName, merge, recordHref }
   },
 })
@@ -190,8 +238,82 @@ export default defineComponent({
           <Select input-id="src_medi" v-model="form.media_type" :options="mediaOptions" option-label="label" option-value="value"
             :placeholder="t('source.fields.mediaNone')" show-clear fluid />
         </div>
+        <div v-if="form.repository_notes || showRepoNotes" class="form-group span-2">
+          <label for="src_repo_notes">{{ t('source.fields.repositoryNotes') }}</label>
+          <Textarea id="src_repo_notes" v-model="form.repository_notes" rows="2" auto-resize fluid />
+        </div>
+      </div>
+
+      <div v-for="(r, i) in form.repositories" :key="r.key" class="source-extra-row">
+        <div class="form-row">
+          <div class="form-group span-2">
+            <label :for="'src_xrepo' + r.key">{{ t('source.fields.extraRepository') }}</label>
+            <Select :input-id="'src_xrepo' + r.key" v-model="r.repository_id" :options="repositoryOptions" option-label="label" option-value="value"
+              :placeholder="t('source.fields.repositoryNone')" filter show-clear fluid />
+          </div>
+          <div class="form-group">
+            <label :for="'src_xcaln' + r.key">{{ t('source.fields.callNumber') }}</label>
+            <InputText :id="'src_xcaln' + r.key" v-model.trim="r.call_number" fluid />
+          </div>
+          <div class="form-group">
+            <label :for="'src_xmedi' + r.key">{{ t('source.fields.mediaType') }}</label>
+            <Select :input-id="'src_xmedi' + r.key" v-model="r.media_type" :options="mediaOptions" option-label="label" option-value="value"
+              :placeholder="t('source.fields.mediaNone')" show-clear fluid />
+          </div>
+          <div class="form-group span-2">
+            <label :for="'src_xnotes' + r.key">{{ t('source.fields.repositoryNotes') }}</label>
+            <Textarea :id="'src_xnotes' + r.key" v-model="r.notes" rows="1" auto-resize fluid />
+          </div>
+        </div>
+        <Button v-if="canEdit" type="button" icon="pi pi-trash" text rounded severity="danger" size="small" class="source-extra-remove"
+          :aria-label="t('source.fields.removeRepository')" v-tooltip.top="t('source.fields.removeRepository')"
+          @click="removeRow(form.repositories, i)" />
+      </div>
+      <div v-if="canEdit" class="source-extra-actions">
+        <Button v-if="!form.repository_notes && !showRepoNotes" type="button" :label="t('source.fields.addRepositoryNotes')"
+          icon="pi pi-comment" text size="small" @click="showRepoNotes = true" />
+        <Button type="button" :label="t('source.fields.addRepository')" icon="pi pi-plus" text size="small" @click="addRepository" />
       </div>
     </fieldset>
+
+    <fieldset v-if="hasData || showData">
+      <legend>{{ t('source.sections.data') }}</legend>
+      <p class="field-hint">{{ t('source.fields.dataHint') }}</p>
+      <div v-for="(e, i) in form.data_events" :key="e.key" class="source-extra-row">
+        <div class="form-row">
+          <div class="form-group">
+            <label :for="'src_devents' + e.key">{{ t('source.fields.dataEvents') }}</label>
+            <InputText :id="'src_devents' + e.key" v-model.trim="e.events" :placeholder="t('source.fields.dataEventsPlaceholder')" fluid />
+          </div>
+          <div class="form-group">
+            <label :for="'src_ddate' + e.key">{{ t('source.fields.dataPeriod') }}</label>
+            <InputText :id="'src_ddate' + e.key" v-model.trim="e.date_period" :placeholder="t('source.fields.dataPeriodPlaceholder')" fluid />
+          </div>
+          <div class="form-group span-2">
+            <label :for="'src_dplace' + e.key">{{ t('source.fields.dataPlace') }}</label>
+            <InputText :id="'src_dplace' + e.key" v-model.trim="e.place" fluid />
+          </div>
+        </div>
+        <Button v-if="canEdit" type="button" icon="pi pi-trash" text rounded severity="danger" size="small" class="source-extra-remove"
+          :aria-label="t('action.remove')" v-tooltip.top="t('action.remove')" @click="removeRow(form.data_events, i)" />
+      </div>
+      <div v-if="canEdit" class="source-extra-actions">
+        <Button type="button" :label="t('source.fields.addDataEvent')" icon="pi pi-plus" text size="small" @click="addDataEvent" />
+      </div>
+      <div class="form-row">
+        <div class="form-group span-2">
+          <label for="src_agency">{{ t('source.fields.dataAgency') }}</label>
+          <InputText id="src_agency" v-model.trim="form.data_agency" :placeholder="t('source.fields.dataAgencyPlaceholder')" fluid />
+        </div>
+        <div class="form-group span-2">
+          <label for="src_dnotes">{{ t('source.fields.dataNotes') }}</label>
+          <Textarea id="src_dnotes" v-model="form.data_notes" rows="2" auto-resize fluid />
+        </div>
+      </div>
+    </fieldset>
+    <div v-else-if="canEdit" class="source-extra-actions">
+      <Button type="button" :label="t('source.fields.addData')" icon="pi pi-list" text size="small" @click="addDataEvent" />
+    </div>
 
     <fieldset>
       <legend>{{ t('source.sections.transcription') }}</legend>
@@ -206,6 +328,12 @@ export default defineComponent({
       <legend>{{ t('media.title') }}</legend>
       <MediaStrip v-model="form.media" size="md" />
       <p v-if="!form.media.length" class="field-hint">{{ t('media.sourceHint') }}</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>{{ t('identifiers.title') }}</legend>
+      <IdentifierList :rows="form.identifiers" id-prefix="src_idn" />
+      <p v-if="!form.identifiers.length" class="field-hint">{{ t('identifiers.hint') }}</p>
     </fieldset>
 
     <fieldset>

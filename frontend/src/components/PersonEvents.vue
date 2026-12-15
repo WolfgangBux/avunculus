@@ -184,8 +184,9 @@ const goRel = rel => rel.family ? emit('go-family', rel.familyId) : emit('go-per
             <div class="relations-chips">
               <button v-for="(a, ai) in evt.associations" :key="ai" type="button" class="rel-chip rel-chip-sm"
                 :disabled="!a.person_id" @click="$emit('go-person', a.person_id)">
-                <span class="rel-name">{{ a.person_label || '–' }}</span>
+                <span class="rel-name">{{ a.person_label || a.name || '–' }}</span>
                 <span v-if="assoLabel(a)" class="rel-years">{{ assoLabel(a) }}</span>
+                <i v-if="a.notes" class="pi pi-comment rel-note" v-tooltip.top="a.notes" />
               </button>
             </div>
           </div>
@@ -199,7 +200,7 @@ const goRel = rel => rel.family ? emit('go-family', rel.familyId) : emit('go-per
 
         <PersonEventEditor v-if="open === ei" :event="evt" :index="ei" :date-error="errors[ei]?.event_date ?? ''"
           :exclude-ids="excludeIds" :other-events="events.filter(e => e !== evt)" v-model:details-open="detailsOpen[ei]" v-model:media-open="mediaOpen[ei]"
-          :can-transfer="!!personId" @transfer="emit('transfer', evt)"
+          :can-transfer="!!personId" :person-id="personId" @transfer="emit('transfer', evt)"
           @remove="removeEvent(ei)" @done="closeEvent" @keydown.esc.capture="onEditorKey" />
       </li>
       </template>

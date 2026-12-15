@@ -21,7 +21,7 @@ const props = defineProps({
 const emit = defineEmits(['update:visible', 'confirm'])
 
 const SINGLE = ['MARR', 'DIV', 'ANUL']
-const ORDER  = ['ENGA', 'MARB', 'MARC', 'MARL', 'MARS', 'MARR', 'RESI', 'CENS', 'DIV', 'DIVF', 'ANUL', 'EVEN']
+const ORDER  = ['ENGA', 'MARB', 'MARC', 'MARL', 'MARS', 'MARR', 'RESI', 'CENS', 'DIV', 'DIVF', 'ANUL', 'NCHI', 'EVEN', 'SLGS']
 
 const swapped = ref(false)
 const data    = ref({})

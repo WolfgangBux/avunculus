@@ -1,4 +1,5 @@
 import { request } from './http.js'
+import { citationDetails, hasCitationDetails } from '../personModel.js'
 
 export const fetchPlaces  = ()               => request('GET',    '/places')
 export const fetchPlace   = (id)             => request('GET',    `/places/${id}`)
@@ -89,3 +90,15 @@ export async function fetchWikidataPlace(qid) {
     units,
   }
 }
+
+// ── Quellenangaben zu Ortsdaten (Namen, Ort, Art, weitere Angaben, Zugehörigkeiten) ──
+export const blankPlaceCitation = () => ({ id: null, source_id: null, source_label: '', page: '', url: '', transcription: '',
+  quality: null, ...citationDetails(), media: [] })
+/** Vom Server ins Formular */
+export const placeCitationIn = c => ({ id: c.id ?? null, source_id: c.source_id, source_label: c.source_abbreviation || c.source_title || '',
+  page: c.page ?? '', url: c.url ?? '', transcription: c.transcription ?? '', quality: c.quality ?? null, ...citationDetails(c), media: [],
+  ...(c.part ? { part: c.part } : {}) })
+/** Vom Formular zum Server */
+export const placeCitationOut = c => ({ id: c.id ?? null, source_id: c.source_id || null, page: c.page, url: c.url,
+  transcription: c.transcription, ...citationDetails(c), quality: c.quality ?? null, ...(c.part ? { part: c.part } : {}) })
+export const filledPlaceCitation = c => !!(c.source_id || c.page?.trim() || c.transcription?.trim() || c.url?.trim() || hasCitationDetails(c))

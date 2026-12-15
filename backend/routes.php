@@ -107,7 +107,8 @@ return [
     ['GET',    'media/{id}',                      MediaController::class,      'show',             $G],
     ['GET',    'media/{id}/file',                 MediaController::class,      'file',             $G],
     ['GET',    'media/{id}/thumb',                MediaController::class,      'thumb',            $G],
-    ['POST',   'media/upload',                    MediaController::class,      'upload',           $E],
+    ['POST',   'media/upload',                    MediaController::class,      'upload',           $E],   // &media=<id>: Datei für ein Medium ohne Datei
+    ['POST',   'media/attach-missing',            MediaController::class,      'attachMissing',    $A],   // Dateien aus data/import zuordnen
     ['PUT',    'media/{id}',                      MediaController::class,      'update',           $E],
     ['PUT',    'media/{id}/region',               MediaController::class,      'region',           $E],   // Ausschnitt einer Person
     ['DELETE', 'media/{id}',                      MediaController::class,      'destroy',          $E],

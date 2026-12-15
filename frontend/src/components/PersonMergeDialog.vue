@@ -5,6 +5,7 @@ import Button from 'openvue/button'
 import { fetchPerson } from '../api/persons.js'
 import { fetchPersonFamilies } from '../api/families.js'
 import { nameLabel, displayDate } from '../format.js'
+import { nameTypeLabel } from '../personModel.js'
 import { t } from '../i18n/index.js'
 
 /**
@@ -63,7 +64,7 @@ function facts(id) {
   if (!d) return null
   const p = d.person
   const fams = d.families ?? []
-  const names = (p.names ?? []).map(n => nameLabel(n) + (n.name_type && n.name_type !== 'BIRTH' ? ` (${t('person.nameTypes.' + n.name_type)})` : ''))
+  const names = (p.names ?? []).map(n => nameLabel(n) + (n.name_type && n.name_type !== 'BIRTH' ? ` (${nameTypeLabel(n)})` : ''))
   const byType = {}
   for (const e of p.events ?? []) (byType[e.event_type] ??= []).push(e)
   const memberNames = (f, roles, self) => f.members.filter(m => roles.includes(m.role) && Number(m.person_id) !== Number(self)).map(m => m.display_name)

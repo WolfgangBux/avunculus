@@ -13,13 +13,15 @@ import { useNotify, useAsk } from '../composables/feedback.js'
 import { useRecordAutosave } from '../composables/autosave.js'
 import { t } from '../i18n/index.js'
 import { canEdit } from '../auth.js'
+import IdentifierList from './IdentifierList.vue'
+import { identifiersFromApi, identifiersToApi, filledIdentifiers, adoptIdentifiers } from '../identifiers.js'
 
 /** Archiv / Aufbewahrungsort (GEDCOM REPO) anlegen oder bearbeiten */
 const props = defineProps({ editRepository: { type: Object, default: null } })
 const emit  = defineEmits(['saved', 'open-source', 'merged'])
 
-const FIELDS = ['name', 'address', 'postal_code', 'city', 'country', 'phone', 'email', 'website', 'notes']
-const blank  = () => Object.fromEntries(FIELDS.map(f => [f, '']))
+const FIELDS = ['name', 'address', 'postal_code', 'city', 'state', 'country', 'phone', 'email', 'fax', 'website', 'notes']
+const blank  = () => ({ ...Object.fromEntries(FIELDS.map(f => [f, ''])), identifiers: [] })
 
 const form  = ref(blank())
 const error = ref('')
@@ -32,10 +34,13 @@ const { status, flush } = useRecordAutosave({
   record:  () => props.editRepository,
   enabled: () => canEdit.value,
   load(repo) {
-    form.value  = { ...blank(), ...(repo ? Object.fromEntries(FIELDS.map(f => [f, repo[f] ?? ''])) : {}) }
+    form.value  = { ...blank(), ...(repo ? Object.fromEntries(FIELDS.map(f => [f, repo[f] ?? ''])) : {}),
+                    identifiers: identifiersFromApi(repo?.identifiers) }
     error.value = ''
   },
-  payload: f => ({ ...f }),
+  payload: f => ({ ...f, identifiers: identifiersToApi(f.identifiers) }),
+  before:  f => filledIdentifiers(f.identifiers),
+  adopt:   (rows, data, repo) => adoptIdentifiers(rows, data.identifiers, repo.identifiers),
   validate(f, { current, isNew }) {
     const ok = !!f.name.trim()
     // neues Archiv: bis ein Name da ist, nur der Hinweis oben
@@ -111,7 +116,11 @@ const websiteHref = computed(() => { const w = form.value.website; return /^http
             <label for="repo_city">{{ t('repository.fields.city') }}</label>
             <InputText id="repo_city" v-model.trim="form.city" fluid />
           </div>
-          <div class="form-group span-2">
+          <div class="form-group">
+            <label for="repo_stae">{{ t('repository.fields.state') }}</label>
+            <InputText id="repo_stae" v-model.trim="form.state" fluid />
+          </div>
+          <div class="form-group">
             <label for="repo_ctry">{{ t('repository.fields.country') }}</label>
             <InputText id="repo_ctry" v-model.trim="form.country" fluid />
           </div>
@@ -129,6 +138,10 @@ const websiteHref = computed(() => { const w = form.value.website; return /^http
             <label for="repo_mail">{{ t('repository.fields.email') }}</label>
             <InputText id="repo_mail" v-model.trim="form.email" type="email" fluid />
           </div>
+          <div class="form-group">
+            <label for="repo_fax">{{ t('repository.fields.fax') }}</label>
+            <InputText id="repo_fax" v-model.trim="form.fax" fluid />
+          </div>
           <div class="form-group span-2">
             <label for="repo_www">{{ t('repository.fields.website') }}</label>
             <div class="repo-select-row">
@@ -138,6 +151,12 @@ const websiteHref = computed(() => { const w = form.value.website; return /^http
             </div>
           </div>
         </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>{{ t('identifiers.title') }}</legend>
+        <IdentifierList :rows="form.identifiers" id-prefix="repo_idn" />
+        <p v-if="!form.identifiers.length" class="field-hint">{{ t('identifiers.hint') }}</p>
       </fieldset>
 
       <fieldset>

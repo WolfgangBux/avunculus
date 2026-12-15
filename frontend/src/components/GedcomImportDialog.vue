@@ -205,6 +205,7 @@ const statRows = computed(() => {
     : [['persons', s.persons], ['families', s.families], ['sources', s.sources],
        ['events', s.events], ['family_events', s.family_events ?? 0], ['citations', s.citations]]
   if (s.media) rows.push(['media', s.media])
+  if (s.media_without_file) rows.push(['media_without_file', s.media_without_file])
   return rows.map(([k, n]) => ({ label: t('gedcom.stats.' + k), n: n ?? 0 }))
 })
 

@@ -26,12 +26,14 @@ const FIELDS = {
     ['title', 'source.fields.title'], ['abbreviation', 'source.fields.abbreviation'], ['author', 'source.fields.author'],
     ['publication', 'source.fields.publication'], ['repository_name', 'source.fields.repository'],
     ['call_number', 'source.fields.callNumber'], ['media_type', 'source.fields.mediaType'],
+    ['repository_notes', 'source.fields.repositoryNotes'], ['extra_repositories', 'source.fields.extraRepository'],
+    ['data_events', 'source.fields.dataEvents'], ['data_agency', 'source.fields.dataAgency'], ['data_notes', 'source.fields.dataNotes'],
     ['source_text', 'source.fields.sourceText'], ['notes', 'source.fields.notes'],
   ],
   repositories: [
     ['name', 'repository.fields.name'], ['address', 'repository.fields.address'], ['postal_code', 'repository.fields.postalCode'],
-    ['city', 'repository.fields.city'], ['country', 'repository.fields.country'], ['phone', 'repository.fields.phone'],
-    ['email', 'repository.fields.email'], ['website', 'repository.fields.website'], ['notes', 'person.notes.label'],
+    ['city', 'repository.fields.city'], ['state', 'repository.fields.state'], ['country', 'repository.fields.country'],
+    ['phone', 'repository.fields.phone'], ['email', 'repository.fields.email'], ['fax', 'repository.fields.fax'], ['website', 'repository.fields.website'], ['notes', 'person.notes.label'],
   ],
   places: [
     ['full_name', 'place.fullName'], ['place_type', 'place.fields.type'], ['coordinates', 'place.fields.coordinates'],
@@ -70,6 +72,8 @@ const value = (rec, f) => {
   if (f === 'repository_name') return rec.repository_name ?? rec.repository?.name ?? ''
   if (f === 'coordinates') return rec.latitude != null && rec.longitude != null ? `${rec.latitude}, ${rec.longitude}` : ''
   if (f === 'alt_names')   return (rec.names ?? []).map(n => n.name).join(' · ')
+  if (f === 'extra_repositories') return (rec.repositories ?? []).map(r => [r.repository_name, r.call_number].filter(Boolean).join(', ')).join(' · ')
+  if (f === 'data_events') return (rec.data_events ?? []).map(e => [e.events, e.date_period, e.place].filter(Boolean).join(', ')).join(' · ')
   if (f === 'children')    return (rec.children ?? []).map(c => c.name).join(' · ')
   return (rec[f] ?? '').toString().trim()
 }

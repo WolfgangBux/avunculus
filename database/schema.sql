@@ -16,7 +16,7 @@ CREATE TABLE settings (
     name  VARCHAR(64) NOT NULL PRIMARY KEY,
     value TEXT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-INSERT INTO settings (name, value) VALUES ('schema_version', '12');
+INSERT INTO settings (name, value) VALUES ('schema_version', '23');
 
 -- Benutzer; ohne Anmeldung ist man Besucher (sieht nur öffentliche Bäume, Lebende anonymisiert)
 CREATE TABLE users (
@@ -46,6 +46,8 @@ CREATE TABLE trees (
     id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     name        VARCHAR(200) NOT NULL,
     description TEXT         NULL,
+    copyright   VARCHAR(500) NULL COMMENT 'HEAD.COPR – Urheberrechtsvermerk',
+    language    VARCHAR(40)  NULL COMMENT 'HEAD.LANG – Sprache der Angaben (BCP 47, z. B. de)',
     is_public     TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'für Besucher sichtbar (nur lesend)',
     privacy_stale TINYINT(1) NOT NULL DEFAULT 1 COMMENT 'persons.is_private muss neu berechnet werden',
     start_person_id INT UNSIGNED NULL COMMENT 'Startperson der Stammbaum-Ansicht (ohne Fremdschlüssel: persons verweist auf trees)',
@@ -72,15 +74,35 @@ CREATE TABLE person_names (
     id             INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     person_id      INT UNSIGNED NOT NULL,
     name_type      VARCHAR(20)  NOT NULL DEFAULT 'BIRTH' COMMENT 'GEDCOM NAME TYPE',
+    name_type_phrase VARCHAR(120) NULL   COMMENT 'Art als Freitext (bei OTHER) bzw. Zusatz (7.0 TYPE.PHRASE)',
     name_prefix    VARCHAR(30)  NULL     COMMENT 'NPFX',
     given_name     VARCHAR(100) NULL     COMMENT 'GIVN',
+    call_name      VARCHAR(100) NULL     COMMENT '_RUFNAME (GEDCOM-L) – Rufname',
     nickname       VARCHAR(100) NULL     COMMENT 'NICK',
     surname_prefix VARCHAR(30)  NULL     COMMENT 'SPFX',
     surname        VARCHAR(100) NULL     COMMENT 'SURN',
     name_suffix    VARCHAR(30)  NULL     COMMENT 'NSFX',
+    notes          TEXT         NULL     COMMENT 'NOTE zum Namen',
     sort_order     TINYINT UNSIGNED NOT NULL DEFAULT 0,
     FOREIGN KEY (person_id) REFERENCES persons(id) ON DELETE CASCADE,
     INDEX idx_person_id (person_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Umschriften eines Namens (5.5.1 ROMN/FONE, 7.0 TRAN)
+CREATE TABLE person_name_variants (
+    id             INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    name_id        INT UNSIGNED NOT NULL,
+    kind           VARCHAR(10)  NOT NULL DEFAULT 'ROMN' COMMENT 'ROMN (lateinische Umschrift), FONE (Lautschrift), TRAN (GEDCOM 7: Umschrift/Übersetzung)',
+    method         VARCHAR(120) NULL COMMENT 'ROMN/FONE.TYPE – Verfahren (z. B. pinyin); bei TRAN die Sprache (LANG)',
+    name_prefix    VARCHAR(30)  NULL COMMENT 'NPFX',
+    given_name     VARCHAR(100) NULL COMMENT 'GIVN',
+    nickname       VARCHAR(100) NULL COMMENT 'NICK',
+    surname_prefix VARCHAR(30)  NULL COMMENT 'SPFX',
+    surname        VARCHAR(100) NULL COMMENT 'SURN',
+    name_suffix    VARCHAR(30)  NULL COMMENT 'NSFX',
+    sort_order     TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    FOREIGN KEY (name_id) REFERENCES person_names(id) ON DELETE CASCADE,
+    INDEX idx_name (name_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- GEDCOM REPOSITORY (REPO) record: Archiv / Aufbewahrungsort
@@ -91,9 +113,11 @@ CREATE TABLE repositories (
     address     TEXT         NULL     COMMENT 'ADDR (Straße usw.)',
     postal_code VARCHAR(20)  NULL     COMMENT 'ADDR.POST',
     city        VARCHAR(120) NULL     COMMENT 'ADDR.CITY',
+    state       VARCHAR(120) NULL     COMMENT 'ADDR.STAE – Bundesland, Kanton …',
     country     VARCHAR(120) NULL     COMMENT 'ADDR.CTRY',
     phone       VARCHAR(60)  NULL     COMMENT 'PHON',
     email       VARCHAR(200) NULL     COMMENT 'EMAIL',
+    fax         VARCHAR(250) NULL     COMMENT 'FAX',
     website     VARCHAR(500) NULL     COMMENT 'WWW',
     notes       TEXT         NULL     COMMENT 'NOTE',
     created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -115,6 +139,9 @@ CREATE TABLE sources (
     parish_id    INT UNSIGNED NULL                COMMENT 'Pfarrei (Ort), z. B. bei Kirchenbüchern',
     call_number  VARCHAR(250) NULL                COMMENT 'REPO.CALN – Signatur',
     media_type   VARCHAR(30)  NULL                COMMENT 'REPO.CALN.MEDI – Medium',
+    repository_notes TEXT     NULL                COMMENT 'REPO.NOTE zum ersten Archiv',
+    data_agency  VARCHAR(250) NULL                COMMENT 'DATA.AGNC – zuständige Stelle',
+    data_notes   TEXT         NULL                COMMENT 'DATA.NOTE',
     source_text  TEXT         NULL                COMMENT 'TEXT',
     notes        TEXT         NULL                COMMENT 'NOTE',
     created_at   TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
@@ -125,14 +152,45 @@ CREATE TABLE sources (
     INDEX idx_title (title(100))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Weitere Archive und Signaturen einer Quelle (das erste steht in sources)
+CREATE TABLE source_repositories (
+    id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    source_id     INT UNSIGNED NOT NULL,
+    repository_id INT UNSIGNED NULL     COMMENT 'REPO → repositories',
+    call_number   VARCHAR(250) NULL     COMMENT 'REPO.CALN – Signatur',
+    media_type    VARCHAR(30)  NULL     COMMENT 'REPO.CALN.MEDI – Medium',
+    notes         TEXT         NULL     COMMENT 'REPO.NOTE',
+    sort_order    TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    FOREIGN KEY (source_id)     REFERENCES sources(id)      ON DELETE CASCADE,
+    FOREIGN KEY (repository_id) REFERENCES repositories(id) ON DELETE SET NULL,
+    INDEX idx_source (source_id),
+    INDEX idx_repository (repository_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Erfasste Angaben einer Quelle (GEDCOM SOUR.DATA.EVEN)
+CREATE TABLE source_data_events (
+    id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    source_id   INT UNSIGNED NOT NULL,
+    events      VARCHAR(250) NULL COMMENT 'DATA.EVEN – erfasste Ereignisarten, z. B. BIRT, CHR',
+    date_period VARCHAR(100) NULL COMMENT 'DATA.EVEN.DATE – Zeitraum, z. B. FROM 1820 TO 1870',
+    place       VARCHAR(500) NULL COMMENT 'DATA.EVEN.PLAC – Gebiet (Text)',
+    sort_order  TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE,
+    INDEX idx_source (source_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Orte: hierarchisch (Oberort → Unterorte), gemeinsam für alle Stammbäume;
 -- Ereignisse verweisen per place_id (siehe backend/lib/PlaceIndex.php)
 CREATE TABLE places (
     id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     parent_id   INT UNSIGNED  NULL,
     name        VARCHAR(200)  NOT NULL COMMENT 'Name auf dieser Ebene',
+    name_language VARCHAR(40) NULL     COMMENT 'Sprache des Namens (NAME.LANG, BCP 47, z. B. de)',
+    name_date   VARCHAR(100)  NULL     COMMENT 'Gültigkeit des Namens (NAME.DATE)',
     full_name   VARCHAR(1000) NOT NULL DEFAULT '' COMMENT 'ganze Ortsangabe, vom Kleinsten zum Größten',
     place_type  VARCHAR(60)   NULL     COMMENT 'z. B. Ort, Gemeinde, Landkreis, Land',
+    type_date   VARCHAR(100)  NULL     COMMENT 'Gültigkeit der Ortsart (TYPE.DATE)',
+    religion    VARCHAR(120)  NULL     COMMENT 'Konfession (RELI), z. B. katholisch',
     latitude    DECIMAL(9,6)  NULL     COMMENT 'MAP.LATI, Grad (Nord positiv)',
     longitude   DECIMAL(9,6)  NULL     COMMENT 'MAP.LONG, Grad (Ost positiv)',
     gov_id      VARCHAR(60)   NULL     COMMENT 'Kennung im GOV (gov.genealogy.net)',
@@ -150,6 +208,8 @@ CREATE TABLE place_names (
     place_id    INT UNSIGNED NOT NULL,
     name        VARCHAR(200) NOT NULL,
     language    VARCHAR(40)  NULL COMMENT 'Sprache, z. B. de, pl, cs, la',
+    variant     VARCHAR(4)   NULL COMMENT 'ROMN = Umschrift in lateinische Schrift, FONE = Lautschrift; NULL = anderer Name',
+    method      VARCHAR(120) NULL COMMENT 'Verfahren der Umschrift (TYPE), z. B. pinyin',
     date_period VARCHAR(100) NULL COMMENT 'Gültigkeit als GEDCOM-Datum, z. B. BEF 1945, FROM 1772 TO 1920',
     sort_order  TINYINT UNSIGNED NOT NULL DEFAULT 0,
     FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE,
@@ -171,6 +231,38 @@ CREATE TABLE place_parishes (
     INDEX idx_parish (parish_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Weitere Zugehörigkeiten eines Orts (GEDCOM-L _LOC._LOC): übergeordnete Orte mit Art und Zeitraum, neben dem
+-- Oberort der Ortsliste (parent_id). Kirchliche Zugehörigkeit nach Jahren steht in place_parishes.
+CREATE TABLE place_jurisdictions (
+    id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    place_id    INT UNSIGNED NOT NULL,
+    parent_id   INT UNSIGNED NOT NULL COMMENT 'übergeordneter Ort',
+    kind        VARCHAR(4)   NOT NULL DEFAULT 'POLI' COMMENT 'POLI politisch, RELI kirchlich, GEOG geographisch, CULT kulturell',
+    date_period VARCHAR(100) NULL     COMMENT 'Zeitraum als GEDCOM-Datum, z. B. FROM 1818 TO 1920',
+    sort_order  TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    FOREIGN KEY (place_id)  REFERENCES places(id) ON DELETE CASCADE,
+    FOREIGN KEY (parent_id) REFERENCES places(id) ON DELETE CASCADE,
+    INDEX idx_place (place_id),
+    INDEX idx_parent (parent_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Weitere Angaben zu einem Ort (GEDCOM-L _LOC): frühere/weitere Ortsarten, Postleitzahlen, Kennzahlen,
+-- amtliche Kennungen, Abkürzungen von Namen, Ereignisse
+CREATE TABLE place_facts (
+    id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    place_id      INT UNSIGNED NOT NULL,
+    place_name_id INT UNSIGNED NULL COMMENT 'nur ABBR: Abkürzung dieses anderen Namens (NULL = des Hauptnamens)',
+    fact          VARCHAR(4)   NOT NULL COMMENT 'TYPE frühere/weitere Ortsart, POST Postleitzahl, DMGD Kennzahl, AIDN amtliche Kennung, ABBR Abkürzung, EVEN Ereignis',
+    value         VARCHAR(250) NULL,
+    kind          VARCHAR(120) NULL COMMENT 'TYPE der Angabe, z. B. Einwohner, Fläche, ISO 3166-1, Gemeindeschlüssel',
+    date_period   VARCHAR(100) NULL,
+    notes         TEXT         NULL,
+    sort_order    TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    FOREIGN KEY (place_id)      REFERENCES places(id)      ON DELETE CASCADE,
+    FOREIGN KEY (place_name_id) REFERENCES place_names(id) ON DELETE CASCADE,
+    INDEX idx_place (place_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Quellen werden vor den Orten angelegt
 ALTER TABLE sources ADD CONSTRAINT fk_sources_parish FOREIGN KEY (parish_id) REFERENCES places(id) ON DELETE SET NULL;
 
@@ -189,6 +281,21 @@ CREATE TABLE person_events (
     religion         VARCHAR(120) NULL COMMENT 'RELI – Konfession, unter der das Ereignis stattfand',
     event_time       VARCHAR(20)  NULL COMMENT 'DATE.TIME – Uhrzeit (hh:mm[:ss])',
     notes            TEXT         NULL COMMENT 'NOTE zum Ereignis',
+    address          TEXT         NULL COMMENT 'ADDR – Anschrift (Zeilen)',
+    postal_code      VARCHAR(20)  NULL COMMENT 'ADDR.POST',
+    city             VARCHAR(120) NULL COMMENT 'ADDR.CITY',
+    state            VARCHAR(120) NULL COMMENT 'ADDR.STAE – Bundesland, Kanton …',
+    country          VARCHAR(120) NULL COMMENT 'ADDR.CTRY',
+    phone            VARCHAR(250) NULL COMMENT 'PHON (mehrere je Zeile)',
+    email            VARCHAR(250) NULL COMMENT 'EMAIL (mehrere je Zeile)',
+    fax              VARCHAR(250) NULL COMMENT 'FAX (mehrere je Zeile)',
+    website          VARCHAR(500) NULL COMMENT 'WWW (mehrere je Zeile)',
+    restriction      VARCHAR(40)  NULL COMMENT 'RESN: CONFIDENTIAL, LOCKED, PRIVACY',
+    temple           VARCHAR(20)  NULL COMMENT 'TEMP – Tempelkürzel (LDS)',
+    ordinance_status VARCHAR(30)  NULL COMMENT 'STAT – Status der Verordnung (LDS)',
+    status_date      VARCHAR(100) NULL COMMENT 'STAT.DATE – seit wann der Status gilt',
+    famc_id     INT UNSIGNED NULL COMMENT 'FAMC – Familie des Ereignisses: Eltern (Geburt, Taufe), Adoptiveltern (ADOP), Siegelung (SLGC)',
+    adopted_by  VARCHAR(4)   NULL COMMENT 'ADOP.FAMC.ADOP – HUSB, WIFE, BOTH',
     sort_order  TINYINT UNSIGNED NOT NULL DEFAULT 0,
     FOREIGN KEY (person_id) REFERENCES persons(id) ON DELETE CASCADE,
     FOREIGN KEY (place_id)  REFERENCES places(id)  ON DELETE SET NULL,
@@ -200,9 +307,11 @@ CREATE TABLE person_events (
 CREATE TABLE event_associations (
     id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     event_id    INT UNSIGNED NOT NULL,
-    person_id   INT UNSIGNED NOT NULL,
+    person_id   INT UNSIGNED NULL     COMMENT 'NULL: nur der Name ist bekannt (name)',
+    name        VARCHAR(250) NULL     COMMENT 'Beteiligte ohne Person im Stammbaum (_WITN, _GODP; 7.0 ASSO @VOID@ + PHRASE)',
     role        VARCHAR(20)  NULL     COMMENT 'GEDCOM 7.0 ROLE enumeration',
     role_phrase VARCHAR(200) NULL     COMMENT 'GEDCOM 7.0 PHRASE (free text for OTHER)',
+    notes       TEXT         NULL     COMMENT 'ASSO.NOTE',
     sort_order  TINYINT UNSIGNED NOT NULL DEFAULT 0,
     FOREIGN KEY (event_id)  REFERENCES person_events(id) ON DELETE CASCADE,
     FOREIGN KEY (person_id) REFERENCES persons(id)       ON DELETE CASCADE,
@@ -215,11 +324,15 @@ CREATE TABLE families (
     id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     tree_id    INT UNSIGNED NOT NULL,
     notes      TEXT NULL,
+    restriction VARCHAR(40) NULL COMMENT 'RESN: CONFIDENTIAL, LOCKED, PRIVACY',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (tree_id) REFERENCES trees(id) ON DELETE CASCADE,
     INDEX idx_tree (tree_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- person_events steht vor families: die Familie eines Ereignisses (FAMC) daher erst hier
+ALTER TABLE person_events ADD CONSTRAINT fk_events_famc FOREIGN KEY (famc_id) REFERENCES families(id) ON DELETE SET NULL;
 
 -- Family membership: HUSB, WIFE, CHIL (GEDCOM FAM member roles)
 CREATE TABLE family_members (
@@ -228,6 +341,7 @@ CREATE TABLE family_members (
     person_id INT UNSIGNED NOT NULL,
     role      VARCHAR(10)  NOT NULL COMMENT 'GEDCOM: HUSB, WIFE, CHIL',
     pedigree  VARCHAR(10)  NULL     COMMENT 'PEDI bei Kindern: BIRTH, ADOPTED, FOSTER, SEALED, OTHER',
+    notes     TEXT         NULL     COMMENT 'FAMC.NOTE bzw. FAMS.NOTE',
     FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE,
     FOREIGN KEY (person_id) REFERENCES persons(id)  ON DELETE CASCADE,
     UNIQUE KEY uq_person_family_role (person_id, family_id, role),
@@ -242,6 +356,10 @@ CREATE TABLE event_citations (
     source_id     INT UNSIGNED NULL COMMENT 'FK → sources',
     page          VARCHAR(250) NULL COMMENT 'GEDCOM PAGE',
     transcription TEXT         NULL COMMENT 'GEDCOM DATA.TEXT',
+    entry_date    VARCHAR(100) NULL COMMENT 'DATA.DATE – Datum des Eintrags in der Quelle',
+    cited_event   VARCHAR(120) NULL COMMENT 'EVEN – Ereignis, für das die Quelle angelegt wurde',
+    cited_role    VARCHAR(120) NULL COMMENT 'EVEN.ROLE – Rolle der Person darin (Kürzel oder Freitext)',
+    notes         TEXT         NULL COMMENT 'NOTE zur Quellenangabe',
     url           VARCHAR(500) NULL,
     quality       TINYINT UNSIGNED NULL COMMENT 'QUAY – Verlässlichkeit 0–3',
     sort_order    TINYINT UNSIGNED NOT NULL DEFAULT 0,
@@ -266,6 +384,19 @@ CREATE TABLE family_events (
     religion         VARCHAR(120) NULL COMMENT 'RELI – Konfession, unter der das Ereignis stattfand',
     event_time       VARCHAR(20)  NULL COMMENT 'DATE.TIME – Uhrzeit (hh:mm[:ss])',
     notes            TEXT         NULL COMMENT 'NOTE zum Ereignis',
+    address          TEXT         NULL COMMENT 'ADDR – Anschrift (Zeilen)',
+    postal_code      VARCHAR(20)  NULL COMMENT 'ADDR.POST',
+    city             VARCHAR(120) NULL COMMENT 'ADDR.CITY',
+    state            VARCHAR(120) NULL COMMENT 'ADDR.STAE – Bundesland, Kanton …',
+    country          VARCHAR(120) NULL COMMENT 'ADDR.CTRY',
+    phone            VARCHAR(250) NULL COMMENT 'PHON (mehrere je Zeile)',
+    email            VARCHAR(250) NULL COMMENT 'EMAIL (mehrere je Zeile)',
+    fax              VARCHAR(250) NULL COMMENT 'FAX (mehrere je Zeile)',
+    website          VARCHAR(500) NULL COMMENT 'WWW (mehrere je Zeile)',
+    restriction      VARCHAR(40)  NULL COMMENT 'RESN: CONFIDENTIAL, LOCKED, PRIVACY',
+    temple           VARCHAR(20)  NULL COMMENT 'TEMP – Tempelkürzel (LDS)',
+    ordinance_status VARCHAR(30)  NULL COMMENT 'STAT – Status der Verordnung (LDS)',
+    status_date      VARCHAR(100) NULL COMMENT 'STAT.DATE – seit wann der Status gilt',
     sort_order  TINYINT UNSIGNED NOT NULL DEFAULT 0,
     FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE,
     FOREIGN KEY (place_id)  REFERENCES places(id)   ON DELETE SET NULL,
@@ -278,6 +409,10 @@ CREATE TABLE family_event_citations (
     source_id     INT UNSIGNED NULL COMMENT 'FK → sources',
     page          VARCHAR(250) NULL COMMENT 'GEDCOM PAGE',
     transcription TEXT         NULL COMMENT 'GEDCOM DATA.TEXT',
+    entry_date    VARCHAR(100) NULL COMMENT 'DATA.DATE – Datum des Eintrags in der Quelle',
+    cited_event   VARCHAR(120) NULL COMMENT 'EVEN – Ereignis, für das die Quelle angelegt wurde',
+    cited_role    VARCHAR(120) NULL COMMENT 'EVEN.ROLE – Rolle der Person darin (Kürzel oder Freitext)',
+    notes         TEXT         NULL COMMENT 'NOTE zur Quellenangabe',
     url           VARCHAR(500) NULL,
     quality       TINYINT UNSIGNED NULL COMMENT 'QUAY – Verlässlichkeit 0–3',
     sort_order    TINYINT UNSIGNED NOT NULL DEFAULT 0,
@@ -293,6 +428,10 @@ CREATE TABLE family_citations (
     source_id     INT UNSIGNED NULL COMMENT 'FK → sources',
     page          VARCHAR(250) NULL COMMENT 'GEDCOM PAGE',
     transcription TEXT         NULL COMMENT 'GEDCOM DATA.TEXT',
+    entry_date    VARCHAR(100) NULL COMMENT 'DATA.DATE – Datum des Eintrags in der Quelle',
+    cited_event   VARCHAR(120) NULL COMMENT 'EVEN – Ereignis, für das die Quelle angelegt wurde',
+    cited_role    VARCHAR(120) NULL COMMENT 'EVEN.ROLE – Rolle der Person darin (Kürzel oder Freitext)',
+    notes         TEXT         NULL COMMENT 'NOTE zur Quellenangabe',
     url           VARCHAR(500) NULL,
     quality       TINYINT UNSIGNED NULL COMMENT 'QUAY – Verlässlichkeit 0–3',
     sort_order    TINYINT UNSIGNED NOT NULL DEFAULT 0,
@@ -308,6 +447,10 @@ CREATE TABLE person_citations (
     source_id     INT UNSIGNED NULL COMMENT 'FK → sources',
     page          VARCHAR(250) NULL COMMENT 'GEDCOM PAGE',
     transcription TEXT         NULL COMMENT 'GEDCOM DATA.TEXT',
+    entry_date    VARCHAR(100) NULL COMMENT 'DATA.DATE – Datum des Eintrags in der Quelle',
+    cited_event   VARCHAR(120) NULL COMMENT 'EVEN – Ereignis, für das die Quelle angelegt wurde',
+    cited_role    VARCHAR(120) NULL COMMENT 'EVEN.ROLE – Rolle der Person darin (Kürzel oder Freitext)',
+    notes         TEXT         NULL COMMENT 'NOTE zur Quellenangabe',
     url           VARCHAR(500) NULL,
     quality       TINYINT UNSIGNED NULL COMMENT 'QUAY – Verlässlichkeit 0–3',
     sort_order    TINYINT UNSIGNED NOT NULL DEFAULT 0,
@@ -325,6 +468,10 @@ CREATE TABLE place_name_citations (
     source_id     INT UNSIGNED NULL,
     page          VARCHAR(250) NULL,
     transcription TEXT         NULL,
+    entry_date    VARCHAR(100) NULL COMMENT 'DATA.DATE – Datum des Eintrags in der Quelle',
+    cited_event   VARCHAR(120) NULL COMMENT 'EVEN – Ereignis, für das die Quelle angelegt wurde',
+    cited_role    VARCHAR(120) NULL COMMENT 'EVEN.ROLE – Rolle der Person darin (Kürzel oder Freitext)',
+    notes         TEXT         NULL COMMENT 'NOTE zur Quellenangabe',
     url           VARCHAR(500) NULL,
     quality       TINYINT UNSIGNED NULL COMMENT 'GEDCOM QUAY 0–3',
     sort_order    TINYINT UNSIGNED NOT NULL DEFAULT 0,
@@ -334,18 +481,66 @@ CREATE TABLE place_name_citations (
     INDEX idx_name_tree (place_name_id, tree_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Quellenangaben zu einem Ort, seinem Hauptnamen, seiner Art, einer Angabe (place_facts) oder einer
+-- Zugehörigkeit (place_jurisdictions) – je Stammbaum wie place_name_citations
+CREATE TABLE place_citations (
+    id              INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    place_id        INT UNSIGNED NOT NULL,
+    tree_id         INT UNSIGNED NOT NULL COMMENT 'Stammbaum, zu dem die Quelle gehört',
+    part            VARCHAR(5)   NOT NULL DEFAULT 'PLACE' COMMENT 'PLACE Ort, NAME Hauptname, TYPE Ortsart, FACT Angabe, JURIS Zugehörigkeit',
+    fact_id         INT UNSIGNED NULL,
+    jurisdiction_id INT UNSIGNED NULL,
+    source_id       INT UNSIGNED NULL,
+    page            VARCHAR(250) NULL,
+    transcription   TEXT         NULL,
+    entry_date      VARCHAR(100) NULL COMMENT 'DATA.DATE – Datum des Eintrags in der Quelle',
+    cited_event     VARCHAR(120) NULL COMMENT 'EVEN – Ereignis, für das die Quelle angelegt wurde',
+    cited_role      VARCHAR(120) NULL COMMENT 'EVEN.ROLE',
+    notes           TEXT         NULL COMMENT 'NOTE zur Quellenangabe',
+    url             VARCHAR(500) NULL,
+    quality         TINYINT UNSIGNED NULL COMMENT 'GEDCOM QUAY 0–3',
+    sort_order      TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    FOREIGN KEY (place_id)        REFERENCES places(id)              ON DELETE CASCADE,
+    FOREIGN KEY (tree_id)         REFERENCES trees(id)               ON DELETE CASCADE,
+    FOREIGN KEY (fact_id)         REFERENCES place_facts(id)         ON DELETE CASCADE,
+    FOREIGN KEY (jurisdiction_id) REFERENCES place_jurisdictions(id) ON DELETE CASCADE,
+    FOREIGN KEY (source_id)       REFERENCES sources(id)             ON DELETE SET NULL,
+    INDEX idx_place_tree (place_id, tree_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Quellenangaben zu einem Namen (GEDCOM NAME.SOUR)
+CREATE TABLE person_name_citations (
+    id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    name_id       INT UNSIGNED NOT NULL,
+    source_id     INT UNSIGNED NULL COMMENT 'FK → sources',
+    page          VARCHAR(250) NULL COMMENT 'GEDCOM PAGE',
+    transcription TEXT         NULL COMMENT 'GEDCOM DATA.TEXT',
+    entry_date    VARCHAR(100) NULL COMMENT 'DATA.DATE – Datum des Eintrags in der Quelle',
+    cited_event   VARCHAR(120) NULL COMMENT 'EVEN – Ereignis, für das die Quelle angelegt wurde',
+    cited_role    VARCHAR(120) NULL COMMENT 'EVEN.ROLE – Rolle der Person darin (Kürzel oder Freitext)',
+    notes         TEXT         NULL COMMENT 'NOTE zur Quellenangabe',
+    url           VARCHAR(500) NULL,
+    quality       TINYINT UNSIGNED NULL COMMENT 'QUAY – Verlässlichkeit 0–3',
+    sort_order    TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    FOREIGN KEY (name_id)   REFERENCES person_names(id) ON DELETE CASCADE,
+    FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE SET NULL,
+    INDEX idx_name (name_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Mediathek (GEDCOM OBJE): Dateien liegen im Dateisystem (MEDIA_DIR, Standard data/media/<Baum>/)
 CREATE TABLE media (
     id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     tree_id       INT UNSIGNED NOT NULL,
     title         VARCHAR(300) NULL     COMMENT 'TITL',
-    file_name     VARCHAR(100) NOT NULL COMMENT 'Dateiname im Medienordner des Baums',
+    file_name     VARCHAR(100) NULL     COMMENT 'Dateiname im Medienordner des Baums; NULL = Datei fehlt (siehe file_ref)',
     original_name VARCHAR(255) NULL     COMMENT 'ursprünglicher Dateiname (Upload bzw. FILE)',
+    file_ref      VARCHAR(1000) NULL    COMMENT 'FILE aus GEDCOM (Pfad oder URL), solange die Datei fehlt',
     mime_type     VARCHAR(100) NOT NULL DEFAULT 'application/octet-stream',
+    media_type    VARCHAR(30)  NULL     COMMENT 'FILE.FORM.TYPE / MEDI – Art des Mediums (PHOTO, BOOK …)',
     file_size     BIGINT UNSIGNED NOT NULL DEFAULT 0,
     width         INT UNSIGNED NULL,
     height        INT UNSIGNED NULL,
-    checksum      CHAR(40)     NOT NULL COMMENT 'SHA-1 des Inhalts (gleiche Datei nur einmal je Baum)',
+    checksum      CHAR(40)     NULL     COMMENT 'SHA-1 des Inhalts (gleiche Datei nur einmal je Baum); NULL ohne Datei',
     media_date    VARCHAR(100) NULL     COMMENT 'Aufnahmedatum als GEDCOM-Datum',
     notes         TEXT         NULL     COMMENT 'NOTE',
     file_regions  TEXT         NULL     COMMENT 'In der Datei markierte Personen (XMP-Regionen) als JSON; NULL = noch nicht gelesen',
@@ -354,6 +549,90 @@ CREATE TABLE media (
     FOREIGN KEY (tree_id) REFERENCES trees(id) ON DELETE CASCADE,
     INDEX idx_tree (tree_id),
     INDEX idx_checksum (tree_id, checksum)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Weitere Dateien eines Mediums (GEDCOM: zweites und jedes weitere FILE im OBJE)
+CREATE TABLE media_files (
+    id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    media_id      INT UNSIGNED NOT NULL,
+    title         VARCHAR(300)  NULL COMMENT 'FILE.TITL',
+    file_name     VARCHAR(100)  NULL COMMENT 'Dateiname im Medienordner des Baums; NULL = Datei fehlt (siehe file_ref)',
+    original_name VARCHAR(255)  NULL COMMENT 'ursprünglicher Dateiname (Upload bzw. FILE)',
+    file_ref      VARCHAR(1000) NULL COMMENT 'FILE aus GEDCOM (Pfad oder URL), solange die Datei fehlt',
+    mime_type     VARCHAR(100)  NOT NULL DEFAULT 'application/octet-stream',
+    media_type    VARCHAR(30)   NULL COMMENT 'FILE.FORM.TYPE / MEDI',
+    file_size     BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    width         INT UNSIGNED  NULL,
+    height        INT UNSIGNED  NULL,
+    checksum      CHAR(40)      NULL COMMENT 'SHA-1 des Inhalts; NULL ohne Datei',
+    sort_order    TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    FOREIGN KEY (media_id) REFERENCES media(id) ON DELETE CASCADE,
+    INDEX idx_media (media_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Quellenangaben zu einem Medium (OBJE.SOUR)
+CREATE TABLE media_citations (
+    id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    media_id      INT UNSIGNED NOT NULL,
+    source_id     INT UNSIGNED NULL COMMENT 'FK → sources',
+    page          VARCHAR(250) NULL COMMENT 'GEDCOM PAGE',
+    transcription TEXT         NULL COMMENT 'GEDCOM DATA.TEXT',
+    entry_date    VARCHAR(100) NULL COMMENT 'DATA.DATE – Datum des Eintrags in der Quelle',
+    cited_event   VARCHAR(120) NULL COMMENT 'EVEN – Ereignis, für das die Quelle angelegt wurde',
+    cited_role    VARCHAR(120) NULL COMMENT 'EVEN.ROLE',
+    notes         TEXT         NULL COMMENT 'NOTE zur Quellenangabe',
+    url           VARCHAR(500) NULL,
+    quality       TINYINT UNSIGNED NULL COMMENT 'QUAY – Verlässlichkeit 0–3',
+    sort_order    TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    FOREIGN KEY (media_id)  REFERENCES media(id)   ON DELETE CASCADE,
+    FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE SET NULL,
+    INDEX idx_media (media_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Kennungen von Familien, Quellen, Archiven und Medien (REFN mit TYPE, UID/_UID, GEDCOM 7 EXID mit TYPE);
+-- bei Personen sind es Kennnummern (IDNO-Ereignisse)
+CREATE TABLE family_identifiers (
+    id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    family_id  INT UNSIGNED NOT NULL,
+    kind       VARCHAR(10)  NOT NULL COMMENT 'REFN, UID oder EXID',
+    value      VARCHAR(250) NOT NULL,
+    type       VARCHAR(250) NULL     COMMENT 'REFN.TYPE bzw. EXID.TYPE (URI)',
+    sort_order TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE,
+    INDEX idx_owner (family_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE source_identifiers (
+    id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    source_id  INT UNSIGNED NOT NULL,
+    kind       VARCHAR(10)  NOT NULL COMMENT 'REFN, UID oder EXID',
+    value      VARCHAR(250) NOT NULL,
+    type       VARCHAR(250) NULL     COMMENT 'REFN.TYPE bzw. EXID.TYPE (URI)',
+    sort_order TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE,
+    INDEX idx_owner (source_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE repository_identifiers (
+    id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    repository_id INT UNSIGNED NOT NULL,
+    kind       VARCHAR(10)  NOT NULL COMMENT 'REFN, UID oder EXID',
+    value      VARCHAR(250) NOT NULL,
+    type       VARCHAR(250) NULL     COMMENT 'REFN.TYPE bzw. EXID.TYPE (URI)',
+    sort_order TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    FOREIGN KEY (repository_id) REFERENCES repositories(id) ON DELETE CASCADE,
+    INDEX idx_owner (repository_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE media_identifiers (
+    id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    media_id   INT UNSIGNED NOT NULL,
+    kind       VARCHAR(10)  NOT NULL COMMENT 'REFN, UID oder EXID',
+    value      VARCHAR(250) NOT NULL,
+    type       VARCHAR(250) NULL     COMMENT 'REFN.TYPE bzw. EXID.TYPE (URI)',
+    sort_order TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    FOREIGN KEY (media_id) REFERENCES media(id) ON DELETE CASCADE,
+    INDEX idx_owner (media_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE person_media (
@@ -484,6 +763,21 @@ CREATE TABLE family_event_citation_media (
     INDEX idx_media (media_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE person_name_citation_media (
+    id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    citation_id INT UNSIGNED NOT NULL COMMENT '→ person_name_citations',
+    media_id    INT UNSIGNED NOT NULL,
+    sort_order  TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    crop_left   DECIMAL(7,6) NULL COMMENT 'Bereich der Transkription: linker Rand als Anteil der Bildbreite (0–1)',
+    crop_top    DECIMAL(7,6) NULL COMMENT 'oberer Rand als Anteil der Bildhöhe',
+    crop_width  DECIMAL(7,6) NULL COMMENT 'Breite als Anteil der Bildbreite',
+    crop_height DECIMAL(7,6) NULL COMMENT 'Höhe als Anteil der Bildhöhe',
+    FOREIGN KEY (citation_id) REFERENCES person_name_citations(id) ON DELETE CASCADE,
+    FOREIGN KEY (media_id)    REFERENCES media(id) ON DELETE CASCADE,
+    INDEX idx_citation (citation_id),
+    INDEX idx_media (media_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Verknüpfte Personen direkt an Personen (INDI.ASSO) und an Familienereignissen (Trauzeugen …)
 CREATE TABLE person_associations (
     id           INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -502,9 +796,11 @@ CREATE TABLE person_associations (
 CREATE TABLE family_event_associations (
     id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     event_id    INT UNSIGNED NOT NULL COMMENT '→ family_events',
-    person_id   INT UNSIGNED NOT NULL,
+    person_id   INT UNSIGNED NULL     COMMENT 'NULL: nur der Name ist bekannt (name)',
+    name        VARCHAR(250) NULL     COMMENT 'Beteiligte ohne Person im Stammbaum (_WITN, _GODP; 7.0 ASSO @VOID@ + PHRASE)',
     role        VARCHAR(20)  NULL     COMMENT 'GEDCOM 7.0 ROLE enumeration',
     role_phrase VARCHAR(200) NULL     COMMENT 'PHRASE bzw. RELA-Freitext (bei OTHER)',
+    notes       TEXT         NULL     COMMENT 'ASSO.NOTE',
     sort_order  TINYINT UNSIGNED NOT NULL DEFAULT 0,
     FOREIGN KEY (event_id)  REFERENCES family_events(id) ON DELETE CASCADE,
     FOREIGN KEY (person_id) REFERENCES persons(id)       ON DELETE CASCADE,
