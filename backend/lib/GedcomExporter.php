@@ -17,6 +17,7 @@ require_once __DIR__ . '/MediaStore.php';
  *   persons/person_names/person_events  → INDI mit NAME, Ereignissen, Merkmalen
  *   event_associations / family_event_associations → _ASSO + RELA unter dem Ereignis (5.5.1-Erweiterung)
  *   person_associations                 → ASSO + RELA (+ NOTE) unter INDI
+ *   tasks                               → _TODO unter INDI bzw. FAM (Gedcom-L-Vorschlag, siehe Tasks)
  *   families/family_members/family_events → FAM, INDI.FAMS/FAMC (+ PEDI)
  *   sources / repositories              → SOUR (mit REPO/CALN/MEDI) / REPO
  *   *_citations                         → SOUR-Verweise mit PAGE, DATA.TEXT, WWW, OBJE
@@ -220,6 +221,7 @@ final class GedcomExporter
             $evMedia = $this->group("SELECT event_id, media_id FROM event_media WHERE event_id IN ($evIds) ORDER BY event_id, sort_order, id", 'event_id');
             $this->loadCitationMedia('event_citation_media', $evCits);
             $this->loadCitationMedia('person_citation_media', $pCits);
+            $pTasks = (new Tasks($this->db, $this->treeId))->fetch('person', $ids);
 
             foreach ($persons as $p) {
                 $id = (int) $p['id'];
@@ -265,6 +267,7 @@ final class GedcomExporter
                 }
                 foreach ($pCits[$id] ?? [] as $c) $this->citation(1, $c, 'person_citation_media');
                 $this->mediaRefs(1, $pMedia[$id] ?? []);
+                foreach ($pTasks[$id] ?? [] as $t) $this->task($t);
                 $this->text(1, 'NOTE', $p['notes']);
                 $this->stats['persons']++;
             }
@@ -378,6 +381,7 @@ final class GedcomExporter
             $this->loadCitationMedia('family_event_citation_media', $evCits);
             $this->loadCitationMedia('family_citation_media', $fCits);
             $fIds = (new Identifiers($this->db))->fetch('family', $ids);
+            $fTasks = (new Tasks($this->db, $this->treeId))->fetch('family', $ids);
 
             foreach ($families as $f) {
                 $id = (int) $f['id'];
@@ -409,10 +413,32 @@ final class GedcomExporter
                 foreach ($fCits[$id] ?? [] as $c) $this->citation(1, $c, 'family_citation_media');
                 $this->mediaRefs(1, $fMedia[$id] ?? []);
                 $this->identifiers($fIds[$id] ?? []);
+                foreach ($fTasks[$id] ?? [] as $t) $this->task($t);
                 $this->text(1, 'NOTE', $f['notes']);
                 $this->stats['families']++;
             }
         }
+    }
+
+    /** Aufgabe als _TODO (Aufbau siehe Tasks) – in 5.5.1 wie in 7.0, wo es eine nicht dokumentierte Erweiterung ist */
+    private function task(array $t): void
+    {
+        $this->line(1, '_TODO');
+        $this->line(2, 'DESC', $t['description']);
+        if ($t['category'] !== null)  $this->line(2, '_CAT', $t['category']);
+        if ($t['priority'] !== null)  $this->line(2, '_PRTY', (string) $t['priority']);
+        if ($t['task_type'] !== null) $this->line(2, 'TYPE', (string) $t['task_type']);
+        if ($d = Tasks::gedcomDate($t['created_date'])) $this->line(2, 'DATE', $d);
+        $this->text(2, 'NOTE', $t['details']);
+        if (($t['solution'] ?? '') !== '') $this->text(2, 'DATA', $t['solution']);
+        $this->line(2, 'STAT', $t['status']);
+        if ($d = Tasks::gedcomDate($t['completed_date'])) $this->line(2, '_CDATE', $d);
+        if ($d = Tasks::gedcomDate($t['reminder_date']))  $this->line(2, '_RDATE', $d);
+        if ($t['repository_id'] !== null) {
+            $this->usedRepos[$t['repository_id']] = true;
+            $this->line(2, 'REPO', "@R{$t['repository_id']}@");
+        }
+        if ($t['uid'] !== null) $this->line(2, '_UID', $t['uid']);
     }
 
     // ── Quellen und Archive ───────────────────────────────

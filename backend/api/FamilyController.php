@@ -336,6 +336,8 @@ class FamilyController extends TreeScopedController
         $family['citations'] = $this->citations()->read('family_citations', 'family_id', [$id])[$id] ?? [];
         $family['media']     = $this->media()->fetch('family', [$id])[$id] ?? [];
         $family['identifiers'] = (new Identifiers($this->db))->fetch('family', [$id])[$id] ?? [];
+        // Aufgaben sind Arbeitsstand der Bearbeiter, nichts für Besucher
+        if (!Auth::isGuest()) $family['tasks'] = (new Tasks($this->db, $this->treeId))->fetch('family', [$id])[$id] ?? [];
         if ($this->isPrivate($id)) {
             $family = [...$family, 'notes' => null, 'citations' => [], 'media' => [], 'identifiers' => [], 'private' => true];
         }
@@ -347,7 +349,7 @@ class FamilyController extends TreeScopedController
         return new MediaLinks($this->db, $this->treeId);
     }
 
-    // PUT /api/families/{id}  –  body: { notes, restriction?, citations?, media?, identifiers? }  (ersetzen Quellenangaben bzw. Medien der Familie)
+    // PUT /api/families/{id}  –  body: { notes, restriction?, citations?, media?, identifiers?, tasks? }  (ersetzen Quellenangaben bzw. Medien der Familie)
     public function update(int $id): void
     {
         $this->findFamilyOrFail($id);
@@ -366,6 +368,7 @@ class FamilyController extends TreeScopedController
             }
             if (array_key_exists('media', $data)) $this->media()->save('family', $id, (array) $data['media']);
             if (array_key_exists('identifiers', $data)) (new Identifiers($this->db))->save('family', $id, $data['identifiers']);
+            if (array_key_exists('tasks', $data))       (new Tasks($this->db, $this->treeId))->save('family', $id, $data['tasks']);
             $this->db->commit();
         } catch (\Throwable $e) {
             $this->db->rollBack();
@@ -604,6 +607,7 @@ class FamilyController extends TreeScopedController
             $this->moveCitations('family_citations', 'family_id', $id, $target, 'family_citation_media');
             $this->moveMediaLinks('family_media', 'family_id', $id, $target);
             (new Identifiers($this->db))->move('family', $id, $target);
+            (new Tasks($this->db, $this->treeId))->move('family', $id, $target);
             $this->db->prepare('UPDATE person_events SET famc_id = ? WHERE famc_id = ?')->execute([$target, $id]);
             foreach (Modules::references('families') as [$table, $col]) {
                 $this->db->prepare("UPDATE $table SET $col = ? WHERE $col = ?")->execute([$target, $id]);

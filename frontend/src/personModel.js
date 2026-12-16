@@ -2,6 +2,7 @@
 import { t } from './i18n/index.js'
 import { normalizeGedcomDate, isValidGedcomDate, toGedcomDate, dateKey } from './gedcom.js'
 import { displayDate } from './format.js'
+import { tasksFromApi, tasksToApi, filledTasks } from './tasks.js'
 
 /** Suchtext als Name: „Huber, Maria“ → Nachname, Vorname; „Maria Huber“ → letztes Wort als Nachname; ein Wort → Nachname */
 export function splitNameQuery(q) {
@@ -223,7 +224,7 @@ export const citationFromApi = c => ({
 export function personFromApi(person) {
   if (!person) {
     return { sex: '', restriction: [], notes: '', names: [blankName()], events: [blankEvent()],
-             citations: [], associations: [], media: [] }
+             citations: [], associations: [], media: [], tasks: [] }
   }
   return {
     sex:         person.sex ?? 'U',
@@ -235,6 +236,7 @@ export function personFromApi(person) {
       id: a.id ?? null, person_id: str(a.person_id), person_label: str(a.display_name), role: str(a.role),
       role_phrase: str(a.role_phrase), notes: str(a.notes),
     })),
+    tasks:       tasksFromApi(person.tasks),
     names: (person.names ?? []).length
       ? person.names.map(n => ({
           id: n.id ?? null,
@@ -291,6 +293,7 @@ export function personToApi(s) {
     citations:    filledCitations(s.citations).map(citationToApi),
     media:        s.media.map(m => ({ id: m.id, is_primary: m.is_primary })),
     associations: associationsToApi(s.associations, false),
+    tasks:        tasksToApi(s.tasks),
     notes:        s.notes,
     names:        s.names.map(n => ({
       ...n,
@@ -338,6 +341,7 @@ export function sentRows(s) {
     nameParts:    s.names.map(n => ({ citations: filledCitations(n.citations ?? []), variants: (n.variants ?? []).filter(isFilledVariant) })),
     citations:    filledCitations(s.citations),
     associations: s.associations.filter(hasPerson),
+    tasks:        filledTasks(s.tasks),
     events: s.events.map(e => ({
       row: e, citations: filledCitations(e.citations), associations: e.associations.filter(hasEntry),
     })),
@@ -356,6 +360,7 @@ export function assignIds(rows, data, person) {
     [rows.names, data.names, person.names],
     [rows.citations, data.citations, person.citations],
     [rows.associations, data.associations, person.associations],
+    [rows.tasks, data.tasks, person.tasks],
     [rows.events.map(e => e.row), data.events, events],
   ]
   rows.nameParts.forEach((n, i) => {

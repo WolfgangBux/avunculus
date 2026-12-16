@@ -65,6 +65,7 @@ import { useTreeMenu, useUserMenu, useAnalysisMenu } from './composables/appMenu
 import { useNavOverflow } from './composables/navOverflow.js'
 import { SOURCE_URL, APP_VERSION, LICENSES_URL } from './about.js'
 import { moduleViews, loadModules } from './modules.js'
+import { refreshTasksSoon } from './composables/tasks.js'
 
 export default defineComponent({
   components: { PersonForm, PersonList, SourceForm, SourceList, FamilyModal, FamilyList, FamilyEditor, RepositoryList, RepositoryForm, PlaceList, PlaceForm, PlaceOverview, MediaList, MediaForm, StatisticsView, CalendarView, FanChartView, RelationshipGraphView, AdvancedSearchView, RelativesTreeDialog, TreeView, Toast, UndoBar, ConfirmDialog,
@@ -305,6 +306,7 @@ export default defineComponent({
     // angelegte); shown = false, wenn das Formular inzwischen schon eine andere Person zeigt
     function onPersonSaved(person, shown = true) {
       personRefresh.value++
+      refreshTasksSoon()   // Zahl am Reiter „Aufgaben“
       if (shown && person?.id) editingPerson.value = person
     }
     function onCancelEditPerson() { editingPerson.value = null }
@@ -324,7 +326,7 @@ export default defineComponent({
       familyPerson.value = { ...(person.names?.[0] ?? {}), ...person, id: person.id }
     }
     function closeFamily()      { familyPerson.value = null }
-    function onFamilyChanged()  { personRefresh.value++; familyRefresh.value++ }
+    function onFamilyChanged()  { personRefresh.value++; familyRefresh.value++; refreshTasksSoon() }
 
     // ── Familien ──────────────────────────────────────────
     const familyRefresh   = ref(0)
@@ -333,7 +335,7 @@ export default defineComponent({
 
     function selectFamily(id)  { editingFamilyId.value = id; creatingFamily.value = false }
     function startNewFamily()  { editingFamilyId.value = null; creatingFamily.value = true }
-    function onFamilyEdited()  { familyRefresh.value++; personRefresh.value++ }
+    function onFamilyEdited()  { familyRefresh.value++; personRefresh.value++; refreshTasksSoon() }
     function onFamilyCreated(id) {
       creatingFamily.value  = false
       editingFamilyId.value = id

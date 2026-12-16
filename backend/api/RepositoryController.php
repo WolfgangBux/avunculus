@@ -100,7 +100,8 @@ class RepositoryController extends TreeScopedController
         $this->db->beginTransaction();
         try {
             (new Identifiers($this->db))->move('repository', $id, $target);
-            foreach ([['sources', 'repository_id'], ['source_repositories', 'repository_id'], ...Modules::references('repositories')] as [$table, $col]) {
+            foreach ([['sources', 'repository_id'], ['source_repositories', 'repository_id'], ['tasks', 'repository_id'],
+                      ...Modules::references('repositories')] as [$table, $col]) {
                 $this->db->prepare("UPDATE $table SET $col = ? WHERE $col = ?")->execute([$target, $id]);
             }
             $this->db->prepare('UPDATE repositories SET ' . implode(', ', array_map(fn($c) => "$c = ?", array_keys($set)))

@@ -1,27 +1,31 @@
 <script setup>
-// Reiter am rechten Fensterrand: Notizen und Lesezeichen. Zugeklappt nur die Reiter; mit der Maus über einem Reiter klappt
+// Reiter am rechten Fensterrand: Notizen, Lesezeichen und Aufgaben. Zugeklappt nur die Reiter; mit der Maus über einem Reiter klappt
 // dessen Inhalt auf und überlappt die Seite. Offen bleibt die Leiste auch, solange man darin schreibt (Fokus in der Leiste);
 // zu klappt sie beim Verlassen mit der Maus, mit Esc oder einem Klick außerhalb. Auf Touch-Geräten öffnet ein Tippen.
 // Nur für Angemeldete mit geöffnetem Stammbaum.
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import NotesPanel from './NotesPanel.vue'
 import BookmarksList from './BookmarksList.vue'
+import TasksPanel from './TasksPanel.vue'
 import { notes, loading } from '../composables/notepad.js'
 import { bookmarks } from '../composables/bookmarks.js'
+import { openTotal, doneTasks, loadTasks, tasksLoading } from '../composables/tasks.js'
 import { user } from '../auth.js'
 import { currentTreeId } from '../trees.js'
 import { t } from '../i18n/index.js'
 
-const emit = defineEmits(['open'])   // Lesezeichen: { type, id }
+const emit = defineEmits(['open'])   // Lesezeichen, Aufgaben: { type, id }
 
 const shown = computed(() => !!user.value && !!currentTreeId.value)
 const TABS = computed(() => [
   { key: 'notes',     icon: 'pi-pen-to-square', label: t('notepad.title'),   count: notes.value.length },
   { key: 'bookmarks', icon: 'pi-bookmark',      label: t('bookmarks.title'), count: bookmarks.value.length },
+  { key: 'tasks',     icon: 'pi-check-square',  label: t('tasks.title'),     count: openTotal.value },
 ])
 const TAB_KEY = 'avunculus.edge.tab'
-const tab = ref((() => { try { return localStorage.getItem(TAB_KEY) === 'bookmarks' ? 'bookmarks' : 'notes' } catch { return 'notes' } })())
+const tab = ref((() => { try { const v = localStorage.getItem(TAB_KEY); return ['bookmarks', 'tasks'].includes(v) ? v : 'notes' } catch { return 'notes' } })())
 watch(tab, v => { try { localStorage.setItem(TAB_KEY, v) } catch { /* kein Storage */ } })
+const current = computed(() => TABS.value.find(x => x.key === tab.value) ?? TABS.value[0])
 
 // ── auf- und zuklappen ────────────────────────────────────
 const asideEl = ref(null)
@@ -30,6 +34,8 @@ const hover   = ref(false)
 const focused = ref(false)   // Schreibmarke in der Leiste
 const hold    = ref(false)   // Rückfrage (Löschen) offen
 const expanded = computed(() => hover.value || focused.value || hold.value)
+// Aufgaben werden an Personen und Familien bearbeitet – beim Aufklappen den neuesten Stand holen
+watch(() => expanded.value && tab.value === 'tasks', on => { if (on) loadTasks({ done: doneTasks.value !== null }) })
 
 const OPEN_DELAY = 120, CLOSE_DELAY = 350   // kein Aufklappen beim bloßen Vorbeistreifen, kein Zuklappen bei kurzem Verlassen
 let timer = null
@@ -73,9 +79,9 @@ function openBookmark(b) {
     <!-- Inhalt (bleibt eingehängt, damit Eingaben und laufendes Speichern erhalten bleiben) -->
     <div v-show="expanded" class="edge-panel" role="tabpanel">
       <header class="edge-head">
-        <i :class="['pi', tab === 'notes' ? 'pi-pen-to-square' : 'pi-bookmark']" />
-        <h2>{{ tab === 'notes' ? t('notepad.title') : t('bookmarks.title') }}</h2>
-        <i v-if="tab === 'notes' && loading" class="pi pi-spin pi-spinner edge-spinner" />
+        <i :class="['pi', current.icon]" />
+        <h2>{{ current.label }}</h2>
+        <i v-if="(tab === 'notes' && loading) || (tab === 'tasks' && tasksLoading)" class="pi pi-spin pi-spinner edge-spinner" />
         <button v-if="tab === 'notes'" type="button" class="edge-btn edge-add" :title="t('notepad.add')" @click="notesEl?.add()">
           <i class="pi pi-plus" /> {{ t('notepad.addShort') }}
         </button>
@@ -86,6 +92,7 @@ function openBookmark(b) {
       <div class="edge-body">
         <NotesPanel v-show="tab === 'notes'" ref="notesEl" @hold="v => hold = v" />
         <BookmarksList v-show="tab === 'bookmarks'" @open="openBookmark" />
+        <TasksPanel v-show="tab === 'tasks'" @open="openBookmark" />
       </div>
     </div>
   </aside>

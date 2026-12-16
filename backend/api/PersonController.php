@@ -40,12 +40,19 @@ class PersonController extends TreeScopedController
         $person['associations']  = $this->fetchAssociations($id);
         $person['associated_in'] = $this->fetchAssociatedIn($id);
         $person['media']    = $this->media()->fetch('person', [$id])[$id] ?? [];
+        // Aufgaben sind Arbeitsstand der Bearbeiter, nichts für Besucher
+        if (!Auth::isGuest()) $person['tasks'] = $this->tasks()->fetch('person', [$id])[$id] ?? [];
         return $person;
     }
 
     private function media(): MediaLinks
     {
         return new MediaLinks($this->db, $this->treeId);
+    }
+
+    private function tasks(): Tasks
+    {
+        return new Tasks($this->db, $this->treeId);
     }
 
     public function store(): void
@@ -64,6 +71,7 @@ class PersonController extends TreeScopedController
             if (array_key_exists('citations', $data)) $this->citations()->write('person_citations', ['person_id' => $id], (array) $data['citations']);
             if (array_key_exists('media', $data))     $this->media()->save('person', $id, (array) $data['media']);
             if (array_key_exists('associations', $data)) $this->saveAssociations($id, (array) $data['associations']);
+            if (array_key_exists('tasks', $data))        $this->tasks()->save('person', $id, $data['tasks']);
             $this->db->commit();
         } catch (\Throwable $e) {
             $this->db->rollBack();
@@ -89,6 +97,7 @@ class PersonController extends TreeScopedController
             if (array_key_exists('citations', $data)) $this->citations()->write('person_citations', ['person_id' => $id], (array) $data['citations']);
             if (array_key_exists('media', $data))     $this->media()->save('person', $id, (array) $data['media']);
             if (array_key_exists('associations', $data)) $this->saveAssociations($id, (array) $data['associations']);
+            if (array_key_exists('tasks', $data))        $this->tasks()->save('person', $id, $data['tasks']);
             $this->db->commit();
         } catch (\Throwable $e) {
             $this->db->rollBack();
@@ -143,6 +152,7 @@ class PersonController extends TreeScopedController
                                    ...array_keys(GedcomTags::ADDRESS_FIELDS), 'restriction', ...array_keys(GedcomTags::LDS_FIELDS), 'famc_id', 'adopted_by']);
             $this->moveCitations('person_citations', 'person_id', $id, $target, 'person_citation_media');
             $this->moveMediaLinks('person_media', 'person_id', $id, $target, true);
+            $this->tasks()->move('person', $id, $target);
 
             // Beziehungen: eigene wandern mit, Verweise auf diese Person zeigen auf die Zielperson; Bezug auf sich selbst entfällt
             $this->db->prepare('UPDATE person_associations SET person_id = ? WHERE person_id = ?')->execute([$target, $id]);

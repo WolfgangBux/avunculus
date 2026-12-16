@@ -166,6 +166,25 @@ final class ChangeDiff
         return $items;
     }
 
+    /** Aufgaben: Beschreibung als Wert, die übrigen Angaben als Teile (Status, Priorität, Daten, Notizen …) */
+    private function taskItems(string $owner, int $id): array
+    {
+        $col  = Tasks::OWNERS[$owner];
+        $stmt = $this->db->prepare("SELECT t.*, r.name AS repository FROM tasks t LEFT JOIN repositories r ON r.id = t.repository_id
+                                    WHERE t.$col = ? ORDER BY t.sort_order, t.id");
+        $stmt->execute([$id]);
+        $items = [];
+        foreach ($stmt->fetchAll() as $t) {
+            $parts = ['' => self::str($t['description'])];
+            foreach (['status', 'priority', 'task_type', 'category', 'created_date', 'reminder_date', 'completed_date',
+                      'repository', 'details', 'solution'] as $k) {
+                $parts[$k] = self::str($t[$k]);
+            }
+            $items['task:' . $t['id']] = ['l' => 'task', 'p' => $parts];
+        }
+        return $items;
+    }
+
     /** Weitere Dateien eines Mediums (Titel bzw. Dateiname, Art; „fehlt“ ohne Datei) */
     private function mediaFiles(int $id): array
     {
@@ -279,6 +298,8 @@ final class ChangeDiff
             $items['assoc:' . $a['id']] = ['l' => 'association', 'p' => ['' => $text]];
         }
 
+        $items += $this->taskItems('person', $id);
+
         // Medien-Verknüpfungen werden ersetzt → nach Medium vergleichen
         $stmt = $this->db->prepare('SELECT m.id, COALESCE(NULLIF(m.title, \'\'), m.original_name) AS title, pm.is_primary
                                     FROM person_media pm JOIN media m ON m.id = pm.media_id WHERE pm.person_id = ? ORDER BY pm.sort_order, pm.id');
@@ -305,7 +326,8 @@ final class ChangeDiff
         foreach ($this->citations('family_citations', 'family_id', [$id])[$id] ?? [] as $cid => $text) {
             $items['citation:' . $cid] = ['l' => 'citation', 'p' => ['' => $text]];
         }
-        return $items + $this->mediaItems('family_media', 'family_id', $id) + $this->identifierItems('family', $id);
+        return $items + $this->mediaItems('family_media', 'family_id', $id) + $this->identifierItems('family', $id)
+             + $this->taskItems('family', $id);
     }
 
     private function familyEvent(int $eventId): ?array

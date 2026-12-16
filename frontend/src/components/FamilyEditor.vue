@@ -27,6 +27,8 @@ import { focusLast } from '../focusFirst.js'
 import { canEdit } from '../auth.js'
 import IdentifierList from './IdentifierList.vue'
 import { identifiersFromApi, identifiersToApi, filledIdentifiers, adoptIdentifiers } from '../identifiers.js'
+import TaskList from './TaskList.vue'
+import { tasksFromApi, tasksToApi, filledTasks, adoptTasks } from '../tasks.js'
 
 const citationsEl = ref(null)
 function addCitation() { form.value.citations.push(blankCitation()); focusLast(citationsEl, '.sub-card') }
@@ -43,7 +45,7 @@ const notify = useNotify()
 const family  = ref(null)
 const loading = ref(false)
 // Notizen, Quellenangaben direkt an der Familie (FAM.SOUR) und Medien (z. B. Hochzeitsfoto) – werden automatisch gespeichert
-const form    = ref({ notes: '', restriction: [], citations: [], media: [], identifiers: [] })
+const form    = ref({ notes: '', restriction: [], citations: [], media: [], identifiers: [], tasks: [] })
 const restrictionOptions = computed(() => RESTRICTION_VALUES.map(v => ({ value: v, label: t('person.restriction.' + v) })))
 const restrictionOf = fam => String(fam?.restriction ?? '').split(',').map(x => x.trim()).filter(Boolean)
 const mediaOf = fam => (fam?.media ?? []).map(m => ({ id: m.id, title: m.title ?? '', mime_type: m.mime_type }))
@@ -111,20 +113,20 @@ const { status, flush, discard } = useRecordAutosave({
   enabled: () => canEdit.value,
   load(fam) {
     form.value = { notes: fam?.notes ?? '', restriction: restrictionOf(fam), citations: citationsOf(fam), media: mediaOf(fam),
-                   identifiers: identifiersFromApi(fam?.identifiers) }
+                   identifiers: identifiersFromApi(fam?.identifiers), tasks: tasksFromApi(fam?.tasks) }
   },
   payload: f => ({ notes: f.notes, restriction: f.restriction.join(', '), citations: f.citations.map(citationToApi),
-                   media: f.media.map(m => ({ id: m.id })), identifiers: identifiersToApi(f.identifiers) }),
+                   media: f.media.map(m => ({ id: m.id })), identifiers: identifiersToApi(f.identifiers), tasks: tasksToApi(f.tasks) }),
   validate: () => true,
   save:    (id, data) => updateFamily(id, data),
   // neue Quellenangaben bekommen ihre ID (sonst beim nächsten Speichern doppelt); leere übergeht der Server
-  before:  f => ({ citations: f.citations.filter(isFilledCitation), identifiers: filledIdentifiers(f.identifiers) }),
+  before:  f => ({ citations: f.citations.filter(isFilledCitation), identifiers: filledIdentifiers(f.identifiers), tasks: filledTasks(f.tasks) }),
   adopt(rows, data, fam) {
     const saved = fam.citations ?? []
     if (rows.citations.length !== saved.length) return false
     const sent = data.citations.filter(isFilledCitation)
     rows.citations.forEach((c, i) => { c.id = sent[i].id = saved[i].id })
-    return adoptIdentifiers(rows.identifiers, data.identifiers, fam.identifiers)
+    return adoptIdentifiers(rows.identifiers, data.identifiers, fam.identifiers) && adoptTasks(rows.tasks, data.tasks, fam.tasks)
   },
   saved(fam, shown) {
     if (shown) family.value = fam
@@ -305,6 +307,9 @@ async function doMerge({ from, to }) {
         <MediaStrip v-model="form.media" size="md" />
         <p v-if="!form.media.length" class="field-hint">{{ t('media.familyHint') }}</p>
       </fieldset>
+
+      <!-- Aufgaben: was an dieser Familie noch zu tun ist -->
+      <TaskList :key="'t' + familyId" v-model="form.tasks" id-prefix="ftask" />
 
       <!-- Kennungen (REFN, UID, EXID) -->
       <fieldset>

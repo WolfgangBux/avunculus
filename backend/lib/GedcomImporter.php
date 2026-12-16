@@ -61,12 +61,15 @@ final class GedcomImporter
         'INDI'    => ['NAME' => 'NAME', '_AKA' => 'NAME', '_MARNM' => 'NAME', '_MARNM_SURN' => 'NAME', '_FORMERNAME' => '',
                       'ALIA' => 'ALIA',
                       'SEX' => '', 'RESN' => '', 'NOTE' => 'NOTE', 'SOUR' => 'CIT', 'OBJE' => 'OBJE', 'ASSO' => 'ASSO',
-                      '_ASSO' => 'ASSO', 'FAMC' => 'FAMC', 'FAMS' => 'FAMS',
+                      '_ASSO' => 'ASSO', 'FAMC' => 'FAMC', 'FAMS' => 'FAMS', '_TODO' => 'TODO',
                       'CHAN' => '-', '_UPD' => '-', 'RIN' => '-', 'FATH' => '-', 'MOTH' => '-', 'BROT' => '-', 'SIST' => '-',
                       'SUBM' => '-', 'ANCI' => '-', 'DESI' => '-'],
         'FAM'     => ['HUSB' => '', 'WIFE' => '', 'CHIL' => 'CHIL', 'NOTE' => 'NOTE', 'SOUR' => 'CIT', 'OBJE' => 'OBJE', 'RESN' => '',
-                      'REFN' => 'IDENT', 'UID' => '', '_UID' => '', 'EXID' => 'IDENT',
+                      'REFN' => 'IDENT', 'UID' => '', '_UID' => '', 'EXID' => 'IDENT', '_TODO' => 'TODO',
                       'CHAN' => '-', '_UPD' => '-', 'RIN' => '-', 'SUBM' => '-'],
+        // Aufgabe nach dem Entscheidungsvorschlag der Gedcom-L (siehe Tasks); PRTY schreiben Legacy und Verwandte
+        'TODO'    => ['DESC' => '', '_CAT' => '', '_PRTY' => '', 'PRTY' => '', 'TYPE' => '', 'DATE' => '', 'NOTE' => 'NOTE',
+                      'DATA' => '', 'STAT' => '', '_CDATE' => '', '_RDATE' => '', 'REPO' => '', '_UID' => '', 'CHAN' => '-'],
         // Kennungen von Familien, Quellen, Archiven und Medien (siehe identifiers())
         'IDENT'   => ['TYPE' => ''],
         'NAME'    => ['GIVN' => '', 'SURN' => '', 'NPFX' => '', 'NSFX' => '', 'SPFX' => '', 'NICK' => '', '_RUFNAME' => '',
@@ -176,7 +179,7 @@ final class GedcomImporter
         'repositories' => 0,
         'persons_merged' => 0, 'families_merged' => 0, 'sources_reused' => 0,
         'names_added' => 0, 'events_added' => 0, 'events_completed' => 0, 'conflicts' => 0,
-        'media' => 0, 'media_reused' => 0, 'media_without_file' => 0, 'associations' => 0,
+        'media' => 0, 'media_reused' => 0, 'media_without_file' => 0, 'associations' => 0, 'tasks' => 0,
     ];
 
     private bool  $merge        = false;
@@ -1680,6 +1683,7 @@ final class GedcomImporter
         }
         $this->collectAssociations($r, $personId, 'person_associations');
         $this->linkMedia('person', $personId, $r);
+        $this->importTasks('person', $personId, $r);
 
         // Quellenangaben direkt an der Person (INDI.SOUR)
         $personCit = $this->citationInsert('person_citations', 'person_id');
@@ -1760,6 +1764,7 @@ final class GedcomImporter
                               $this->citationInsert('person_citations', 'person_id'), 'person_id');
         $this->collectAssociations($r, $personId, 'person_associations');
         $this->linkMedia('person', $personId, $r);
+        $this->importTasks('person', $personId, $r);
 
         $this->mergeEvents($r, $personId, 'person_events', 'person_id', 'event_citations',
                            self::eventMap(), self::UNIQUE_PERSON_EVENTS, $this->displayNames[$r['xref']] ?? '–');
@@ -1800,6 +1805,7 @@ final class GedcomImporter
         if ($r['xref']) $this->famIds[$r['xref']] = $familyId;
         $this->insertMembers($familyId, $members);
         $this->saveIdentifiers('family', $familyId, $r);
+        $this->importTasks('family', $familyId, $r);
         $this->stats['families']++;
 
         // Quellenangaben direkt an der Familie (FAM.SOUR)
@@ -1858,6 +1864,7 @@ final class GedcomImporter
         $this->mergeCitations($r, $familyId, 'family_citations',
                               $this->citationInsert('family_citations', 'family_id'), 'family_id');
         $this->linkMedia('family', $familyId, $r);
+        $this->importTasks('family', $familyId, $r);
 
         $label = implode(' & ', array_filter(array_map(
             fn($tag) => $this->displayNames[$this->value($this->child($r, $tag))] ?? null, ['HUSB', 'WIFE'])));
@@ -2148,6 +2155,69 @@ final class GedcomImporter
             $this->stats['associations']++;
         }
         $this->pendingAssos = [];
+    }
+
+    // ── Aufgaben (_TODO) ──────────────────────────────────
+
+    /**
+     * Aufgaben einer Person bzw. Familie (siehe Tasks). Beim Import in einen bestehenden Baum entfallen solche,
+     * die es dort mit gleicher Beschreibung schon gibt.
+     */
+    private function importTasks(string $owner, int $ownerId, array $r): void
+    {
+        $rows = array_map(fn($n) => $this->taskRow($n), $this->children($r, '_TODO'));
+        if (!$rows) return;
+        $tasks = new Tasks($this->db, $this->treeId);
+        if ($this->merge) { $this->stats['tasks'] += $tasks->add($owner, $ownerId, $rows); return; }
+        $col  = Tasks::OWNERS[$owner];
+        $cols = ['description', 'category', 'priority', 'task_type', 'status', 'created_date', 'completed_date', 'reminder_date',
+                 'details', 'solution', 'repository_id', 'uid'];
+        $sql  = "INSERT INTO tasks (tree_id, $col, " . implode(', ', $cols) . ', sort_order) VALUES ('
+              . implode(', ', array_fill(0, count($cols) + 3, '?')) . ')';
+        foreach ($tasks->clean($rows) as $i => $t) {
+            $this->addRow($sql, [$this->treeId, $ownerId, ...array_map(fn($c) => $t[$c], $cols), min($i, 255)]);
+            $this->stats['tasks']++;
+        }
+    }
+
+    /** Ein _TODO-Knoten → Aufgabe (Eingabe für Tasks::clean) */
+    private function taskRow(array $n): array
+    {
+        $own   = $this->fullText($n);   // Wert direkt an _TODO: gilt als Beschreibung (E2)
+        $desc  = $this->fullText($this->child($n, 'DESC') ?? []);
+        if ($desc === '') [$desc, $own] = [$own, ''];
+        $extra = [];
+        // Beschreibung ist einzeilig – lange oder mehrzeilige zusätzlich vollständig in die Details
+        if (str_contains($desc, "\n") || mb_strlen($desc) > 500) $extra[] = $desc;
+        if ($own !== '' && $own !== $desc) $extra[] = $own;
+        if (($notes = $this->notesOf($n)) !== null) $extra[] = $notes;
+        if ($desc === '') $desc = ($extra ? strtok($extra[0], "\n") : '') ?: '(Aufgabe ohne Beschreibung)';
+
+        // Daten, die kein Tagesdatum sind, gingen sonst verloren
+        $dates = [];
+        foreach (['DATE' => 'Angelegt', '_CDATE' => 'Erledigt', '_RDATE' => 'Erinnerung'] as $tag => $label) {
+            $raw = $this->value($this->child($n, $tag));
+            $dates[$tag] = Tasks::sqlDate($raw);
+            if ($raw !== '' && $dates[$tag] === null) $extra[] = "$label: $raw";
+        }
+
+        $stat = $this->child($n, 'STAT');
+        $prty = $this->child($n, '_PRTY') ?? $this->child($n, 'PRTY');
+        $repo = $this->value($this->child($n, 'REPO'));
+        return [
+            'description'    => $desc,
+            'category'       => $this->value($this->child($n, '_CAT')),
+            'priority'       => $prty ? Tasks::priorityFromGedcom($this->value($prty)) : null,
+            'task_type'      => ($type = $this->value($this->child($n, 'TYPE'))) !== '' ? Tasks::typeFromGedcom($type) : null,
+            'status'         => $stat ? Tasks::statusFromGedcom($this->value($stat)) : ($dates['_CDATE'] ? 'completed' : 'open'),
+            'created_date'   => $dates['DATE'],
+            'completed_date' => $dates['_CDATE'],
+            'reminder_date'  => $dates['_RDATE'],
+            'details'        => $extra ? implode("\n\n", $extra) : null,
+            'solution'       => $this->fullText($this->child($n, 'DATA') ?? []),
+            'repository_id'  => $repo !== '' ? $this->repositoryFor($repo, $this->treeId) : null,
+            'uid'            => $this->value($this->child($n, '_UID')),
+        ];
     }
 
     // ── Kleine Helfer zum Schreiben ───────────────────────

@@ -146,6 +146,7 @@ return [
     // ── Lesezeichen des angemeldeten Benutzers ─────────────────────────────────
     ['GET',    'bookmarks',                       BookmarkController::class,   'index',            $E],
     ['POST',   'bookmarks',                       BookmarkController::class,   'toggle',           $E],   // { type, id, on }
+    ['GET',    'tasks',                           TaskController::class,       'index',            $E],   // ?done=1: erledigte
     ['GET',    'notepad',                         NotepadController::class,    'index',            $E],
     ['POST',   'notepad',                         NotepadController::class,    'store',            $E],
     ['PUT',    'notepad/{id}',                    NotepadController::class,    'update',           $E],

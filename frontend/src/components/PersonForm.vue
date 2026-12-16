@@ -13,6 +13,7 @@ import PersonNames        from './PersonNames.vue'
 import PersonEvents       from './PersonEvents.vue'
 import PersonCitations    from './PersonCitations.vue'
 import PersonAssociations from './PersonAssociations.vue'
+import TaskList           from './TaskList.vue'
 import PersonRelations    from './PersonRelations.vue'
 import PersonPlacesMap    from './PersonPlacesMap.vue'
 import MediaStrip         from './MediaStrip.vue'
@@ -320,6 +321,9 @@ const relativesTree = () => emit('relatives-tree', { id: personId.value, name: h
 
     <PersonAssociations :key="'a' + formKey" v-model="form.associations" v-model:expanded="assoExpanded"
       :person-id="personId" @go-person="goPerson" />
+
+    <!-- ── Aufgaben: was an dieser Person noch zu tun ist ── -->
+    <TaskList :key="'t' + formKey" v-model="form.tasks" id-prefix="ptask" />
 
     <!-- ── Medien der Person: Fotos, Dokumente; ★ = Hauptbild ── -->
     <fieldset>
