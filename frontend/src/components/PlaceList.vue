@@ -275,7 +275,7 @@ defineExpose({ nextMissing, setShow })
       filter filter-mode="lenient" filter-by="label,alt" :filter-placeholder="t('place.search')"
       class="place-tree" @node-select="onSelect" @filter="onFilter">
       <template #default="{ node }">
-        <span class="place-node">
+        <span :class="['place-node', { 'place-node-unused': !node.data.total }]">
           <RecordLink type="place" :id="node.data.id" class="place-node-name">{{ node.label }}</RecordLink>
           <span v-if="node.data.place_type" class="place-node-type">{{ node.data.place_type }}</span>
           <span class="place-node-flags">

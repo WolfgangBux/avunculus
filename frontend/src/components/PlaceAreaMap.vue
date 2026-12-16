@@ -147,8 +147,8 @@ watch(() => props.editable, () => drawSelf())
 </template>
 
 <style scoped>
-.place-area-tools { display: flex; align-items: center; gap: .6rem; font-size: .8rem; margin-bottom: .45rem; }
-.place-area-tools > .muted { flex: 1 1 auto; min-width: 0; }
+.place-area-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; font-size: .8rem; margin-bottom: .45rem; }
+.place-area-tools > .muted { flex: 1 1 16rem; min-width: 0; }
 .place-area-tools > :not(.muted) { flex-shrink: 0; white-space: nowrap; }
 .place-area-cta { color: var(--color-primary); font-weight: 600; }
 .place-area-tools .map-gray-toggle { margin-left: .4rem; }

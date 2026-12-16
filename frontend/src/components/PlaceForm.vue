@@ -1,7 +1,7 @@
 <script setup>
 import RecordLink from './RecordLink.vue'
 import BookmarkButton from './BookmarkButton.vue'
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, nextTick } from 'vue'
 import InputText from 'openvue/inputtext'
 import Textarea from 'openvue/textarea'
 import Select from 'openvue/select'
@@ -13,7 +13,7 @@ import PlaceAreaMap from './PlaceAreaMap.vue'
 import PlaceCitationList from './PlaceCitationList.vue'
 import WikidataSearchDialog from './WikidataSearchDialog.vue'
 import { fetchPlaceEvents, updatePlace, createPlace, mergePlace, deletePlace, fetchWikidataPlace, isParishType, placesByWikidata,
-         applyWikidataMatches, placeCitationIn, placeCitationOut, filledPlaceCitation } from '../api/places.js'
+         applyWikidataMatches, placeCitationIn, placeCitationOut, filledPlaceCitation, blankPlaceCitation } from '../api/places.js'
 import { searchSources, sourceLabel } from '../api/sources.js'
 import { useNotify, useAsk } from '../composables/feedback.js'
 import { useRecordAutosave } from '../composables/autosave.js'
@@ -68,7 +68,8 @@ function fill(p) {
   if (wdUnitsFor !== p.id) wdUnits.value = []
   factOpen.value = {}
   jurOpen.value  = {}
-  citsOpen.value = !!f.citations.length
+  opened.value   = {}
+  moreOpen.value = false
   newChild.value = ''
   mergeId.value = null
   mergeName.value = ''
@@ -287,8 +288,40 @@ function addFact() {
 const removeFact = i => form.value.facts.splice(i, 1)
 const filledFact = x => !!(x.value?.trim() || x.kind?.trim() || x.notes?.trim())
 
-// Quellen zum Ort, seinem Namen und seiner Art
-const citsOpen = ref(false)
+// ── Seltene Felder und Abschnitte ─────────────────────────
+// Sprache und Zeitraum des Namens, Zeitraum der Art, Konfession: nur sichtbar, wenn gefüllt oder aufgeklappt
+const MORE_FIELDS = ['name_language', 'name_date', 'type_date', 'religion']
+const moreOpen    = ref(false)
+const showMore    = computed(() => moreOpen.value || MORE_FIELDS.some(k => String(form.value[k] ?? '').trim()))
+
+// Abschnitte der Detailpflege erscheinen mit Inhalt oder nachdem sie über die Leiste „Ergänzen“ geöffnet wurden
+const opened   = ref({})
+// Karte neben den Feldern: mit Unterorten, eigenen Koordinaten oder (beim Bearbeiten) Nachbarorten zum Hineinklicken
+const showMap  = computed(() => !!(props.place.map?.length || form.value.latitude || (canEdit.value && props.place.map_near)))
+const notesEl  = ref(null)
+const sections = computed(() => {
+  const f = form.value
+  return {
+    parish: !!(f.parishes.length || props.place.parishes_inherited || wdUnits.value.length),
+    juris:  !!f.jurisdictions.length,
+    names:  !!f.names.length,
+    facts:  !!f.facts.length,
+    cits:   !!f.citations.length,
+    notes:  !!String(f.notes ?? '').trim(),
+  }
+})
+const shown      = k => sections.value[k] || !!opened.value[k]
+const addable    = computed(() => Object.keys(sections.value).filter(k => !shown(k)))
+const addLabel   = k => t('place.sectionAdd.' + (k === 'parish' && isParish.value ? 'parishUpper' : k))
+async function openSection(k) {
+  opened.value = { ...opened.value, [k]: true }
+  if (k === 'parish') addParish()
+  else if (k === 'juris') addJuris()
+  else if (k === 'names') addName()
+  else if (k === 'facts') addFact()
+  else if (k === 'cits') form.value.citations.push({ ...blankPlaceCitation(), part: 'PLACE' })
+  else if (k === 'notes') { await nextTick(); (notesEl.value?.$el ?? notesEl.value)?.focus?.() }
+}
 
 // ── Automatisch speichern ─────────────────────────────────
 /** Fehler wie der Server sie meldet: { feld: 'invalid' | 'missing' | 'required' } */
@@ -318,6 +351,20 @@ async function addChild() {
   }
 }
 
+// Viele Unterorte: filtern und nach Name oder Zahl der Ereignisse sortieren
+const CHILD_TOOLS = 30
+const collator    = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })   // „Kreis 2“ vor „Kreis 10“
+const childQuery  = ref('')
+const childSort   = ref('name')
+const childSortOptions = computed(() => ['name', 'count'].map(v => ({ value: v, label: t('place.childSort.' + v) })))
+const childList = computed(() => {
+  const q = childQuery.value.trim().toLocaleLowerCase()
+  const list = props.place.children.filter(c => !q || c.name.toLocaleLowerCase().includes(q))
+  const byName = (a, b) => collator.compare(a.name, b.name)
+  return [...list].sort(childSort.value === 'count' ? (a, b) => b.total - a.total || byName(a, b) : byName)
+})
+watch(() => props.place.id, () => { childQuery.value = '' })
+
 const mergeId   = ref(null)
 const mergeName = ref('')
 async function merge() {
@@ -337,6 +384,16 @@ async function merge() {
 
 const deletable = computed(() => !props.place.event_total && !props.place.other_total && !props.place.children.length && !props.place.parish_refs
                                   && !props.place.jurisdiction_members?.length)
+// Warum der Ort nicht gelöscht werden kann (für den Hinweis an der Schaltfläche)
+const deleteBlockers = computed(() => {
+  const p = props.place, out = []
+  const n = (p.event_total ?? 0) + (p.other_total ?? 0)
+  if (n) out.push(t('place.blockers.events', { n: fmt(n) }))
+  if (p.children.length) out.push(t('place.blockers.children', { n: fmt(p.children.length) }))
+  if (p.parish_refs) out.push(t('place.blockers.parish', { n: fmt(p.parish_refs) }))
+  if (p.jurisdiction_members?.length) out.push(t('place.blockers.members', { n: fmt(p.jurisdiction_members.length) }))
+  return out.join(', ')
+})
 async function remove() {
   if (!(await ask(t('place.deleteConfirm', { name: props.place.full_name })))) return
   discard()
@@ -367,10 +424,16 @@ const fmt = n => n.toLocaleString()
 
 // Liste: nach Datum, Filter nach Art, weitere Seiten nachladen (fetchPlaceEvents)
 const evType    = ref('')
+const evQuery   = ref('')
 const evList    = ref([])
 const evTotal   = ref(0)
 const evLoading = ref(false)
-watch(() => props.place, p => { evType.value = ''; evList.value = p.events ?? []; evTotal.value = p.event_total ?? 0 }, { immediate: true })
+let evReset = false   // Ortswechsel: Filter zurücksetzen, ohne gleich neu zu laden (die Ereignisse kommen mit dem Ort)
+watch(() => props.place, p => {
+  evReset = evType.value !== '' || evQuery.value !== ''
+  evType.value = ''; evQuery.value = ''
+  evList.value = p.events ?? []; evTotal.value = p.event_total ?? 0
+}, { immediate: true })
 const typeLabel = type => {
   for (const k of [`person.eventTypes.${type}`, `family.eventTypes.${type}`]) { const l = t(k); if (l !== k) return l.replace(/\s*\([A-Z]+\)$/, '') }
   return type
@@ -385,14 +448,36 @@ async function loadEvents(more = false) {
   const mine = ++evSeq
   evLoading.value = true
   try {
-    const res = await fetchPlaceEvents(props.place.id, { type: evType.value, offset: more ? evList.value.length : 0 })
+    const res = await fetchPlaceEvents(props.place.id, { type: evType.value, q: evQuery.value.trim(), offset: more ? evList.value.length : 0 })
     if (mine !== evSeq) return
     evList.value  = more ? [...evList.value, ...res.events] : res.events
     evTotal.value = res.total
   } catch (e) { if (mine === evSeq) notify.error(e?.error || t('place.loadError')) }
   finally { if (mine === evSeq) evLoading.value = false }
 }
-watch(evType, () => loadEvents())
+let evTimer = null
+watch([evType, evQuery], ([, q], [, oldQ]) => {
+  clearTimeout(evTimer)
+  if (evReset) { evReset = false; return }
+  if (q !== oldQ) evTimer = setTimeout(() => loadEvents(), 300)
+  else loadEvents()
+})
+// Lange Listen: Zwischenüberschrift je Jahrzehnt (undatierte am Ende)
+const EV_HEADS = 30
+const evRows = computed(() => {
+  const heads = evTotal.value > EV_HEADS
+  const out = []
+  let last
+  for (const e of evList.value) {
+    const dec = e.year != null ? Math.floor(e.year / 10) * 10 : null
+    if (heads && dec !== last) {
+      out.push({ head: true, key: 'h' + dec, label: dec != null ? t('place.ev.decade', { n: dec }) : t('place.ev.undated') })
+      last = dec
+    }
+    out.push({ key: e.kind + e.id, e })
+  }
+  return out
+})
 
 // „Als erweiterte Suche“: Ereignisse (dieser Art) an diesem Ort samt Unterorten – Heiraten usw. als Familiensuche
 const FAMILY_ONLY = ['MARR', 'MARB', 'MARC', 'MARL', 'MARS', 'ENGA', 'DIV', 'DIVF', 'ANUL']
@@ -480,69 +565,56 @@ const { status, flush, discard } = useRecordAutosave({
         <BookmarkButton type="place" :id="place.id" />
         <SaveStatus v-if="canEdit" :status="status" @retry="flush" />
       </div>
-      <Button v-if="canEdit && (deletable)" icon="pi pi-trash" :label="t('action.delete')" size="small" severity="danger" text @click="remove" />
+      <Button v-if="canEdit && deletable" icon="pi pi-trash" :label="t('action.delete')" size="small" severity="danger" text @click="remove" />
+      <!-- nicht löschbar: deaktiviert, mit dem Grund (deaktivierte Schaltflächen zeigen selbst keinen Hinweis) -->
+      <span v-else-if="canEdit" v-tooltip.left="t('place.notDeletable', { why: deleteBlockers })" tabindex="0" class="place-delete-blocked">
+        <Button icon="pi pi-trash" :label="t('action.delete')" size="small" severity="secondary" text disabled />
+      </span>
     </div>
 
-    <form :class="{ 'read-only': !canEdit }" novalidate @submit.prevent="flush">
-      <div class="place-grid">
-        <div class="form-group">
-          <label for="place_name">{{ t('place.fields.name') }} *</label>
-          <InputText id="place_name" v-model.trim="form.name" :invalid="!!errors.name" fluid />
-          <small v-if="errors.name" class="error-msg">{{ t('place.errors.name') }}</small>
-          <small v-if="errors.conflict" class="error-msg">{{ errors.conflict }}</small>
-        </div>
-        <div class="form-group">
-          <label for="place_type">{{ t('place.fields.type') }}</label>
-          <Select id="place_type" v-model="form.place_type" :options="typeOptions" editable show-clear
-            :placeholder="t('place.fields.typePlaceholder')" fluid />
-        </div>
-        <div class="form-group">
-          <label for="place_lat" :title="t('place.coordHint')">
-            {{ t('place.fields.latitude') }}
-          </label>
-          <InputText id="place_lat" v-model.trim="form.latitude" inputmode="decimal" placeholder="48.7283"
-            :title="t('place.coordHint')" :invalid="!!errors.latitude" fluid @paste="onCoordPaste" />
-          <small v-if="errors.latitude" class="error-msg">{{ errorText('latitude') }}</small>
-        </div>
-        <div class="form-group">
-          <label for="place_lon" :title="t('place.coordHint')">{{ t('place.fields.longitude') }}</label>
-          <InputText id="place_lon" v-model.trim="form.longitude" inputmode="decimal" placeholder="13.6011"
-            :title="t('place.coordHint')" :invalid="!!errors.longitude" fluid @paste="onCoordPaste" />
-          <small v-if="errors.longitude" class="error-msg">{{ errorText('longitude') }}</small>
-        </div>
-
-        <div class="form-group">
-          <label for="place_name_lang">{{ t('place.fields.nameLanguage') }}</label>
-          <InputText id="place_name_lang" v-model.trim="form.name_language" maxlength="40" :placeholder="t('place.fields.nameLanguagePlaceholder')" fluid />
-        </div>
-        <div class="form-group">
-          <label for="place_name_date">{{ t('place.fields.nameDate') }}</label>
-          <InputText id="place_name_date" v-model.trim="form.name_date" maxlength="100" :placeholder="t('place.fields.periodPlaceholder')" fluid />
-        </div>
-        <div class="form-group">
-          <label for="place_type_date">{{ t('place.fields.typeDate') }}</label>
-          <InputText id="place_type_date" v-model.trim="form.type_date" maxlength="100" :placeholder="t('place.fields.periodPlaceholder')" fluid />
-        </div>
-        <div class="form-group">
-          <label for="place_religion">{{ t('place.fields.religion') }}</label>
-          <InputText id="place_religion" v-model.trim="form.religion" maxlength="120" :placeholder="t('place.fields.religionPlaceholder')" fluid />
-        </div>
-
-        <div class="form-group span-half">
-          <label for="place_parent" :title="t('place.parentHint')">{{ t('place.fields.parent') }}</label>
-          <PlacePicker v-model:place-id="form.parent_id" v-model:place-name="form.parent_name" input-id="place_parent"
-            :allow-new="false" :exclude-ids="[place.id]" :placeholder="t('place.fields.parentNone')" />
-        </div>
-        <div class="form-group span-half">
-          <label for="place_gov">{{ t('place.fields.gov') }}</label>
-          <div class="repo-select-row">
-            <InputText id="place_gov" v-model.trim="form.gov_id" :invalid="!!errors.gov_id" :title="t('place.linkHint')"
-              :placeholder="t('place.fields.govPlaceholder')" fluid @blur="normalizeLinks" />
-            <a v-if="govUrl" :href="govUrl" target="_blank" rel="noopener" class="repo-link"
-              :title="t('place.openGov')"><i class="pi pi-external-link" /></a>
+    <!-- Kopf: wichtigste Angaben, daneben die Karte (ein Klick dort setzt die Koordinaten) -->
+    <div :class="['place-top', { 'place-top-map': showMap }]">
+      <form :class="{ 'read-only': !canEdit }" novalidate @submit.prevent="flush">
+        <div class="place-grid">
+          <div class="form-group">
+            <label for="place_name">{{ t('place.fields.name') }} *</label>
+            <InputText id="place_name" v-model.trim="form.name" :invalid="!!errors.name" fluid />
+            <small v-if="errors.name" class="error-msg">{{ t('place.errors.name') }}</small>
+            <small v-if="errors.conflict" class="error-msg">{{ errors.conflict }}</small>
           </div>
-          <small v-if="errors.gov_id" class="error-msg">{{ errorText('gov_id') }}</small>
-        </div>
+          <div class="form-group">
+            <label for="place_type">{{ t('place.fields.type') }}</label>
+            <Select id="place_type" v-model="form.place_type" :options="typeOptions" editable show-clear
+              :placeholder="t('place.fields.typePlaceholder')" fluid />
+          </div>
+          <div class="form-group">
+            <label for="place_lat" :title="t('place.coordHint')">{{ t('place.fields.latitude') }}</label>
+            <InputText id="place_lat" v-model.trim="form.latitude" inputmode="decimal" placeholder="48.7283"
+              :title="t('place.coordHint')" :invalid="!!errors.latitude" fluid @paste="onCoordPaste" />
+            <small v-if="errors.latitude" class="error-msg">{{ errorText('latitude') }}</small>
+          </div>
+          <div class="form-group">
+            <label for="place_lon" :title="t('place.coordHint')">{{ t('place.fields.longitude') }}</label>
+            <InputText id="place_lon" v-model.trim="form.longitude" inputmode="decimal" placeholder="13.6011"
+              :title="t('place.coordHint')" :invalid="!!errors.longitude" fluid @paste="onCoordPaste" />
+            <small v-if="errors.longitude" class="error-msg">{{ errorText('longitude') }}</small>
+          </div>
+
+          <div class="form-group span-half">
+            <label for="place_parent" :title="t('place.parentHint')">{{ t('place.fields.parent') }}</label>
+            <PlacePicker v-model:place-id="form.parent_id" v-model:place-name="form.parent_name" input-id="place_parent"
+              :allow-new="false" :exclude-ids="[place.id]" :placeholder="t('place.fields.parentNone')" />
+          </div>
+          <div class="form-group span-half">
+            <label for="place_gov">{{ t('place.fields.gov') }}</label>
+            <div class="repo-select-row">
+              <InputText id="place_gov" v-model.trim="form.gov_id" :invalid="!!errors.gov_id" :title="t('place.linkHint')"
+                :placeholder="t('place.fields.govPlaceholder')" fluid @blur="normalizeLinks" />
+              <a v-if="govUrl" :href="govUrl" target="_blank" rel="noopener" class="repo-link"
+                :title="t('place.openGov')"><i class="pi pi-external-link" /></a>
+            </div>
+            <small v-if="errors.gov_id" class="error-msg">{{ errorText('gov_id') }}</small>
+          </div>
 
         <div class="form-group span-all">
           <label for="place_wd">{{ t('place.fields.wikidata') }}</label>
@@ -558,10 +630,131 @@ const { status, flush, discard } = useRecordAutosave({
           </div>
           <small v-if="errors.wikidata_id" class="error-msg">{{ errorText('wikidata_id') }}</small>
         </div>
-      </div>
-      <WikidataSearchDialog v-model:visible="showWdSearch" :query="place.name" :context="wdContext" @select="applyWikidata" />
 
-      <fieldset class="place-compact">
+          <!-- seltene Felder (GEDCOM-L): nur gefüllt oder aufgeklappt -->
+          <template v-if="showMore">
+            <div class="form-group">
+              <label for="place_name_lang">{{ t('place.fields.nameLanguage') }}</label>
+              <InputText id="place_name_lang" v-model.trim="form.name_language" maxlength="40" :placeholder="t('place.fields.nameLanguagePlaceholder')" fluid />
+            </div>
+            <div class="form-group">
+              <label for="place_name_date">{{ t('place.fields.nameDate') }}</label>
+              <InputText id="place_name_date" v-model.trim="form.name_date" maxlength="100" :placeholder="t('place.fields.periodPlaceholder')" fluid />
+            </div>
+            <div class="form-group">
+              <label for="place_type_date">{{ t('place.fields.typeDate') }}</label>
+              <InputText id="place_type_date" v-model.trim="form.type_date" maxlength="100" :placeholder="t('place.fields.periodPlaceholder')" fluid />
+            </div>
+            <div class="form-group">
+              <label for="place_religion">{{ t('place.fields.religion') }}</label>
+              <InputText id="place_religion" v-model.trim="form.religion" maxlength="120" :placeholder="t('place.fields.religionPlaceholder')" fluid />
+            </div>
+          </template>
+        </div>
+        <Button v-if="canEdit && !showMore" type="button" :label="t('place.moreFields')" icon="pi pi-angle-down" size="small" text
+          class="place-more-btn" @click="moreOpen = true" />
+      </form>
+      <div v-if="showMap" class="place-top-mapbox">
+        <PlaceAreaMap :place-id="place.id" :name="form.name || place.name" :points="place.map" :lat="form.latitude" :lon="form.longitude"
+          :near="place.map_near" :editable="canEdit" @select="id => emit('select', id)" @coords="setCoords" @next="emit('next-missing')" />
+      </div>
+    </div>
+    <WikidataSearchDialog v-model:visible="showWdSearch" :query="place.name" :context="wdContext" @select="applyWikidata" />
+
+    <fieldset class="place-section">
+      <legend>{{ t('place.events', { n: fmt(place.event_total) }) }}</legend>
+      <p v-if="!place.event_total" class="field-hint">{{ t('place.noEvents') }}</p>
+      <template v-else>
+        <div class="place-ev-tools">
+          <Select v-model="evType" :options="evTypeOptions" option-label="label" option-value="value" size="small"
+            :aria-label="t('place.ev.type')" :placeholder="evTypeOptions[0].label" class="place-ev-type-select" />
+          <InputText v-if="place.event_total > EV_HEADS" v-model="evQuery" type="search" size="small" class="place-ev-query"
+            :placeholder="t('place.ev.search')" :aria-label="t('place.ev.search')" />
+          <i v-if="evLoading" class="pi pi-spin pi-spinner muted" />
+          <Button v-if="canEdit" type="button" :label="t('place.ev.asSearch')" icon="pi pi-filter" size="small" text
+            class="place-ev-search" v-tooltip.top="t('place.ev.asSearchHint')" @click="asAdvancedSearch" />
+        </div>
+        <p v-if="!evLoading && !evList.length" class="field-hint">{{ t('place.ev.noMatch') }}</p>
+        <ul class="repo-sources place-ev-list">
+          <template v-for="r in evRows" :key="r.key">
+            <li v-if="r.head" class="place-ev-head">{{ r.label }}</li>
+            <li v-else>
+              <RecordLink :type="r.e.kind === 'family' ? 'family' : 'person'" :id="r.e.owner_id" class="repo-source place-ev-link"
+                @click="emit(r.e.kind === 'family' ? 'open-family' : 'open-person', r.e.owner_id)">
+                <i :class="['pi', r.e.kind === 'family' ? 'pi-users' : 'pi-user']" />
+                <span class="repo-source-caln place-ev-date">{{ displayDate(r.e.event_date) }}</span>
+                <span class="place-ev-type">{{ eventLabel(r.e) }}</span>
+                <span class="repo-source-title">{{ ownersLabel(r.e) }}<span v-if="subPlace(r.e)" class="place-ev-sub"> · {{ subPlace(r.e) }}</span></span>
+              </RecordLink>
+            </li>
+          </template>
+        </ul>
+        <Button v-if="evList.length < evTotal" type="button" text size="small" :loading="evLoading"
+          :label="t('place.ev.more', { n: fmt(Math.min(300, evTotal - evList.length)), rest: fmt(evTotal - evList.length) })"
+          @click="loadEvents(true)" />
+      </template>
+      <p v-if="place.other_total" class="field-hint">{{ t('place.otherTrees', { n: fmt(place.other_total) }) }}</p>
+    </fieldset>
+
+    <fieldset class="place-section">
+      <legend>{{ t('place.children', { n: place.children.length }) }}</legend>
+      <div v-if="canEdit || place.children.length > CHILD_TOOLS" class="place-add-row">
+        <template v-if="place.children.length > CHILD_TOOLS">
+          <InputText v-model="childQuery" type="search" size="small" :placeholder="t('place.childSearch')" :aria-label="t('place.childSearch')" />
+          <Select v-model="childSort" :options="childSortOptions" option-label="label" option-value="value" size="small"
+            :aria-label="t('place.childSort.label')" />
+        </template>
+        <template v-if="canEdit">
+          <InputText v-model="newChild" size="small" :placeholder="t('place.newChildPlaceholder', { name: place.name })"
+            :aria-label="t('place.newChild')" @keydown.enter.prevent="addChild" />
+          <Button type="button" :label="t('place.newChild')" icon="pi pi-plus" size="small" outlined
+            :disabled="!newChild.trim()" @click="addChild" />
+        </template>
+      </div>
+      <div v-if="childList.length" class="place-children">
+        <RecordLink v-for="c in childList" :key="c.id" type="place" :id="c.id" :class="['place-chip', { 'place-chip-unused': !c.total }]"
+          @click="emit('select', c.id)">
+          {{ c.name }}
+          <span v-if="c.total" class="place-chip-count" :title="t('place.eventCount', { n: fmt(c.total) })">{{ fmt(c.total) }}</span>
+          <i v-if="!c.has_coords && !c.has_children" class="pi pi-map-marker place-chip-nocoords" :title="t('place.childNoCoords')" />
+        </RecordLink>
+      </div>
+      <p v-else-if="place.children.length" class="field-hint">{{ t('place.childNoMatch') }}</p>
+    </fieldset>
+
+    <!-- Orte, die (zeitweise) zu diesem gehören (ihre Zugehörigkeiten) -->
+    <fieldset v-if="place.jurisdiction_members?.length" class="place-section">
+      <legend>{{ t('place.juris.members', { n: place.jurisdiction_members.length }) }}</legend>
+      <div class="place-children">
+        <RecordLink v-for="m in place.jurisdiction_members" :key="m.id" type="place" :id="m.id" class="place-chip" @click="emit('select', m.id)">
+          {{ m.full_name }}
+        </RecordLink>
+      </div>
+    </fieldset>
+
+    <!-- Ist dieser Ort Pfarrei: eingepfarrte Orte und Quellen (Kirchenbücher) dieses Stammbaums -->
+    <fieldset v-if="isParish" class="place-section">
+      <legend>{{ t('place.parish.members', { n: place.parish_members.length }) }}</legend>
+      <div v-if="place.parish_members.length" class="place-children">
+        <RecordLink v-for="m in place.parish_members" :key="m.id" type="place" :id="m.place_id" class="place-chip"
+          @click="emit('select', m.place_id)">
+          {{ m.place_name }}<span v-if="yearsLabel(m)" class="place-chip-years"> {{ yearsLabel(m) }}</span>
+        </RecordLink>
+      </div>
+      <p v-else class="field-hint">{{ t('place.parish.none') }}</p>
+      <template v-if="place.parish_sources.length">
+        <h4 class="place-subhead">{{ t('place.parish.sources', { n: place.parish_sources.length }) }}</h4>
+        <div class="place-children">
+          <a v-for="s in place.parish_sources" :key="s.id" :href="recordHref('source', s.id)" target="_blank" rel="noopener" class="place-chip">
+            <i class="pi pi-book" /> {{ s.abbreviation || s.title }}
+          </a>
+        </div>
+      </template>
+    </fieldset>
+
+    <!-- Detailpflege: Abschnitte mit Inhalt; leere über die Leiste „Ergänzen“ -->
+    <form :class="['place-details', { 'read-only': !canEdit }]" novalidate @submit.prevent="flush">
+      <fieldset v-if="shown('parish')" class="place-compact">
         <legend>
           {{ t('place.parish.title') }}
           <Button v-if="canEdit" type="button" :label="t('place.parish.add')" icon="pi pi-plus" size="small" text class="legend-btn" @click="addParish" />
@@ -598,7 +791,7 @@ const { status, flush, discard } = useRecordAutosave({
         <small v-if="canEdit" class="field-hint">{{ t(isParish ? 'place.parish.upperHint' : 'place.parish.hint') }}</small>
       </fieldset>
 
-      <fieldset ref="juriesEl" class="place-compact">
+      <fieldset v-if="shown('juris')" ref="juriesEl" class="place-compact">
         <legend>
           {{ t('place.juris.title') }}
           <Button v-if="canEdit" type="button" :label="t('place.juris.add')" icon="pi pi-plus" size="small" text class="legend-btn" @click="addJuris" />
@@ -616,11 +809,10 @@ const { status, flush, discard } = useRecordAutosave({
             @click="removeJuris(i)"><i class="pi pi-trash" /></button>
           <PlaceCitationList v-if="jurOpen[i]" v-model="j.citations" :id-prefix="`pj${i}_`" />
         </div>
-        <p v-if="!form.jurisdictions.length" class="field-hint">{{ t('place.juris.none') }}</p>
         <small v-if="canEdit" class="field-hint">{{ t('place.juris.hint') }}</small>
       </fieldset>
 
-      <fieldset ref="namesEl" class="place-compact">
+      <fieldset v-if="shown('names')" ref="namesEl" class="place-compact">
         <legend>
           {{ t('place.sections.names') }}
           <Button v-if="canEdit" type="button" :label="t('place.names.add')" icon="pi pi-plus" size="small" text class="legend-btn" @click="addName" />
@@ -628,7 +820,7 @@ const { status, flush, discard } = useRecordAutosave({
         <div v-for="(n, i) in form.names" :key="i" class="place-name-row">
           <InputText v-model="n.name" size="small" :placeholder="t('place.names.name')" :aria-label="t('place.names.name')" />
           <Select v-model="n.variant" :options="variantOptions" option-label="label" option-value="value" size="small"
-            :aria-label="t('place.names.variant')" v-tooltip.top="t('place.names.variantHint')" />
+            :aria-label="t('place.names.variant')" :placeholder="t('place.names.variants.NAME')" v-tooltip.top="t('place.names.variantHint')" />
           <InputText v-if="isScript(n)" v-model="n.method" size="small" :placeholder="t('place.names.method')" :aria-label="t('place.names.method')" />
           <InputText v-else v-model="n.language" size="small" :placeholder="t('place.names.language')" :aria-label="t('place.names.language')" />
           <InputText v-model="n.date_period" size="small" :placeholder="t('place.names.period')" :aria-label="t('place.names.period')" />
@@ -643,7 +835,7 @@ const { status, flush, discard } = useRecordAutosave({
         </div>
       </fieldset>
 
-      <fieldset ref="factsEl" class="place-compact">
+      <fieldset v-if="shown('facts')" ref="factsEl" class="place-compact">
         <legend>
           {{ t('place.facts.title') }}
           <Button v-if="canEdit" type="button" :label="t('place.facts.add')" icon="pi pi-plus" size="small" text class="legend-btn" @click="addFact" />
@@ -669,111 +861,23 @@ const { status, flush, discard } = useRecordAutosave({
             :placeholder="t('place.facts.notes')" :aria-label="t('place.facts.notes')" />
           <PlaceCitationList v-if="factOpen[i]" v-model="x.citations" :id-prefix="`pf${i}_`" />
         </div>
-        <p v-if="!form.facts.length" class="field-hint">{{ t('place.facts.none') }}</p>
       </fieldset>
 
-      <fieldset class="place-compact">
-        <legend>
-          {{ t('place.cits.title') }}
-          <button type="button" :class="['place-name-cits', { active: form.citations.length }]" :aria-expanded="citsOpen"
-            @click="citsOpen = !citsOpen">
-            <i class="pi pi-book" /> {{ form.citations.length || '' }}
-          </button>
-        </legend>
-        <PlaceCitationList v-if="citsOpen" v-model="form.citations" id-prefix="pc" :parts="['PLACE', 'NAME', 'TYPE']" :none="t('place.cits.none')" />
+      <fieldset v-if="shown('cits')" class="place-compact">
+        <legend>{{ t('place.cits.title') }}</legend>
+        <PlaceCitationList v-model="form.citations" id-prefix="pc" :parts="['PLACE', 'NAME', 'TYPE']" :none="t('place.cits.none')" />
       </fieldset>
 
-      <fieldset class="place-compact">
+      <fieldset v-if="shown('notes')" class="place-compact">
         <legend>{{ t('person.sections.notes') }}</legend>
-        <Textarea v-model="form.notes" rows="1" auto-resize :aria-label="t('person.notes.label')" fluid />
+        <Textarea ref="notesEl" v-model="form.notes" rows="1" auto-resize :aria-label="t('person.notes.label')" fluid />
       </fieldset>
 
+      <div v-if="canEdit && addable.length" class="place-addbar">
+        <span class="muted">{{ t('place.addSection') }}</span>
+        <Button v-for="k in addable" :key="k" type="button" :label="addLabel(k)" icon="pi pi-plus" size="small" text @click="openSection(k)" />
+      </div>
     </form>
-
-    <!-- Karte: Ort und Unterorte; beim Bearbeiten setzt ein Klick bzw. Verschieben die Koordinaten -->
-    <fieldset v-if="place.map?.length || form.latitude || (canEdit && place.map_near)" class="place-section">
-      <legend>{{ t(place.map?.some(p => p[0] !== place.id) ? 'place.area.title' : 'place.area.location') }}</legend>
-      <PlaceAreaMap :place-id="place.id" :name="form.name || place.name" :points="place.map" :lat="form.latitude" :lon="form.longitude"
-        :near="place.map_near" :editable="canEdit" @select="id => emit('select', id)" @coords="setCoords" @next="emit('next-missing')" />
-    </fieldset>
-
-    <!-- Ab hier: Aktionen und Übersichten, die eigene Schaltflächen haben -->
-    <fieldset class="place-section">
-      <legend>{{ t('place.children', { n: place.children.length }) }}</legend>
-      <div v-if="canEdit" class="place-add-row">
-        <InputText v-model="newChild" size="small" :placeholder="t('place.newChildPlaceholder', { name: place.name })"
-          :aria-label="t('place.newChild')" @keydown.enter.prevent="addChild" />
-        <Button type="button" :label="t('place.newChild')" icon="pi pi-plus" size="small" outlined
-          :disabled="!newChild.trim()" @click="addChild" />
-      </div>
-      <div v-if="place.children.length" class="place-children">
-        <RecordLink v-for="c in place.children" :key="c.id" type="place" :id="c.id" :class="['place-chip', { 'place-chip-unused': !c.total }]"
-          @click="emit('select', c.id)">
-          {{ c.name }}
-          <span v-if="c.total" class="place-chip-count" :title="t('place.eventCount', { n: fmt(c.total) })">{{ fmt(c.total) }}</span>
-          <i v-if="!c.has_coords && !c.has_children" class="pi pi-map-marker place-chip-nocoords" :title="t('place.childNoCoords')" />
-        </RecordLink>
-      </div>
-    </fieldset>
-
-    <!-- Orte, die (zeitweise) zu diesem gehören (ihre Zugehörigkeiten) -->
-    <fieldset v-if="place.jurisdiction_members?.length" class="place-section">
-      <legend>{{ t('place.juris.members', { n: place.jurisdiction_members.length }) }}</legend>
-      <div class="place-children">
-        <RecordLink v-for="m in place.jurisdiction_members" :key="m.id" type="place" :id="m.id" class="place-chip" @click="emit('select', m.id)">
-          {{ m.full_name }}
-        </RecordLink>
-      </div>
-    </fieldset>
-
-    <!-- Ist dieser Ort Pfarrei: eingepfarrte Orte und Quellen (Kirchenbücher) dieses Stammbaums -->
-    <fieldset v-if="isParish" class="place-section">
-      <legend>{{ t('place.parish.members', { n: place.parish_members.length }) }}</legend>
-      <div v-if="place.parish_members.length" class="place-children">
-        <RecordLink v-for="m in place.parish_members" :key="m.id" type="place" :id="m.place_id" class="place-chip"
-          @click="emit('select', m.place_id)">
-          {{ m.place_name }}<span v-if="yearsLabel(m)" class="place-chip-years"> {{ yearsLabel(m) }}</span>
-        </RecordLink>
-      </div>
-      <p v-else class="field-hint">{{ t('place.parish.none') }}</p>
-      <template v-if="place.parish_sources.length">
-        <h4 class="place-subhead">{{ t('place.parish.sources', { n: place.parish_sources.length }) }}</h4>
-        <div class="place-children">
-          <a v-for="s in place.parish_sources" :key="s.id" :href="recordHref('source', s.id)" target="_blank" rel="noopener" class="place-chip">
-            <i class="pi pi-book" /> {{ s.abbreviation || s.title }}
-          </a>
-        </div>
-      </template>
-    </fieldset>
-
-    <fieldset class="place-section">
-      <legend>{{ t('place.events', { n: fmt(place.event_total) }) }}</legend>
-      <p v-if="!place.event_total" class="field-hint">{{ t('place.noEvents') }}</p>
-      <template v-else>
-        <div class="place-ev-tools">
-          <Select v-model="evType" :options="evTypeOptions" option-label="label" option-value="value" size="small"
-            :aria-label="t('place.ev.type')" class="place-ev-type-select" />
-          <i v-if="evLoading" class="pi pi-spin pi-spinner muted" />
-          <Button v-if="canEdit" type="button" :label="t('place.ev.asSearch')" icon="pi pi-filter" size="small" text
-            class="place-ev-search" v-tooltip.top="t('place.ev.asSearchHint')" @click="asAdvancedSearch" />
-        </div>
-        <ul class="repo-sources place-ev-list">
-          <li v-for="e in evList" :key="e.kind + e.id">
-            <RecordLink :type="e.kind === 'family' ? 'family' : 'person'" :id="e.owner_id" class="repo-source place-ev-link"
-              @click="emit(e.kind === 'family' ? 'open-family' : 'open-person', e.owner_id)">
-              <i :class="['pi', e.kind === 'family' ? 'pi-users' : 'pi-user']" />
-              <span class="repo-source-caln place-ev-date">{{ displayDate(e.event_date) }}</span>
-              <span class="place-ev-type">{{ eventLabel(e) }}</span>
-              <span class="repo-source-title">{{ ownersLabel(e) }}<span v-if="subPlace(e)" class="place-ev-sub"> · {{ subPlace(e) }}</span></span>
-            </RecordLink>
-          </li>
-        </ul>
-        <Button v-if="evList.length < evTotal" type="button" text size="small" :loading="evLoading"
-          :label="t('place.ev.more', { n: fmt(Math.min(300, evTotal - evList.length)), rest: fmt(evTotal - evList.length) })"
-          @click="loadEvents(true)" />
-      </template>
-      <p v-if="place.other_total" class="field-hint">{{ t('place.otherTrees', { n: fmt(place.other_total) }) }}</p>
-    </fieldset>
 
     <fieldset v-if="canEdit" class="place-section">
       <legend>{{ t('place.mergeTitle') }}</legend>
@@ -782,6 +886,11 @@ const { status, flush, discard } = useRecordAutosave({
           :exclude-ids="[place.id]" :placeholder="t('place.mergePlaceholder')" />
         <Button type="button" :label="t('place.merge')" icon="pi pi-arrow-right-arrow-left" size="small" outlined
           :disabled="!mergeId" @click="merge" />
+      </div>
+      <div v-if="place.same_name?.length" class="place-same-name">
+        <span class="field-hint">{{ t('place.sameName') }}</span>
+        <button v-for="d in place.same_name" :key="d.id" type="button" :class="['place-chip', { active: mergeId === d.id }]"
+          @click="mergeId = d.id; mergeName = d.full_name">{{ d.full_name }}</button>
       </div>
       <small class="field-hint">{{ t('place.mergeHint') }}</small>
     </fieldset>

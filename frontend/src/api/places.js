@@ -4,8 +4,8 @@ import { citationDetails, hasCitationDetails } from '../personModel.js'
 export const fetchPlaces  = ()               => request('GET',    '/places')
 export const fetchPlace   = (id)             => request('GET',    `/places/${id}`)
 /** Ereignisse an Ort und Unterorten nach Datum: { events, total, types } – type: nur diese Art, offset: weitere Seite */
-export const fetchPlaceEvents = (id, { type = '', offset = 0 } = {}) =>
-  request('GET', `/places/${id}/events?type=${encodeURIComponent(type)}&offset=${offset}`)
+export const fetchPlaceEvents = (id, { type = '', q = '', offset = 0 } = {}) =>
+  request('GET', `/places/${id}/events?type=${encodeURIComponent(type)}&q=${encodeURIComponent(q)}&offset=${offset}`)
 export const createPlace  = (data)           => request('POST',   '/places', data)
 export const updatePlace  = (id, data)       => request('PUT',    `/places/${id}`, data)
 export const mergePlace   = (id, targetId)   => request('POST',   `/places/${id}/merge`, { target_id: targetId })

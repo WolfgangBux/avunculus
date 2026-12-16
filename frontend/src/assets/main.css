@@ -1854,6 +1854,26 @@ a.place-chip { text-decoration: none; }
 .place-compact legend { display: flex; align-items: center; gap: .3rem; }
 .place-compact .legend-btn { padding-block: 0; font-size: .75rem; text-transform: none; letter-spacing: 0; }
 .place-form .place-section:first-of-type { border-top: none; }
+.place-children { max-height: 16rem; }
+/* Kopf: Felder und Karte nebeneinander (schmal: untereinander) */
+@media (min-width: 1301px) {
+  .place-top-map { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+  .place-top-map .place-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .place-top-map .place-grid .span-half { grid-column: 1 / -1; }
+}
+.place-top-mapbox { min-width: 0; margin-bottom: .5rem; }
+.place-more-btn { margin: -.2rem 0 .3rem; }
+.place-ev-tools { flex-wrap: wrap; }
+.place-ev-query { width: 14rem; max-width: 100%; }
+.place-ev-head { position: sticky; top: 0; z-index: 1; padding: .45rem .2rem .1rem; background: var(--color-surface);
+                 font-size: .72rem; font-weight: 600; color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.place-addbar { display: flex; align-items: center; flex-wrap: wrap; gap: .1rem .2rem; padding: .4rem 0 .2rem; font-size: .85rem; }
+.place-addbar .p-button { padding-inline: .45rem; }
+.place-same-name { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-bottom: .4rem; }
+.place-chip.active { border-color: var(--color-primary); background: var(--color-primary-soft); }
+.place-delete-blocked { display: inline-flex; cursor: help; }
+.place-node-unused .place-node-name { opacity: .55; }
+.place-add-row > .p-inputtext { flex: 1; min-width: 8rem; }
 
 /* ════════════════════════════════════════════════════════
    Medien (Mediathek, Vorschaubilder, Medienleiste)
