@@ -36,7 +36,7 @@ class PersonController extends TreeScopedController
         unset($person['sort_surname'], $person['sort_given'], $person['sort_nosurname']);   // nur für die Sortierung der Liste
         $person['names']    = $this->namesWithDetails($this->fetchNames($id));
         $person['events']   = $this->fetchEvents($id);
-        $person['citations'] = $this->fetchCitations($id);
+        $person['citations'] = $this->citations()->read('person_citations', 'person_id', [$id])[$id] ?? [];
         $person['associations']  = $this->fetchAssociations($id);
         $person['associated_in'] = $this->fetchAssociatedIn($id);
         $person['media']    = $this->media()->fetch('person', [$id])[$id] ?? [];
@@ -61,7 +61,7 @@ class PersonController extends TreeScopedController
             $id = (int) $this->db->lastInsertId();
             $this->saveNames($id, $data['names'] ?? []);
             $this->saveEvents($id, $data['events'] ?? []);
-            if (array_key_exists('citations', $data)) $this->saveCitations($id, (array) $data['citations']);
+            if (array_key_exists('citations', $data)) $this->citations()->write('person_citations', ['person_id' => $id], (array) $data['citations']);
             if (array_key_exists('media', $data))     $this->media()->save('person', $id, (array) $data['media']);
             if (array_key_exists('associations', $data)) $this->saveAssociations($id, (array) $data['associations']);
             $this->db->commit();
@@ -86,7 +86,7 @@ class PersonController extends TreeScopedController
             $stmt->execute([...$this->personParams($data), 'id' => $id]);
             $this->saveNames($id, $data['names'] ?? []);
             $this->saveEvents($id, $data['events'] ?? []);
-            if (array_key_exists('citations', $data)) $this->saveCitations($id, (array) $data['citations']);
+            if (array_key_exists('citations', $data)) $this->citations()->write('person_citations', ['person_id' => $id], (array) $data['citations']);
             if (array_key_exists('media', $data))     $this->media()->save('person', $id, (array) $data['media']);
             if (array_key_exists('associations', $data)) $this->saveAssociations($id, (array) $data['associations']);
             $this->db->commit();
@@ -318,7 +318,7 @@ class PersonController extends TreeScopedController
     private function namesWithDetails(array $names): array
     {
         $ids  = array_map(fn($n) => (int) $n['id'], $names);
-        $cits = $this->readCitations('person_name_citations', 'name_id', $ids);
+        $cits = $this->citations()->read('person_name_citations', 'name_id', $ids);
         $vars = [];
         if ($ids) {
             $stmt = $this->db->query('SELECT * FROM person_name_variants WHERE name_id IN (' . implode(',', $ids) . ') ORDER BY sort_order, id');
@@ -334,8 +334,7 @@ class PersonController extends TreeScopedController
     private function saveNames(int $personId, array $names): void
     {
         $sync  = new RowSync($this->db, 'person_names', 'person_id', $personId);
-        $valid = $this->idsInTree('sources', array_merge([], ...array_map(
-            fn($n) => is_array($n) ? array_column((array) ($n['citations'] ?? []), 'source_id') : [], $names)));
+        $valid = $this->citations()->validSources(...array_map(fn($n) => is_array($n) ? (array) ($n['citations'] ?? []) : [], array_values($names)));
         foreach (array_values($names) as $i => $name) {
             if (!is_array($name)) continue;
             $type   = in_array($name['name_type'] ?? '', GedcomTags::NAME_TYPES, true) ? $name['name_type'] : 'BIRTH';
@@ -349,7 +348,7 @@ class PersonController extends TreeScopedController
                 'sort_order' => min($i, 255),
             ]);
             if (array_key_exists('citations', $name)) {
-                $this->writeCitations('person_name_citations', 'name_id', $nameId, (array) $name['citations'], $valid);
+                $this->citations()->write('person_name_citations', ['name_id' => $nameId], (array) $name['citations'], [], $valid);
             }
             if (array_key_exists('variants', $name)) {
                 $vsync = new RowSync($this->db, 'person_name_variants', 'name_id', $nameId);
@@ -478,103 +477,17 @@ class PersonController extends TreeScopedController
         }, $stmt->fetchAll());
     }
 
-    /** Verlässlichkeit einer Quellenangabe (GEDCOM QUAY 0–3), sonst null */
-    public static function quality(mixed $v): ?int
-    {
-        return is_numeric($v) && (int) $v >= 0 && (int) $v <= 3 ? (int) $v : null;
-    }
-
-    /** Quellenangaben je Besitzer (z. B. Name) mit Titel der Quelle und Medien; $table/$ownerCol fest im Code */
-    private function readCitations(string $table, string $ownerCol, array $ownerIds): array
-    {
-        $ownerIds = array_values(array_filter(array_map('intval', $ownerIds)));
-        if (!$ownerIds) return [];
-        $stmt = $this->db->prepare("
-            SELECT c.*, c.$ownerCol AS owner_id, s.title AS source_title, s.abbreviation AS source_abbreviation
-            FROM $table c LEFT JOIN sources s ON s.id = c.source_id
-            WHERE c.$ownerCol IN (" . implode(',', array_fill(0, count($ownerIds), '?')) . ")
-            ORDER BY c.$ownerCol, c.sort_order, c.id
-        ");
-        $stmt->execute($ownerIds);
-        $rows  = $stmt->fetchAll();
-        $media = $this->media()->fetch(MediaLinks::CITATION_KINDS[$table], array_column($rows, 'id'));
-        $out   = [];
-        foreach ($rows as $c) {
-            $out[(int) $c['owner_id']][] = [
-                'id'        => (int) $c['id'],
-                'source_id' => $c['source_id'] !== null ? (int) $c['source_id'] : null,
-                'page'      => $c['page'], 'transcription' => $c['transcription'], 'url' => $c['url'],
-                ...GedcomTags::citationDetailsOf($c),
-                'quality'   => $c['quality'] !== null ? (int) $c['quality'] : null,
-                'source_title' => $c['source_title'], 'source_abbreviation' => $c['source_abbreviation'],
-                'media'     => $media[(int) $c['id']] ?? [],
-            ];
-        }
-        return $out;
-    }
-
-    /** Quellenangaben eines Besitzers abgleichen (siehe RowSync); $valid: Quellen dieses Baums (idsInTree) */
-    private function writeCitations(string $table, string $ownerCol, int $ownerId, array $citations, array $valid): void
-    {
-        $sync  = new RowSync($this->db, $table, $ownerCol, $ownerId);
-        $links = $this->media();
-        $order = 0;
-        foreach ($citations as $c) {
-            if (!is_array($c)) continue;
-            $str      = fn(string $k, int $max) => is_scalar($c[$k] ?? null) && ($v = trim((string) $c[$k])) !== '' ? mb_substr($v, 0, $max) : null;
-            $sourceId = isset($valid[(int) ($c['source_id'] ?? 0)]) ? (int) $c['source_id'] : null;
-            $row      = ['source_id' => $sourceId, 'page' => $str('page', 250), 'transcription' => $str('transcription', 65000),
-                         'url' => $str('url', 500), ...GedcomTags::citationDetails($c)];
-            if (!array_filter($row) && empty($c['media'])) continue;
-            $cid = $sync->save($c['id'] ?? null, [...$row, 'quality' => self::quality($c['quality'] ?? null), 'sort_order' => min($order++, 255)]);
-            $links->saveForCitation($table, $cid, $c);
-        }
-        $sync->deleteRest();
-    }
-
-    /** Quellenangaben direkt an der Person (INDI.SOUR), mit Titel der Quelle */
-    private function fetchCitations(int $personId): array
-    {
-        $stmt = $this->db->prepare('
-            SELECT c.id, c.source_id, c.page, c.transcription, c.url, c.quality,
-                   c.entry_date, c.cited_event, c.cited_role, c.notes,
-                   s.title AS source_title, s.abbreviation AS source_abbreviation
-            FROM person_citations c LEFT JOIN sources s ON s.id = c.source_id
-            WHERE c.person_id = ?
-            ORDER BY c.sort_order, c.id
-        ');
-        $stmt->execute([$personId]);
-        return $this->media()->attachToCitations('person_citations', array_map(fn($c) => [
-            ...$c,
-            'id'        => (int) $c['id'],
-            'source_id' => $c['source_id'] !== null ? (int) $c['source_id'] : null,
-            'quality'   => $c['quality'] !== null ? (int) $c['quality'] : null,
-        ], $stmt->fetchAll()));
-    }
-
-    /** Quellenangaben der Person ersetzen; nur Quellen aus diesem Baum, leere werden übergangen */
-    private function saveCitations(int $personId, array $citations): void
-    {
-        $valid = $this->idsInTree('sources', array_column(array_filter($citations, 'is_array'), 'source_id'));
-        $this->writeCitations('person_citations', 'person_id', $personId, $citations, $valid);
-    }
-
     private function fetchEvents(int $personId): array
     {
         $stmt = $this->db->prepare('
             SELECT e.id AS eid, e.event_type, e.event_date, e.place_id, pl.full_name AS event_place, e.sort_order AS esort,
                    e.event_value, e.event_descriptor, e.age, e.cause, e.agency, e.religion, e.event_time, e.notes AS event_notes,
                    e.address, e.postal_code, e.city, e.state, e.country, e.phone, e.email, e.fax, e.website, e.restriction,
-                   e.temple, e.ordinance_status, e.status_date, e.famc_id, e.adopted_by,
-                   c.id AS cid, c.source_id, c.page, c.transcription, c.url, c.quality, c.sort_order AS csort,
-                   c.entry_date AS c_entry_date, c.cited_event AS c_cited_event, c.cited_role AS c_cited_role, c.notes AS c_notes,
-                   s.title AS source_title, s.abbreviation AS source_abbreviation
+                   e.temple, e.ordinance_status, e.status_date, e.famc_id, e.adopted_by
             FROM person_events e
             LEFT JOIN places pl ON pl.id = e.place_id
-            LEFT JOIN event_citations c ON c.event_id = e.id
-            LEFT JOIN sources s ON s.id = c.source_id
             WHERE e.person_id = ?' . Privacy::eventSql() . '
-            ORDER BY e.sort_order ASC, e.id ASC, c.sort_order ASC, c.id ASC
+            ORDER BY e.sort_order ASC, e.id ASC
         ');
         $stmt->execute([$personId]);
 
@@ -609,20 +522,9 @@ class PersonController extends TreeScopedController
                     'media'        => [],
                 ];
             }
-            if ($row['cid'] !== null) {
-                $events[$index[$eid]]['citations'][] = [
-                    'id'                  => (int) $row['cid'],
-                    'source_id'           => $row['source_id'],
-                    'page'                => $row['page'],
-                    'transcription'       => $row['transcription'],
-                    'url'                 => $row['url'],
-                    ...GedcomTags::citationDetailsOf($row, 'c_'),
-                    'quality'             => $row['quality'] !== null ? (int) $row['quality'] : null,
-                    'sort_order'          => (int) $row['csort'],
-                    'source_title'        => $row['source_title'],
-                    'source_abbreviation' => $row['source_abbreviation'],
-                ];
-            }
+        }
+        foreach ($this->citations()->read('event_citations', 'event_id', array_keys($index)) as $eid => $list) {
+            $events[$index[$eid]]['citations'] = $list;
         }
 
         // Associations fetched separately to avoid cross-product with citations
@@ -682,13 +584,6 @@ class PersonController extends TreeScopedController
             }
             unset($e);
         }
-        // Medien der Quellenangaben in einer Abfrage für alle Ereignisse
-        $citMedia = $this->media()->fetch('event_citation', array_merge([], ...array_map(fn($e) => array_column($e['citations'], 'id'), $events)));
-        foreach ($events as &$e) {
-            foreach ($e['citations'] as &$c) $c['media'] = $citMedia[$c['id']] ?? [];
-            unset($c);
-        }
-        unset($e);
         return GedcomDate::sortEvents($events);
     }
 
@@ -701,8 +596,8 @@ class PersonController extends TreeScopedController
     private function saveEvents(int $personId, array $events): void
     {
         // Nur Quellen und Personen aus dem eigenen Baum dürfen verknüpft werden
-        $validSources = $this->idsInTree('sources', array_merge([], ...array_map(
-            fn($e) => array_column($e['citations'] ?? [], 'source_id'), $events)));
+        $citations    = $this->citations();
+        $validSources = $citations->validSources(...array_map(fn($e) => is_array($e) ? (array) ($e['citations'] ?? []) : [], array_values($events)));
         $validPersons = $this->idsInTree('persons', array_merge([], ...array_map(
             fn($e) => array_column($e['associations'] ?? [], 'person_id'), $events)));
 
@@ -748,25 +643,7 @@ class PersonController extends TreeScopedController
 
             $mediaLinks->save('event', $eventId, (array) ($event['media'] ?? []));
 
-            $citations = new RowSync($this->db, 'event_citations', 'event_id', $eventId);
-            foreach (array_values($event['citations'] ?? []) as $j => $c) {
-                if (!is_array($c)) continue;
-                $cStr     = fn(string $k): ?string => ($v = trim($c[$k] ?? '')) !== '' ? $v : null;
-                $sourceId = !empty($c['source_id']) && isset($validSources[(int) $c['source_id']]) ? (int) $c['source_id'] : null;
-                $details  = GedcomTags::citationDetails($c);
-                if (!$sourceId && !$cStr('page') && !$cStr('transcription') && !$cStr('url') && !array_filter($details) && empty($c['media'])) continue;
-                $cid = $citations->save($c['id'] ?? null, [
-                    'source_id'     => $sourceId,
-                    'page'          => $cStr('page'),
-                    'transcription' => $cStr('transcription'),
-                    'url'           => $cStr('url'),
-                    ...$details,
-                    'quality'       => self::quality($c['quality'] ?? null),
-                    'sort_order'    => min($j, 255),
-                ]);
-                $mediaLinks->saveForCitation('event_citations', $cid, $c);
-            }
-            $citations->deleteRest();
+            $citations->write('event_citations', ['event_id' => $eventId], (array) ($event['citations'] ?? []), [], $validSources);
 
             $assos = new RowSync($this->db, 'event_associations', 'event_id', $eventId);
             foreach (array_values($event['associations'] ?? []) as $j => $a) {

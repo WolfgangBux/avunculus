@@ -62,4 +62,10 @@ abstract class TreeScopedController extends BaseController
     {
         return $id > 0 && isset($this->idsInTree($table, [$id])[$id]);
     }
+
+    /** Quellenangaben dieses Stammbaums lesen und speichern */
+    protected function citations(): Citations
+    {
+        return new Citations($this->db, $this->treeId);
+    }
 }

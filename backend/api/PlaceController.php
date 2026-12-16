@@ -116,23 +116,23 @@ class PlaceController extends TreeScopedController
         $stmt->execute([$id]);
         $place['names'] = array_map(fn($n) => [...$n, 'id' => (int) $n['id'], 'citations' => []], $stmt->fetchAll());
         // Quellenangaben zu den Namen – nur die dieses Stammbaums (Orte gelten für alle, Quellen gehören zu einem)
-        $cits = $this->citations('place_name_citations', 'place_name_id', array_column($place['names'], 'id'));
+        $cits = $this->citations()->read('place_name_citations', 'place_name_id', array_column($place['names'], 'id'));
         foreach ($place['names'] as &$n) $n['citations'] = $cits[$n['id']] ?? [];
         unset($n);
         // Quellenangaben zum Ort, seinem Namen und seiner Art; weitere Angaben und Zugehörigkeiten samt ihren
-        $place['citations'] = $this->citations('place_citations', 'place_id', [$id], "AND c.part IN ('PLACE', 'NAME', 'TYPE')")[$id] ?? [];
+        $place['citations'] = $this->citations()->read('place_citations', 'place_id', [$id], ['part' => self::OWN_PARTS])[$id] ?? [];
         $stmt = $this->db->prepare('SELECT id, fact, place_name_id, value, kind, date_period, notes FROM place_facts WHERE place_id = ? ORDER BY sort_order, id');
         $stmt->execute([$id]);
         $place['facts'] = array_map(fn($f) => [...$f, 'id' => (int) $f['id'],
             'place_name_id' => $f['place_name_id'] !== null ? (int) $f['place_name_id'] : null], $stmt->fetchAll());
-        $cits = $this->citations('place_citations', 'fact_id', array_column($place['facts'], 'id'));
+        $cits = $this->citations()->read('place_citations', 'fact_id', array_column($place['facts'], 'id'));
         foreach ($place['facts'] as &$f) $f['citations'] = $cits[$f['id']] ?? [];
         unset($f);
         $stmt = $this->db->prepare('SELECT j.id, j.parent_id, p.full_name AS parent_name, j.kind, j.date_period
                                     FROM place_jurisdictions j JOIN places p ON p.id = j.parent_id WHERE j.place_id = ? ORDER BY j.sort_order, j.id');
         $stmt->execute([$id]);
         $place['jurisdictions'] = array_map(fn($j) => [...$j, 'id' => (int) $j['id'], 'parent_id' => (int) $j['parent_id']], $stmt->fetchAll());
-        $cits = $this->citations('place_citations', 'jurisdiction_id', array_column($place['jurisdictions'], 'id'));
+        $cits = $this->citations()->read('place_citations', 'jurisdiction_id', array_column($place['jurisdictions'], 'id'));
         foreach ($place['jurisdictions'] as &$j) $j['citations'] = $cits[$j['id']] ?? [];
         unset($j);
         // Orte, die (zeitweise) zu diesem gehören
@@ -258,13 +258,13 @@ class PlaceController extends TreeScopedController
                                  'method'  => in_array($variant, ['ROMN', 'FONE'], true) && $method !== '' ? mb_substr($method, 0, 120) : null];
                     }
                     $nameId = $sync->save($n['id'] ?? null, $row);
-                    if (array_key_exists('citations', (array) $n)) $this->saveCitations('place_name_citations', ['place_name_id' => $nameId], (array) $n['citations']);
+                    if (array_key_exists('citations', (array) $n)) $this->citations()->write('place_name_citations', ['place_name_id' => $nameId], (array) $n['citations']);
                 }
                 $sync?->deleteRest();
                 // Quellenangaben zum Ort, seinem Namen und seiner Art (je Angabe ihr Teil)
                 if (array_key_exists('citations', $data)) {
-                    $this->saveCitations('place_citations', ['place_id' => $id, 'fact_id' => null, 'jurisdiction_id' => null],
-                                         (array) $data['citations'], ['PLACE', 'NAME', 'TYPE']);
+                    $this->citations()->write('place_citations', ['place_id' => $id, 'fact_id' => null, 'jurisdiction_id' => null],
+                                             (array) $data['citations'], self::OWN_PARTS);
                 }
                 if (array_key_exists('facts', $data)) $this->saveFacts($id, (array) $data['facts']);
                 if (array_key_exists('jurisdictions', $data)) $this->saveJurisdictions($id, (array) $data['jurisdictions']);
@@ -306,11 +306,10 @@ class PlaceController extends TreeScopedController
                          ->execute([$id, $name, $lang !== '' ? mb_substr($lang, 0, 40) : null, min((int) $stmt->fetchColumn(), 255)]);
                 $nameId = (int) $this->db->lastInsertId();
             }
-            $c = (array) ($data['citation'] ?? []);
-            $str      = fn(string $k, int $max) => ($v = trim((string) ($c[$k] ?? ''))) !== '' ? mb_substr($v, 0, $max) : null;
-            $sourceId = $this->inTree('sources', (int) ($c['source_id'] ?? 0)) ? (int) $c['source_id'] : null;
-            [$page, $url, $text] = [$str('page', 250), $str('url', 500), $str('transcription', 65000)];
-            if ($sourceId || $page || $url || $text) {
+            $c   = (array) ($data['citation'] ?? []);
+            $row = Citations::row($c, $this->citations()->validSources([$c]));
+            [$sourceId, $page, $url] = [$row['source_id'], $row['page'], $row['url']];
+            if ($sourceId || $page || $url || $row['transcription']) {
                 $stmt = $this->db->prepare('
                     SELECT COUNT(*) FROM place_name_citations
                     WHERE place_name_id = ? AND tree_id = ? AND (url <=> ? AND (? IS NOT NULL OR (source_id <=> ? AND page <=> ?)))
@@ -319,10 +318,10 @@ class PlaceController extends TreeScopedController
                 if (!(int) $stmt->fetchColumn()) {
                     $max = $this->db->prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 FROM place_name_citations WHERE place_name_id = ?');
                     $max->execute([$nameId]);
-                    $this->db->prepare('INSERT INTO place_name_citations (place_name_id, tree_id, source_id, page, transcription, url,
-                                        entry_date, cited_event, cited_role, notes, quality, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-                             ->execute([$nameId, $this->treeId, $sourceId, $page, $text, $url, ...array_values(GedcomTags::citationDetails($c)),
-                                        PersonController::quality($c['quality'] ?? null), min((int) $max->fetchColumn(), 255)]);
+                    $row += ['quality' => Citations::quality($c['quality'] ?? null), 'sort_order' => min((int) $max->fetchColumn(), 255)];
+                    $this->db->prepare('INSERT INTO place_name_citations SET place_name_id = ?, tree_id = ?, '
+                                       . implode(', ', array_map(fn($k) => "$k = ?", array_keys($row))))
+                             ->execute([$nameId, $this->treeId, ...array_values($row)]);
                 }
             }
             $this->db->commit();
@@ -617,8 +616,8 @@ class PlaceController extends TreeScopedController
             $row['sort_order']    = min($order++, 255);
             $factId = $sync->save($f['id'] ?? null, $row);
             if (array_key_exists('citations', $f)) {
-                $this->saveCitations('place_citations', ['place_id' => $id, 'part' => 'FACT', 'fact_id' => $factId, 'jurisdiction_id' => null],
-                                     (array) $f['citations']);
+                $this->citations()->write('place_citations', ['place_id' => $id, 'part' => 'FACT', 'fact_id' => $factId, 'jurisdiction_id' => null],
+                                         (array) $f['citations']);
             }
         }
         $sync->deleteRest();
@@ -647,8 +646,8 @@ class PlaceController extends TreeScopedController
                 'date_period' => $period !== '' ? mb_substr($period, 0, 100) : null, 'sort_order' => min($order++, 255),
             ]);
             if (array_key_exists('citations', $r)) {
-                $this->saveCitations('place_citations', ['place_id' => $id, 'part' => 'JURIS', 'fact_id' => null, 'jurisdiction_id' => $jid],
-                                     (array) $r['citations']);
+                $this->citations()->write('place_citations', ['place_id' => $id, 'part' => 'JURIS', 'fact_id' => null, 'jurisdiction_id' => $jid],
+                                         (array) $r['citations']);
             }
         }
         $sync->deleteRest();
@@ -657,84 +656,8 @@ class PlaceController extends TreeScopedController
     /** Arten weiterer Angaben (place_facts.fact) und von Zugehörigkeiten (place_jurisdictions.kind) */
     public const FACTS = ['TYPE', 'POST', 'DMGD', 'AIDN', 'ABBR', 'EVEN'];
     public const KINDS = ['POLI', 'RELI', 'GEOG', 'CULT'];
-
-    /**
-     * Quellenangaben dieses Stammbaums aus $table (place_name_citations, place_citations): Wert von $keyCol → Liste
-     * (mit Titel der Quelle). $extra: weitere Bedingung, fest im Code.
-     */
-    private function citations(string $table, string $keyCol, array $ids, string $extra = ''): array
-    {
-        $ids = array_values(array_filter(array_map('intval', $ids)));
-        if (!$ids) return [];
-        $in   = implode(',', array_fill(0, count($ids), '?'));
-        $part = $table === 'place_citations' ? 'c.part' : "'' AS part";
-        $stmt = $this->db->prepare("
-            SELECT c.id, c.$keyCol AS owner, $part, c.source_id, c.page, c.transcription, c.url, c.quality,
-                   c.entry_date, c.cited_event, c.cited_role, c.notes,
-                   s.title AS source_title, s.abbreviation AS source_abbreviation
-            FROM $table c LEFT JOIN sources s ON s.id = c.source_id
-            WHERE c.tree_id = ? AND c.$keyCol IN ($in) $extra
-            ORDER BY c.$keyCol, c.sort_order, c.id
-        ");
-        $stmt->execute([$this->treeId, ...$ids]);
-        $out = [];
-        foreach ($stmt->fetchAll() as $c) {
-            $out[(int) $c['owner']][] = [
-                'id' => (int) $c['id'], 'source_id' => $c['source_id'] !== null ? (int) $c['source_id'] : null,
-                'page' => $c['page'], 'transcription' => $c['transcription'], 'url' => $c['url'], ...GedcomTags::citationDetailsOf($c),
-                'quality' => $c['quality'] !== null ? (int) $c['quality'] : null,
-                'source_title' => $c['source_title'], 'source_abbreviation' => $c['source_abbreviation'], 'media' => [],
-            ] + ($c['part'] !== '' ? ['part' => $c['part']] : []);
-        }
-        return $out;
-    }
-
-    /**
-     * Quellenangaben abgleichen – nur die dieses Stammbaums; die anderer Stammbäume bleiben unberührt.
-     * $scope: Spalten, die die Angaben festlegen (z. B. place_name_id). $parts: die Angaben tragen ihren Teil (part)
-     * selbst, einer von diesen. Nur Quellen aus diesem Baum; leere Angaben werden übergangen.
-     */
-    private function saveCitations(string $table, array $scope, array $citations, array $parts = []): void
-    {
-        $where  = implode(' AND ', array_map(fn($c) => "$c <=> ?", array_keys($scope)));
-        $params = array_values($scope);
-        if ($parts) {
-            $where .= ' AND part IN (' . implode(',', array_fill(0, count($parts), '?')) . ')';
-            $params = [...$params, ...$parts];
-        }
-        $stmt = $this->db->prepare("SELECT id FROM $table WHERE $where AND tree_id = ?");
-        $stmt->execute([...$params, $this->treeId]);
-        $existing = array_fill_keys(array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)), true);
-        $valid = $this->idsInTree('sources', array_map(fn($c) => ((array) $c)['source_id'] ?? 0, $citations));
-        $kept  = [];
-        $order = 0;
-        foreach ($citations as $c) {
-            $c        = (array) $c;
-            $str      = fn(string $k, int $max) => ($v = trim((string) ($c[$k] ?? ''))) !== '' ? mb_substr($v, 0, $max) : null;
-            $sourceId = isset($valid[(int) ($c['source_id'] ?? 0)]) ? (int) $c['source_id'] : null;
-            $row = ['source_id' => $sourceId, 'page' => $str('page', 250), 'transcription' => $str('transcription', 65000),
-                    'url' => $str('url', 500), ...GedcomTags::citationDetails($c),
-                    'quality' => PersonController::quality($c['quality'] ?? null), 'sort_order' => min($order++, 255)];
-            if (!$row['source_id'] && !$row['page'] && !$row['transcription'] && !$row['url'] && !$row['notes']
-                && !$row['entry_date'] && !$row['cited_event'] && !$row['cited_role']) continue;
-            if ($parts) $row['part'] = in_array($c['part'] ?? null, $parts, true) ? $c['part'] : $parts[0];
-            $cid = (int) ($c['id'] ?? 0);
-            $set = implode(', ', array_map(fn($k) => "$k = ?", array_keys($row)));
-            if ($cid && isset($existing[$cid]) && !isset($kept[$cid])) {
-                $this->db->prepare("UPDATE $table SET $set WHERE id = ?")->execute([...array_values($row), $cid]);
-            } else {
-                $this->db->prepare("INSERT INTO $table SET $set, " . implode(', ', array_map(fn($k) => "$k = ?", array_keys($scope))) . ', tree_id = ?')
-                         ->execute([...array_values($row), ...array_values($scope), $this->treeId]);
-                $cid = (int) $this->db->lastInsertId();
-            }
-            $kept[$cid] = true;
-        }
-        $gone = array_diff_key($existing, $kept);
-        if ($gone) {
-            $this->db->prepare("DELETE FROM $table WHERE id IN (" . implode(',', array_fill(0, count($gone), '?')) . ')')
-                     ->execute(array_map('intval', array_keys($gone)));
-        }
-    }
+    /** Teile der Quellenangaben, die direkt am Ort stehen: Ort, Hauptname, Art (place_citations.part) */
+    private const OWN_PARTS = ['PLACE', 'NAME', 'TYPE'];
 
     private function findOrFail(int $id): array
     {

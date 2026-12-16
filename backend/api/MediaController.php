@@ -76,7 +76,7 @@ class MediaController extends TreeScopedController
     {
         $m = $this->findOrFail($id);
         $this->json([...$this->present($m), 'files' => $this->extraFiles($id), 'links' => $this->links($id), 'file_regions' => $this->fileRegions($m),
-                     'citations' => $this->citations($id), 'identifiers' => (new Identifiers($this->db))->fetch('media', [$id])[$id] ?? [],
+                     'citations' => $this->citations()->read('media_citations', 'media_id', [$id])[$id] ?? [], 'identifiers' => (new Identifiers($this->db))->fetch('media', [$id])[$id] ?? [],
                      ...$extra], $status);
     }
 
@@ -224,7 +224,7 @@ class MediaController extends TreeScopedController
                 $type = in_array($data['media_type'], GedcomTags::MEDIA_TYPES, true) ? $data['media_type'] : null;
                 $this->db->prepare('UPDATE media SET media_type = ? WHERE id = ?')->execute([$type, $id]);
             }
-            if (array_key_exists('citations', $data)) $this->saveCitations($id, (array) $data['citations']);
+            if (array_key_exists('citations', $data)) $this->citations()->write('media_citations', ['media_id' => $id], (array) $data['citations']);
             if (array_key_exists('identifiers', $data)) (new Identifiers($this->db))->save('media', $id, $data['identifiers']);
             $removed = array_key_exists('files', $data) ? $this->saveFiles($id, (array) $data['files']) : [];
             $this->db->commit();
@@ -452,44 +452,6 @@ class MediaController extends TreeScopedController
             'has_thumb'     => $m['file_name'] !== null && MediaStore::canThumb($m['mime_type']),
             'file_ref'      => $m['file_ref'],
         ];
-    }
-
-    /** Quellenangaben zum Medium (OBJE.SOUR), mit Titel der Quelle */
-    private function citations(int $mediaId): array
-    {
-        $stmt = $this->db->prepare('SELECT c.*, s.title AS source_title, s.abbreviation AS source_abbreviation
-                                    FROM media_citations c LEFT JOIN sources s ON s.id = c.source_id
-                                    WHERE c.media_id = ? ORDER BY c.sort_order, c.id');
-        $stmt->execute([$mediaId]);
-        return array_map(fn($c) => [
-            'id'                  => (int) $c['id'],
-            'source_id'           => $c['source_id'] !== null ? (int) $c['source_id'] : null,
-            'page'                => $c['page'],
-            'transcription'       => $c['transcription'],
-            'url'                 => $c['url'],
-            ...GedcomTags::citationDetailsOf($c),
-            'quality'             => $c['quality'] !== null ? (int) $c['quality'] : null,
-            'source_title'        => $c['source_title'],
-            'source_abbreviation' => $c['source_abbreviation'],
-        ], $stmt->fetchAll());
-    }
-
-    /** Quellenangaben abgleichen (siehe RowSync); nur Quellen aus diesem Baum, leere entfallen */
-    private function saveCitations(int $mediaId, array $citations): void
-    {
-        $sync  = new RowSync($this->db, 'media_citations', 'media_id', $mediaId);
-        $order = 0;
-        foreach ($citations as $c) {
-            if (!is_array($c)) continue;
-            $str      = fn(string $k, int $max) => is_scalar($c[$k] ?? null) && ($v = trim((string) $c[$k])) !== '' ? mb_substr($v, 0, $max) : null;
-            $sourceId = (int) ($c['source_id'] ?? 0);
-            $sourceId = $sourceId > 0 && $this->inTree('sources', $sourceId) ? $sourceId : null;
-            $row = ['source_id' => $sourceId, 'page' => $str('page', 250), 'transcription' => $str('transcription', 65000),
-                    'url' => $str('url', 500), ...GedcomTags::citationDetails($c)];
-            if (!array_filter($row)) continue;
-            $sync->save($c['id'] ?? null, [...$row, 'quality' => PersonController::quality($c['quality'] ?? null), 'sort_order' => min($order++, 255)]);
-        }
-        $sync->deleteRest();
     }
 
     /** Dateiname für den Download: Titel bzw. ursprünglicher Name mit passender Endung */

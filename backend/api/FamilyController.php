@@ -333,7 +333,7 @@ class FamilyController extends TreeScopedController
         $family            = $this->findFamilyOrFail($id);
         $family['members'] = $this->fetchMembers($id);
         $family['events']    = $this->fetchEvents([$id])[$id] ?? [];
-        $family['citations'] = $this->fetchCitations('family_citations', 'family_id', [$id])[$id] ?? [];
+        $family['citations'] = $this->citations()->read('family_citations', 'family_id', [$id])[$id] ?? [];
         $family['media']     = $this->media()->fetch('family', [$id])[$id] ?? [];
         $family['identifiers'] = (new Identifiers($this->db))->fetch('family', [$id])[$id] ?? [];
         if ($this->isPrivate($id)) {
@@ -362,7 +362,7 @@ class FamilyController extends TreeScopedController
                     ->execute([GedcomTags::restriction(is_scalar($data['restriction']) ? (string) $data['restriction'] : null), $id]);
             }
             if (array_key_exists('citations', $data)) {
-                $this->saveCitations('family_citations', 'family_id', $id, (array) $data['citations']);
+                $this->citations()->write('family_citations', ['family_id' => $id], (array) $data['citations']);
             }
             if (array_key_exists('media', $data)) $this->media()->save('family', $id, (array) $data['media']);
             if (array_key_exists('identifiers', $data)) (new Identifiers($this->db))->save('family', $id, $data['identifiers']);
@@ -393,7 +393,7 @@ class FamilyController extends TreeScopedController
                 VALUES (?, ' . implode(', ', array_fill(0, count($cols), '?')) . ', ?)
             ')->execute([$familyId, ...array_values($params), min(255, (int) $next->fetchColumn())]);
             $eventId = (int) $this->db->lastInsertId();
-            $this->saveCitations('family_event_citations', 'event_id', $eventId, $data['citations'] ?? []);
+            $this->citations()->write('family_event_citations', ['event_id' => $eventId], (array) ($data['citations'] ?? []));
             $this->media()->save('family_event', $eventId, (array) ($data['media'] ?? []));
             $this->saveAssociations($eventId, (array) ($data['associations'] ?? []));
             $this->db->commit();
@@ -420,7 +420,7 @@ class FamilyController extends TreeScopedController
                 UPDATE family_events SET ' . implode(', ', array_map(fn($c) => "$c = ?", array_keys($params))) . ' WHERE id = ?
             ')->execute([...array_values($params), $eventId]);
             if (array_key_exists('citations', $data)) {
-                $this->saveCitations('family_event_citations', 'event_id', $eventId, (array) $data['citations']);
+                $this->citations()->write('family_event_citations', ['event_id' => $eventId], (array) $data['citations']);
             }
             if (array_key_exists('media', $data)) $this->media()->save('family_event', $eventId, (array) $data['media']);
             if (array_key_exists('associations', $data)) $this->saveAssociations($eventId, (array) $data['associations']);
@@ -708,7 +708,7 @@ class FamilyController extends TreeScopedController
         ");
         $stmt->execute($familyIds);
         $rows      = $stmt->fetchAll();
-        $citations = $this->fetchCitations('family_event_citations', 'event_id', array_map(fn($r) => (int) $r['id'], $rows));
+        $citations = $this->citations()->read('family_event_citations', 'event_id', array_map(fn($r) => (int) $r['id'], $rows));
         $media     = $this->media()->fetch('family_event', array_map(fn($r) => (int) $r['id'], $rows));
         $assos     = $this->fetchAssociations(array_map(fn($r) => (int) $r['id'], $rows));
 
@@ -795,72 +795,6 @@ class FamilyController extends TreeScopedController
                 'notes'       => is_scalar($a['notes'] ?? null) && ($v = trim((string) $a['notes'])) !== '' ? $v : null,
                 'sort_order'  => min($order++, 255),
             ]);
-        }
-        $sync->deleteRest();
-    }
-
-    /** Quellenangaben je Besitzer-ID (Ereignis oder Familie), mit Titel der Quelle */
-    private function fetchCitations(string $table, string $ownerCol, array $ownerIds): array
-    {
-        $ownerIds = array_values(array_filter(array_map('intval', $ownerIds)));
-        if (!$ownerIds) return [];
-        $in   = implode(',', array_fill(0, count($ownerIds), '?'));
-        $stmt = $this->db->prepare("
-            SELECT c.id, c.$ownerCol AS owner_id, c.source_id, c.page, c.transcription, c.url, c.quality,
-                   c.entry_date, c.cited_event, c.cited_role, c.notes,
-                   s.title AS source_title, s.abbreviation AS source_abbreviation
-            FROM $table c LEFT JOIN sources s ON s.id = c.source_id
-            WHERE c.$ownerCol IN ($in)
-            ORDER BY c.$ownerCol, c.sort_order, c.id
-        ");
-        $stmt->execute($ownerIds);
-        $out = [];
-        foreach ($stmt->fetchAll() as $c) {
-            $out[(int) $c['owner_id']][] = [
-                'id'                  => (int) $c['id'],
-                'media'               => [],
-                'source_id'           => $c['source_id'] !== null ? (int) $c['source_id'] : null,
-                'page'                => $c['page'],
-                'transcription'       => $c['transcription'],
-                'url'                 => $c['url'],
-                ...GedcomTags::citationDetailsOf($c),
-                'quality'             => $c['quality'] !== null ? (int) $c['quality'] : null,
-                'source_title'        => $c['source_title'],
-                'source_abbreviation' => $c['source_abbreviation'],
-            ];
-        }
-        // Medien der Quellenangaben (SOUR.OBJE) in einer Abfrage
-        $media = $this->media()->fetch(MediaLinks::CITATION_KINDS[$table], array_column(array_merge([], ...array_values($out)), 'id'));
-        foreach ($out as &$list) {
-            foreach ($list as &$c) $c['media'] = $media[$c['id']] ?? [];
-            unset($c);
-        }
-        unset($list);
-        return $out;
-    }
-
-    /** Quellenangaben abgleichen (Familienereignis oder Familie, siehe RowSync); nur Quellen aus diesem Baum, leere werden übergangen */
-    private function saveCitations(string $table, string $ownerCol, int $ownerId, array $citations): void
-    {
-        // $table/$ownerCol sind fest im Code vorgegeben (family_event_citations/event_id, family_citations/family_id)
-        $sync  = new RowSync($this->db, $table, $ownerCol, $ownerId);
-        $valid = $this->idsInTree('sources', array_map(fn($c) => $c['source_id'] ?? 0, $citations));
-        $links = $this->media();
-        $order = 0;
-        foreach ($citations as $c) {
-            if (!is_array($c)) continue;
-            $str      = fn(string $k, int $max) => ($v = trim((string) ($c[$k] ?? ''))) !== '' ? mb_substr($v, 0, $max) : null;
-            $sourceId = isset($valid[(int) ($c['source_id'] ?? 0)]) ? (int) $c['source_id'] : null;
-            $page     = $str('page', 250);
-            $text     = $str('transcription', 65000);
-            $url      = $str('url', 500);
-            $details  = GedcomTags::citationDetails($c);
-            if (!$sourceId && !$page && !$text && !$url && !array_filter($details) && empty($c['media'])) continue;
-            $cid = $sync->save($c['id'] ?? null, [
-                'source_id' => $sourceId, 'page' => $page, 'transcription' => $text, 'url' => $url, ...$details,
-                'quality'   => PersonController::quality($c['quality'] ?? null), 'sort_order' => min($order++, 255),
-            ]);
-            $links->saveForCitation($table, $cid, $c);
         }
         $sync->deleteRest();
     }
