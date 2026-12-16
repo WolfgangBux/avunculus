@@ -133,21 +133,13 @@ final class PersonFilter
         if ($r['cited'] !== null) {
             $where[] = ($r['cited'] === 'yes' ? '' : 'NOT ') . 'EXISTS (SELECT 1 FROM event_citations c WHERE c.event_id = e.id)';
         }
-        $stmt = $this->db->prepare('SELECT e.person_id, e.event_date FROM person_events e JOIN persons p ON p.id = e.person_id WHERE '
+        // Zeitraum in ganzen Jahren über year_from/year_to (GedcomDate::columns) – gleich dem Vergleich mit GedcomDate::range
+        if ($r['from'] !== null) { $where[] = 'e.year_to >= ?';   $args[] = $r['from']; }
+        if ($r['to'] !== null)   { $where[] = 'e.year_from <= ?'; $args[] = $r['to']; }
+        $stmt = $this->db->prepare('SELECT DISTINCT e.person_id FROM person_events e JOIN persons p ON p.id = e.person_id WHERE '
                                    . implode(' AND ', $where));
         $stmt->execute($args);
-
-        $dated = $r['from'] !== null || $r['to'] !== null;
-        $lo = $r['from'] ?? -INF;
-        $hi = $r['to'] !== null ? $r['to'] + 1 : INF;
-        $found = [];
-        foreach ($stmt as $row) {
-            if ($dated) {
-                $range = GedcomDate::range($row['event_date']);
-                if (!$range || $range[1] <= $lo || $range[0] >= $hi) continue;
-            }
-            $found[(int) $row['person_id']] = true;
-        }
+        $found = array_fill_keys(array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)), true);
         return $r['has'] ? $found : array_diff_key($this->all(), $found);
     }
 

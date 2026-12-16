@@ -38,7 +38,7 @@ final class CalendarController extends TreeScopedController
         $dated = $day !== null || $month !== null || $year !== null;
         $match = fn(array $p): bool => ($day === null || $p[0] === $day) && ($month === null || $p[1] === $month)
                                     && ($year === null || $p[2] === $year);
-        // Vorauswahl in SQL (grob, per LIKE – läuft so auch unter SQLite), genau geprüft wird mit $match
+        // Vorauswahl in SQL (grob, per LIKE: auch das Ende eines Zeitraums zählt), genau geprüft wird mit $match
         $where = ''; $params = [];
         if ($day !== null)   { $where .= ' AND e.event_date LIKE ?'; $params[] = "%$day %"; }
         if ($month !== null) { $where .= ' AND e.event_date LIKE ?'; $params[] = '%' . GedcomDate::MONTHS[$month - 1] . '%'; }
@@ -58,7 +58,7 @@ final class CalendarController extends TreeScopedController
                 if (!$match($p)) continue;
                 $events[] = [
                     'scope' => $scope, 'id' => (int) $r['id'], 'owner_id' => (int) $r['owner_id'], 'type' => $r['event_type'],
-                    'date'  => $r['event_date'], 'year' => $p[2], 'sort' => GedcomDate::sortKey($r['event_date']),
+                    'date'  => $r['event_date'], 'year' => $p[2], 'sort' => $r['date_sort'] !== null ? (int) $r['date_sort'] : null,
                     'value' => $r['event_value'], 'descriptor' => $r['event_descriptor'], 'place' => $r['place'],
                     'persons' => $persons,
                 ];
@@ -67,14 +67,14 @@ final class CalendarController extends TreeScopedController
         };
 
         $stmt = $this->db->prepare("
-            SELECT e.id, e.person_id AS owner_id, e.event_type, e.event_date, e.event_value, e.event_descriptor, pl.full_name AS place
+            SELECT e.id, e.person_id AS owner_id, e.event_type, e.event_date, e.date_sort, e.event_value, e.event_descriptor, pl.full_name AS place
             FROM person_events e JOIN persons p ON p.id = e.person_id LEFT JOIN places pl ON pl.id = e.place_id
             WHERE p.tree_id = ?$where" . Privacy::personSql('p') . Privacy::eventSql());
         $stmt->execute([$this->treeId, ...$params]);
         foreach ($stmt->fetchAll() as $r) $add('person', $r, [(int) $r['owner_id']]);
 
         $stmt = $this->db->prepare("
-            SELECT e.id, e.family_id AS owner_id, e.event_type, e.event_date, e.event_value, e.event_descriptor, pl.full_name AS place
+            SELECT e.id, e.family_id AS owner_id, e.event_type, e.event_date, e.date_sort, e.event_value, e.event_descriptor, pl.full_name AS place
             FROM family_events e JOIN families f ON f.id = e.family_id LEFT JOIN places pl ON pl.id = e.place_id
             WHERE f.tree_id = ?$where" . Privacy::familySql('f.id') . Privacy::eventSql());
         $stmt->execute([$this->treeId, ...$params]);

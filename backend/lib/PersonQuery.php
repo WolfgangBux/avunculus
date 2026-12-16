@@ -103,12 +103,12 @@ final class PersonQuery
         }
 
         $stmt = $this->db->prepare("
-            SELECT p.id FROM persons p " . self::FIRST_NAME_JOIN . "
+            SELECT p.id FROM persons p
             WHERE p.tree_id = ? $where
-            ORDER BY $order
+            ORDER BY " . implode(', ', $order) . "
             LIMIT $limit OFFSET $offset
         ");
-        $stmt->execute([$this->treeId, $this->treeId, ...$params]);
+        $stmt->execute([$this->treeId, ...$params]);
 
         $ids = $stmt->fetchAll(PDO::FETCH_COLUMN);
 
@@ -129,36 +129,63 @@ final class PersonQuery
     /** So viele Personen stehen bei „around“ noch über der gesuchten */
     private const AROUND_BEFORE = 10;
 
-    /** Erster Name je Person (für die Sortierung) */
-    private const FIRST_NAME_JOIN = "
-        LEFT JOIN (
-            SELECT person_id, given_name, surname FROM (
-                SELECT n.person_id, n.given_name, n.surname,
-                       ROW_NUMBER() OVER (PARTITION BY n.person_id ORDER BY n.sort_order, n.id) AS rn
-                FROM person_names n JOIN persons p2 ON p2.id = n.person_id
-                WHERE p2.tree_id = ?
-            ) x WHERE rn = 1
-        ) fn ON fn.person_id = p.id";
+    /**
+     * Alphabetisch nach Nachname, Vorname des ersten Namens; ohne Nachnamen ans Ende. Die Spalten pflegt
+     * refreshSortNames(); in dieser Reihenfolge liest MariaDB eine Seite direkt aus dem Index idx_tree_sort.
+     */
+    public const ORDER = ['p.sort_nosurname', 'p.sort_surname', 'p.sort_given', 'p.id'];
 
-    /** Alphabetisch nach Nachname, Vorname; ohne Nachnamen ans Ende */
-    private const ORDER = "COALESCE(fn.surname, '') = '', COALESCE(fn.surname, ''), COALESCE(fn.given_name, ''), p.id";
-
-    /** Innerhalb eines Nachnamens: nach Vorname */
-    private const ORDER_GIVEN = "COALESCE(fn.given_name, '') = '', COALESCE(fn.given_name, ''), p.id";
+    /** Innerhalb eines Nachnamens: nach Vorname, ohne Vornamen zuletzt */
+    private const ORDER_GIVEN = ["p.sort_given = ''", 'p.sort_given', 'p.id'];
 
     /** Stelle (ab 0) dieser Person in der sortierten Liste; null, wenn sie nicht zur Suche passt */
-    private function position(int $id, string $where, array $params, string $order): ?int
+    private function position(int $id, string $where, array $params, array $order): ?int
     {
-        $stmt = $this->db->prepare("
-            SELECT pos FROM (
-                SELECT p.id, ROW_NUMBER() OVER (ORDER BY $order) - 1 AS pos
-                FROM persons p " . self::FIRST_NAME_JOIN . "
-                WHERE p.tree_id = ? $where
-            ) ranked WHERE id = ?
-        ");
-        $stmt->execute([$this->treeId, $this->treeId, ...$params, $id]);
-        $pos = $stmt->fetchColumn();
-        return $pos === false ? null : (int) $pos;
+        $cols = implode(', ', $order);
+        $stmt = $this->db->prepare("SELECT $cols FROM persons p WHERE p.tree_id = ? $where AND p.id = ?");
+        $stmt->execute([$this->treeId, ...$params, $id]);
+        $key = $stmt->fetch(PDO::FETCH_NUM);
+        if (!$key) return null;
+        // so viele stehen davor (Zeilenvergleich in derselben Sortierfolge und Kollation wie ORDER BY)
+        $stmt = $this->db->prepare("SELECT COUNT(*) FROM persons p WHERE p.tree_id = ? $where AND ($cols) < ("
+                                   . implode(', ', array_fill(0, count($order), '?')) . ')');
+        $stmt->execute([$this->treeId, ...$params, ...$key]);
+        return (int) $stmt->fetchColumn();
+    }
+
+    /**
+     * Sortiernamen (persons.sort_surname, sort_given) aus dem jeweils ersten Namen neu setzen – nach jeder Änderung
+     * an Namen: für diese Personen, für einen ganzen Baum oder (beides leer) für alle. Ändert updated_at nicht.
+     * @param list<int> $personIds
+     */
+    public static function refreshSortNames(PDO $db, array $personIds = [], ?int $treeId = null): void
+    {
+        $ids = array_values(array_unique(array_map('intval', $personIds)));
+        if ($ids) {
+            $in   = implode(',', $ids);   // Zahlen
+            $cond = ['n.person_id IN (' . $in . ')', 'p.id IN (' . $in . ')'];
+            $args = [];
+        } elseif ($treeId !== null) {
+            $cond = ['n.person_id IN (SELECT id FROM persons WHERE tree_id = ?)', 'p.tree_id = ?'];
+            $args = [$treeId, $treeId];
+        } else {
+            $cond = ['1', '1'];
+            $args = [];
+        }
+        $db->prepare("
+            UPDATE persons p
+            LEFT JOIN (
+                SELECT person_id, given_name, surname FROM (
+                    SELECT n.person_id, n.given_name, n.surname,
+                           ROW_NUMBER() OVER (PARTITION BY n.person_id ORDER BY n.sort_order, n.id) AS rn
+                    FROM person_names n WHERE {$cond[0]}
+                ) x WHERE rn = 1
+            ) fn ON fn.person_id = p.id
+            SET p.sort_surname = LEFT(TRIM(COALESCE(fn.surname, '')), 100),
+                p.sort_given   = LEFT(TRIM(COALESCE(fn.given_name, '')), 100),
+                p.updated_at   = p.updated_at
+            WHERE {$cond[1]}
+        ")->execute($args);
     }
 
     /** Erste Person (alphabetisch) – Standard-Hauptperson des Stammbaums */

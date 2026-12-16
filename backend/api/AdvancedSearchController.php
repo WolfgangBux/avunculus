@@ -90,19 +90,8 @@ final class AdvancedSearchController extends TreeScopedController
     /** Alle Personen des Baums wie in der Personenliste geordnet: Nachname, Vorname (ohne Nachnamen zuletzt) */
     private function orderedPersonIds(): array
     {
-        $stmt = $this->db->prepare("
-            SELECT p.id FROM persons p
-            LEFT JOIN (
-                SELECT person_id, given_name, surname FROM (
-                    SELECT n.person_id, n.given_name, n.surname,
-                           ROW_NUMBER() OVER (PARTITION BY n.person_id ORDER BY n.sort_order, n.id) AS rn
-                    FROM person_names n JOIN persons p2 ON p2.id = n.person_id WHERE p2.tree_id = ?
-                ) x WHERE rn = 1
-            ) fn ON fn.person_id = p.id
-            WHERE p.tree_id = ?
-            ORDER BY COALESCE(fn.surname, '') = '', COALESCE(fn.surname, ''), COALESCE(fn.given_name, ''), p.id
-        ");
-        $stmt->execute([$this->treeId, $this->treeId]);
+        $stmt = $this->db->prepare('SELECT p.id FROM persons p WHERE p.tree_id = ? ORDER BY ' . implode(', ', PersonQuery::ORDER));
+        $stmt->execute([$this->treeId]);
         return array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
     }
 

@@ -326,6 +326,7 @@ final class GedcomImporter
         // Medien, auf die nichts verweist, trotzdem in die Mediathek übernehmen
         foreach (array_keys($this->objes) as $xref) $this->mediaFor(['tag' => 'OBJE', 'xref' => null, 'value' => $xref, 'children' => []]);
         $this->importMediaDetails();
+        PersonQuery::refreshSortNames($this->db, [], $treeId);   // Sortiernamen der neuen und ergänzten Personen
         // Notiz im Kopf → Beschreibung des Stammbaums, wenn er noch keine hat
         if ($this->headNote !== null) {
             $this->db->prepare("UPDATE trees SET description = ? WHERE id = ? AND (description IS NULL OR description = '')")
@@ -1682,7 +1683,8 @@ final class GedcomImporter
         $order = 0;
         foreach ($r['children'] as $c) {
             if (isset(self::eventMap()[$c['tag']])) {
-                $evtStmt->execute([$personId, self::eventMap()[$c['tag']], self::cut($this->eventDate($c), 100),
+                $date = self::cut($this->eventDate($c), 100);
+                $evtStmt->execute([$personId, self::eventMap()[$c['tag']], $date, ...array_values(GedcomDate::columns($date)),
                                    $this->placeRef($this->firstPlace($c)), ...$this->eventDetails($c), min($order++, 255)]);
                 $eventId = (int) $this->db->lastInsertId();
                 $this->noteFamc($c, $eventId);
@@ -1802,7 +1804,8 @@ final class GedcomImporter
         $order = 0;
         foreach ($r['children'] as $c) {
             if (in_array($c['tag'], self::FAMILY_EVENTS, true)) {
-                $evtStmt->execute([$familyId, $c['tag'], self::cut($this->eventDate($c), 100),
+                $date = self::cut($this->eventDate($c), 100);
+                $evtStmt->execute([$familyId, $c['tag'], $date, ...array_values(GedcomDate::columns($date)),
                                    $this->placeRef($this->firstPlace($c)), ...$this->familyEventDetails($c), min($order++, 255)]);
                 $eventId = (int) $this->db->lastInsertId();
                 $this->stats['family_events']++;
@@ -1880,7 +1883,8 @@ final class GedcomImporter
 
         $evtStmt = $isPerson ? $this->personEventInsert() : $this->familyEventInsert();
         $citStmt = $this->citationInsert($citTable);
-        $update  = $this->db->prepare("UPDATE $table SET " . implode(', ', array_map(fn($f) => "$f = ?", $fields)) . ' WHERE id = ?');
+        $update  = $this->db->prepare("UPDATE $table SET " . implode(', ', array_map(fn($f) => "$f = ?", $fields))
+                                    . ', date_sort = ?, year_from = ?, year_to = ? WHERE id = ?');
 
         foreach ($r['children'] as $c) {
             if (!isset($typeMap[$c['tag']])) continue;
@@ -1912,7 +1916,7 @@ final class GedcomImporter
                 $merged = [];
                 foreach ($fields as $f) $merged[$f] = $e[$f] ?? $file[$f];
                 if (array_diff_assoc(array_map('strval', $merged), array_map('strval', array_intersect_key($e, $merged)))) {
-                    $update->execute([...array_values($merged), $e['id']]);
+                    $update->execute([...array_values($merged), ...array_values(GedcomDate::columns($merged['event_date'])), $e['id']]);
                     $this->stats['events_completed']++;
                     foreach ($existing as &$x) if ($x['id'] === $e['id']) $x = [...$x, ...$merged];
                     unset($x);
@@ -1936,7 +1940,7 @@ final class GedcomImporter
                 continue;
             }
 
-            $evtStmt->execute([$ownerId, $type, $date, $place, ...$details, min($order++, 255)]);
+            $evtStmt->execute([$ownerId, $type, $date, ...array_values(GedcomDate::columns($date)), $place, ...$details, min($order++, 255)]);
             $eventId    = (int) $this->db->lastInsertId();
             $existing[] = ['id' => $eventId, 'event_type' => $type, 'sort_order' => $order, ...$file];
             $this->stats['events_added']++;
@@ -2178,11 +2182,11 @@ final class GedcomImporter
     private function personEventInsert(): PDOStatement
     {
         return $this->db->prepare('
-            INSERT INTO person_events (person_id, event_type, event_date, place_id,
+            INSERT INTO person_events (person_id, event_type, event_date, date_sort, year_from, year_to, place_id,
                                        event_value, event_descriptor, age, cause, agency, religion, event_time, notes,
                                        address, postal_code, city, state, country, phone, email, fax, website, restriction,
                                        temple, ordinance_status, status_date, sort_order)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ');
     }
 
@@ -2310,11 +2314,11 @@ final class GedcomImporter
     private function familyEventInsert(): PDOStatement
     {
         return $this->db->prepare('
-            INSERT INTO family_events (family_id, event_type, event_date, place_id, event_value, event_descriptor,
+            INSERT INTO family_events (family_id, event_type, event_date, date_sort, year_from, year_to, place_id, event_value, event_descriptor,
                                        husb_age, wife_age, cause, agency, religion, event_time, notes,
                                        address, postal_code, city, state, country, phone, email, fax, website, restriction,
                                        temple, ordinance_status, status_date, sort_order)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ');
     }
 

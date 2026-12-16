@@ -159,6 +159,26 @@ final class GedcomDate
         return (($y * 100 + $m) * 100 + $d) * 10 + $shift;
     }
 
+    /**
+     * Abgeleitete Spalten eines Ereignisdatums (person_events, family_events), beim Schreiben gesetzt, damit SQL
+     * sortieren und nach Jahren filtern kann:
+     *   date_sort  sortKey() – null = kein Jahr erkennbar
+     *   year_from  erstes mögliche Jahr nach range() (0 = offen, z. B. BEF) – null = nicht auswertbar
+     *   year_to    letztes mögliche Jahr (9999 = offen, z. B. AFT)
+     * Ein Ereignis liegt genau dann im Zeitraum Jahr A bis Jahr B, wenn year_from <= B und year_to >= A.
+     * @return array{date_sort: ?int, year_from: ?int, year_to: ?int}
+     */
+    public static function columns(?string $raw): array
+    {
+        $r = $raw !== null && $raw !== '' ? self::range($raw) : null;
+        return [
+            'date_sort' => $raw !== null && $raw !== '' ? self::sortKey($raw) : null,
+            // kleine Zugabe gegen Rundungsfehler der Bruchteile (31 DEC 1879 endet genau mit 1880,0)
+            'year_from' => $r ? ($r[0] === -INF ? 0 : (int) floor($r[0] + 1e-9)) : null,
+            'year_to'   => $r ? ($r[1] === INF ? 9999 : (int) ceil($r[1] - 1e-9) - 1) : null,
+        ];
+    }
+
     /** Rangfolge bei gleichem oder fehlendem Datum: Geburt vor Taufe … Tod vor Begräbnis */
     private const LIFE_ORDER = [
         'BIRT' => 1, 'CHR' => 2, 'BAPM' => 2, 'ENGA' => 3, 'MARB' => 3, 'MARC' => 3, 'MARL' => 3, 'MARS' => 3, 'MARR' => 4,

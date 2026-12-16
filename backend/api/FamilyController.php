@@ -881,6 +881,7 @@ class FamilyController extends TreeScopedController
         return [
             'event_type'       => $type,
             'event_date'       => $date !== '' ? mb_substr($date, 0, 100) : null,
+            ...GedcomDate::columns($date !== '' ? mb_substr($date, 0, 100) : null),
             'place_id'         => (new PlaceIndex($this->db))->fromInput($data['place_id'] ?? null, $place !== '' ? $place : null),
             // Wert und Art (TYPE) bei allen Typen: „MARR / TYPE kirchlich“, „NCHI 4“
             'event_value'      => $str('event_value', 65000),

@@ -188,8 +188,9 @@ final class Privacy
         $own  = [];   // Person → frühestes eigenes Ereignisjahr
         $dead = [];
         $resn = [];
-        $year = function (?string $date): ?int {
-            $y = $date !== null ? GedcomDate::extractYear($date) : null;
+        // Jahr aus dem Sortierschlüssel date_sort (GedcomDate::columns); Jahre vor 1000 sind vermutlich Tippfehler
+        $year = function (mixed $sortKey): ?int {
+            $y = $sortKey !== null ? intdiv((int) $sortKey, 100000) : null;
             return $y !== null && $y >= 1000 ? $y : null;
         };
 
@@ -202,8 +203,8 @@ final class Privacy
         }
 
         $stmt = $db->prepare("
-            SELECT e.person_id, e.event_type, e.event_date FROM person_events e JOIN persons p ON p.id = e.person_id
-            WHERE p.tree_id = ? AND (e.event_date IS NOT NULL OR e.event_type IN ('DEAT', 'BURI', 'CREM'))
+            SELECT e.person_id, e.event_type, e.date_sort FROM person_events e JOIN persons p ON p.id = e.person_id
+            WHERE p.tree_id = ? AND (e.date_sort IS NOT NULL OR e.event_type IN ('DEAT', 'BURI', 'CREM'))
               AND e.event_type NOT IN (" . self::ldsList() . ")
         ");
         $stmt->execute([$treeId]);
@@ -227,8 +228,8 @@ final class Privacy
         }
         $famYear = [];
         $stmt = $db->prepare('
-            SELECT e.family_id, e.event_date FROM family_events e JOIN families f ON f.id = e.family_id
-            WHERE f.tree_id = ? AND e.event_date IS NOT NULL AND e.event_type NOT IN (' . self::ldsList() . ')
+            SELECT e.family_id, e.date_sort FROM family_events e JOIN families f ON f.id = e.family_id
+            WHERE f.tree_id = ? AND e.date_sort IS NOT NULL AND e.event_type NOT IN (' . self::ldsList() . ')
         ');
         $stmt->execute([$treeId]);
         while ($r = $stmt->fetch(PDO::FETCH_NUM)) {

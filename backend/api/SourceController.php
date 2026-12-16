@@ -133,20 +133,18 @@ class SourceController extends TreeScopedController
         $total = (int) $stmt->fetchColumn();
         if (!$total) return [[], 0];
 
+        // chronologisch (date_sort), undatierte zuletzt, nur die ersten MAX_EVENTS
         $stmt = $this->db->prepare("
             SELECT x.*, pl.full_name AS event_place FROM (
-                SELECT 'person' AS kind, c.id AS citation_id, e.id, e.person_id AS owner_id, e.event_type, e.event_date, e.place_id, c.page $person
+                SELECT 'person' AS kind, c.id AS citation_id, e.id, e.person_id AS owner_id, e.event_type, e.event_date, e.date_sort, e.place_id, c.page $person
                 UNION ALL
-                SELECT 'family', c.id, e.id, e.family_id, e.event_type, e.event_date, e.place_id, c.page $family
+                SELECT 'family', c.id, e.id, e.family_id, e.event_type, e.event_date, e.date_sort, e.place_id, c.page $family
+                ORDER BY date_sort IS NULL, date_sort, owner_id, citation_id
+                LIMIT " . self::MAX_EVENTS . "
             ) x LEFT JOIN places pl ON pl.id = x.place_id
-            ORDER BY x.owner_id");
+            ORDER BY x.date_sort IS NULL, x.date_sort, x.owner_id, x.citation_id");
         $stmt->execute($args);
-        // erst alle chronologisch ordnen (GEDCOM-Datum ist in SQL nicht sortierbar), dann kürzen
-        // undatierte ans Ende
         $rows = $stmt->fetchAll();
-        $keys = array_map(fn($r) => GedcomDate::sortKey($r['event_date']) ?? PHP_INT_MAX, $rows);
-        array_multisort($keys, SORT_ASC, SORT_NUMERIC, array_keys($rows), SORT_ASC, $rows);
-        $rows = array_slice($rows, 0, self::MAX_EVENTS);
 
         // Namen: Person bzw. Partner der Familie
         $famIds = array_values(array_unique(array_map(fn($r) => (int) $r['owner_id'], array_filter($rows, fn($r) => $r['kind'] === 'family'))));

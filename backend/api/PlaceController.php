@@ -522,22 +522,35 @@ class PlaceController extends TreeScopedController
     {
         if (!$placeIds) return ['events' => [], 'total' => 0, 'types' => (object) []];
         $in = implode(',', array_map('intval', $placeIds));
-        // erst schlank alle (Art, Datum), dann sortieren und nur die gezeigte Seite mit Namen und Ortsnamen laden
-        $stmt = $this->db->prepare("
-            SELECT 'person' AS kind, e.id, e.person_id AS owner_id, e.event_type, e.event_date, e.place_id
-            FROM person_events e JOIN persons o ON o.id = e.person_id WHERE e.place_id IN ($in) AND o.tree_id = ?" . Privacy::personSql('o') . Privacy::eventSql() . "
-            UNION ALL
-            SELECT 'family', e.id, e.family_id, e.event_type, e.event_date, e.place_id
-            FROM family_events e JOIN families o ON o.id = e.family_id WHERE e.place_id IN ($in) AND o.tree_id = ?" . Privacy::familySql('o.id') . Privacy::eventSql());
+        $person = "FROM person_events e JOIN persons o ON o.id = e.person_id WHERE e.place_id IN ($in) AND o.tree_id = ?"
+                . Privacy::personSql('o') . Privacy::eventSql();
+        $family = "FROM family_events e JOIN families o ON o.id = e.family_id WHERE e.place_id IN ($in) AND o.tree_id = ?"
+                . Privacy::familySql('o.id') . Privacy::eventSql();
+
+        // Anzahl je Art (ohne Filter), daraus die Gesamtzahl mit Filter
+        $stmt = $this->db->prepare("SELECT event_type, SUM(n) FROM (
+                SELECT e.event_type, COUNT(*) AS n $person GROUP BY e.event_type
+                UNION ALL
+                SELECT e.event_type, COUNT(*) $family GROUP BY e.event_type
+            ) x GROUP BY event_type");
         $stmt->execute([$this->treeId, $this->treeId]);
-        $all = $stmt->fetchAll();
-        $types = [];
-        foreach ($all as $r) $types[$r['event_type']] = ($types[$r['event_type']] ?? 0) + 1;
-        if ($type !== '') $all = array_values(array_filter($all, fn($r) => $r['event_type'] === $type));
-        foreach ($all as &$r) $r['sort'] = GedcomDate::sortKey($r['event_date']) ?? PHP_INT_MAX;
-        unset($r);
-        usort($all, fn($a, $b) => [$a['sort'], (int) $a['owner_id'], (int) $a['id']] <=> [$b['sort'], (int) $b['owner_id'], (int) $b['id']]);
-        $rows = array_slice($all, $offset, self::MAX_EVENTS);
+        $types = array_map('intval', $stmt->fetchAll(PDO::FETCH_KEY_PAIR));
+        $total = $type !== '' ? ($types[$type] ?? 0) : array_sum($types);
+
+        // nur die gezeigte Seite: nach Datum (date_sort), undatierte zuletzt
+        $only = $type !== '' ? ' AND e.event_type = ?' : '';
+        $args = $type !== '' ? [$this->treeId, $type, $this->treeId, $type] : [$this->treeId, $this->treeId];
+        $rows = [];
+        if ($total > $offset) {
+            $stmt = $this->db->prepare("
+                SELECT 'person' AS kind, e.id, e.person_id AS owner_id, e.event_type, e.event_date, e.place_id, e.date_sort $person$only
+                UNION ALL
+                SELECT 'family', e.id, e.family_id, e.event_type, e.event_date, e.place_id, e.date_sort $family$only
+                ORDER BY date_sort IS NULL, date_sort, owner_id, id
+                LIMIT " . self::MAX_EVENTS . ' OFFSET ' . max(0, $offset));
+            $stmt->execute($args);
+            $rows = $stmt->fetchAll();
+        }
 
         $placeNames = [];
         if ($rows) {
@@ -573,7 +586,7 @@ class PlaceController extends TreeScopedController
                     : array_map($pick, $partners[$owner] ?? []))),
             ];
         }, $rows);
-        return ['events' => $events, 'total' => count($all), 'types' => (object) $types];
+        return ['events' => $events, 'total' => $total, 'types' => (object) $types];
     }
 
     /** Quellen dieses Stammbaums, die diesen Ort als Pfarrei nennen (z. B. Kirchenbücher) */

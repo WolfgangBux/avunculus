@@ -16,7 +16,7 @@ CREATE TABLE settings (
     name  VARCHAR(64) NOT NULL PRIMARY KEY,
     value TEXT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-INSERT INTO settings (name, value) VALUES ('schema_version', '23');
+INSERT INTO settings (name, value) VALUES ('schema_version', '24');
 
 -- Benutzer; ohne Anmeldung ist man Besucher (sieht nur öffentliche Bäume, Lebende anonymisiert)
 CREATE TABLE users (
@@ -62,11 +62,14 @@ CREATE TABLE persons (
     restriction VARCHAR(40) NULL COMMENT 'RESN: CONFIDENTIAL, LOCKED, PRIVACY (kommagetrennt)',
     notes      TEXT NULL,
     is_private TINYINT(1) NOT NULL DEFAULT 1 COMMENT 'für Besucher anonymisiert (lebend vermutet / RESN), siehe Privacy.php',
+    sort_surname VARCHAR(100) NOT NULL DEFAULT '' COMMENT 'Nachname des ersten Namens (für die Sortierung)',
+    sort_given   VARCHAR(100) NOT NULL DEFAULT '' COMMENT 'Vorname des ersten Namens',
+    sort_nosurname TINYINT(1) AS (sort_surname = '') PERSISTENT COMMENT 'ohne Nachnamen: ans Ende',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (tree_id) REFERENCES trees(id) ON DELETE CASCADE,
-    INDEX idx_tree (tree_id),
-    INDEX idx_tree_private (tree_id, is_private)
+    INDEX idx_tree_private (tree_id, is_private),
+    INDEX idx_tree_sort (tree_id, sort_nosurname, sort_surname, sort_given)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Multiple names per person (GEDCOM NAME structure, GEDCOM 7.0)
@@ -272,6 +275,9 @@ CREATE TABLE person_events (
     person_id   INT UNSIGNED NOT NULL,
     event_type  VARCHAR(10)  NOT NULL DEFAULT 'EVEN' COMMENT 'GEDCOM tag: BIRT, DEAT, BURI …',
     event_date  VARCHAR(100) NULL                    COMMENT 'GEDCOM date string',
+    date_sort   INT          NULL COMMENT 'Sortierschlüssel des Datums (GedcomDate::sortKey), NULL = ohne Jahr',
+    year_from   SMALLINT     NULL COMMENT 'frühestes mögliche Jahr (0 = offen), NULL = nicht auswertbar',
+    year_to     SMALLINT     NULL COMMENT 'spätestes mögliche Jahr (9999 = offen)',
     place_id    INT UNSIGNED NULL                    COMMENT 'PLAC → places',
     event_value      TEXT         NULL COMMENT 'Wert bei Merkmalen (OCCU: Bäcker) bzw. Beschreibung bei EVEN',
     event_descriptor VARCHAR(120) NULL COMMENT 'TYPE – genauere Art (z. B. bei EVEN, FACT, IDNO)',
@@ -345,8 +351,7 @@ CREATE TABLE family_members (
     FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE,
     FOREIGN KEY (person_id) REFERENCES persons(id)  ON DELETE CASCADE,
     UNIQUE KEY uq_person_family_role (person_id, family_id, role),
-    INDEX idx_family (family_id),
-    INDEX idx_person (person_id)
+    INDEX idx_family (family_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Source citations on individual events
@@ -374,6 +379,9 @@ CREATE TABLE family_events (
     family_id   INT UNSIGNED NOT NULL,
     event_type  VARCHAR(10)  NOT NULL DEFAULT 'EVEN' COMMENT 'GEDCOM tag: MARR, DIV, ENGA …',
     event_date  VARCHAR(100) NULL                    COMMENT 'GEDCOM date string',
+    date_sort   INT          NULL COMMENT 'Sortierschlüssel des Datums (GedcomDate::sortKey), NULL = ohne Jahr',
+    year_from   SMALLINT     NULL COMMENT 'frühestes mögliche Jahr (0 = offen), NULL = nicht auswertbar',
+    year_to     SMALLINT     NULL COMMENT 'spätestes mögliche Jahr (9999 = offen)',
     place_id    INT UNSIGNED NULL                    COMMENT 'PLAC → places',
     event_value      TEXT         NULL COMMENT 'Beschreibung bei EVEN',
     event_descriptor VARCHAR(120) NULL COMMENT 'TYPE – genauere Art',
@@ -547,7 +555,6 @@ CREATE TABLE media (
     created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (tree_id) REFERENCES trees(id) ON DELETE CASCADE,
-    INDEX idx_tree (tree_id),
     INDEX idx_checksum (tree_id, checksum)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

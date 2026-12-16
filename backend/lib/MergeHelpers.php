@@ -55,6 +55,7 @@ trait MergeHelpers
                 if (($match[$f] ?? null) === null || $match[$f] === '') $fill[$f] = $e[$f];
             }
             $fill['notes'] = self::joinText($match['notes'], $e['notes']);
+            if (array_key_exists('event_date', $fill)) $fill += GedcomDate::columns($fill['event_date']);   // Sortier-/Jahresspalten dazu
             $this->db->prepare("UPDATE {$t['events']} SET " . implode(', ', array_map(fn($f) => "$f = ?", array_keys($fill))) . ' WHERE id = ?')
                      ->execute([...array_values($fill), $match['id']]);
             $this->moveCitations($t['citations'], 'event_id', (int) $e['id'], (int) $match['id'], $t['citationMedia']);

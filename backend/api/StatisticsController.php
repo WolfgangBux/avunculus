@@ -6,7 +6,7 @@ declare(strict_types=1);
  * Statistik eines Stammbaums: Umfang, Geschlechter, Geburten je Jahrzehnt, Lebensalter und
  * Heiratsalter je Jahrhundert, häufigste Namen/Orte/Berufe, Datenqualität.
  *
- * Jahreszahlen und Alter kommen aus GedcomDate::sortKey (ungefähre Angaben wie ABT/BEF zählen mit
+ * Jahreszahlen und Alter kommen aus dem Sortierschlüssel date_sort (GedcomDate::sortKey, ungefähre Angaben wie ABT/BEF zählen mit
  * ihrem Jahr). Für Besucher zählen nur nicht-private Personen (Privacy::personSql).
  */
 final class StatisticsController extends TreeScopedController
@@ -60,7 +60,7 @@ final class StatisticsController extends TreeScopedController
             return null;
         };
 
-        $year = "CAST(REGEXP_SUBSTR(e.event_date, '[0-9]{3,4}') AS UNSIGNED)";
+        $year = 'e.date_sort DIV 100000';   // Jahr aus dem Sortierschlüssel (GedcomDate::columns)
         $dec  = "COALESCE(FLOOR($year / 10) * 10, 0)";
         $rows = $this->rows("
             SELECT e.place_id, CASE WHEN e.event_type IN ('BIRT','CHR','BAPM') THEN 'B'
@@ -110,11 +110,10 @@ final class StatisticsController extends TreeScopedController
         return $stmt->fetchAll();
     }
 
-    /** JJJJMMTT aus dem Sortierschlüssel (ohne BEF/AFT-Feinheit) */
-    private static function ymd(?string $date): ?int
+    /** JJJJMMTT aus dem Sortierschlüssel date_sort (ohne BEF/AFT-Feinheit) */
+    private static function ymd(mixed $sortKey): ?int
     {
-        $k = GedcomDate::sortKey($date);
-        return $k === null ? null : intdiv($k, 10);
+        return $sortKey === null ? null : intdiv((int) $sortKey, 10);
     }
 
     /** Vollendete Jahre zwischen zwei JJJJMMTT-Werten; fehlt Monat/Tag, zählt nur das Jahr */
@@ -136,13 +135,13 @@ final class StatisticsController extends TreeScopedController
         }
         $types = "'" . implode("','", [...array_keys(self::BIRTH_TYPES), ...array_keys(self::DEATH_TYPES)]) . "'";
         $stmt  = $this->db->prepare("
-            SELECT e.person_id, e.event_type, e.event_date
+            SELECT e.person_id, e.event_type, e.date_sort
             FROM person_events e JOIN persons p ON p.id = e.person_id
-            WHERE p.tree_id = ? AND e.event_type IN ($types) AND e.event_date IS NOT NULL" . Privacy::personSql() . Privacy::eventSql());
+            WHERE p.tree_id = ? AND e.event_type IN ($types) AND e.date_sort IS NOT NULL" . Privacy::personSql() . Privacy::eventSql());
         $stmt->execute([$this->treeId]);
         while ($e = $stmt->fetch()) {
             $id = (int) $e['person_id'];
-            if (!isset($out[$id]) || ($d = self::ymd($e['event_date'])) === null || $d < 5000000) continue;   // Jahr < 500: Tippfehler
+            if (!isset($out[$id]) || ($d = self::ymd($e['date_sort'])) === null || $d < 5000000) continue;   // Jahr < 500: Tippfehler
             if (isset(self::BIRTH_TYPES[$e['event_type']])) {
                 $rank = self::BIRTH_TYPES[$e['event_type']];
                 if ($rank < $out[$id]['br']) { $out[$id]['birth'] = $d; $out[$id]['br'] = $rank; }
@@ -248,15 +247,15 @@ final class StatisticsController extends TreeScopedController
     private function marriageAgePerCentury(array $persons): array
     {
         $stmt = $this->db->prepare("
-            SELECT fm.person_id, e.event_date
+            SELECT fm.person_id, e.date_sort
             FROM family_events e
             JOIN families f        ON f.id = e.family_id
             JOIN family_members fm ON fm.family_id = f.id AND fm.role IN ('HUSB', 'WIFE')
-            WHERE f.tree_id = ? AND e.event_type = 'MARR' AND e.event_date IS NOT NULL" . Privacy::eventSql());
+            WHERE f.tree_id = ? AND e.event_type = 'MARR' AND e.date_sort IS NOT NULL" . Privacy::eventSql());
         $stmt->execute([$this->treeId]);
         $first = [];   // Person → früheste Heirat
         while ($r = $stmt->fetch()) {
-            $d = self::ymd($r['event_date']);
+            $d = self::ymd($r['date_sort']);
             $id = (int) $r['person_id'];
             if ($d !== null && (!isset($first[$id]) || $d < $first[$id])) $first[$id] = $d;
         }

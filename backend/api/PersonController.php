@@ -33,6 +33,7 @@ class PersonController extends TreeScopedController
     private function full(int $id): array
     {
         $person             = $this->findPersonOrFail($id);
+        unset($person['sort_surname'], $person['sort_given'], $person['sort_nosurname']);   // nur für die Sortierung der Liste
         $person['names']    = $this->namesWithDetails($this->fetchNames($id));
         $person['events']   = $this->fetchEvents($id);
         $person['citations'] = $this->fetchCitations($id);
@@ -280,6 +281,7 @@ class PersonController extends TreeScopedController
             $have[$key($n)] = $n;
             $upd->execute([$to, min($order++, 255), $n['id']]);
         }
+        PersonQuery::refreshSortNames($this->db, [$to]);   // hatte die Zielperson keinen Namen, ist es jetzt einer der übernommenen
     }
 
     // -------------------------------------------------------------------------
@@ -366,6 +368,7 @@ class PersonController extends TreeScopedController
             }
         }
         $sync->deleteRest();
+        PersonQuery::refreshSortNames($this->db, [$personId]);
     }
 
     /** Name „Nachname, Vorname“ einer Person (SQL-Ausdruck, erster Name) */
@@ -727,6 +730,7 @@ class PersonController extends TreeScopedController
             $eventId = $sync->save($event['id'] ?? null, [
                 'event_type'       => $type,
                 'event_date'       => $str('event_date'),
+                ...GedcomDate::columns($str('event_date')),
                 'place_id'         => $places->fromInput($event['place_id'] ?? null, $str('event_place')),
                 'event_value'      => $str('event_value'),
                 'event_descriptor' => self::cut($str('event_descriptor'), 120),
