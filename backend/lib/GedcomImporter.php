@@ -210,6 +210,10 @@ final class GedcomImporter
     private WeakMap $citationKinds;
     /** @var array<string, PDOStatement> vorbereitete Anweisungen nach SQL-Text (stmt()) */
     private array $stmts = [];
+    /** @var array<string, array{rows: list<array>, bytes: int}> gesammelte Zeilen je INSERT-Anweisung (addRow) */
+    private array $batches = [];
+    private const BATCH_ROWS  = 500;         // Zeilen je mehrzeiligem INSERT
+    private const BATCH_BYTES = 1 << 20;     // … und höchstens so viele Bytes – max_allowed_packet ist beim Hoster oft klein
 
     public function __construct(private readonly PDO $db)
     {
@@ -322,12 +326,14 @@ final class GedcomImporter
         $this->insertAssociations();
         foreach ($this->records('FAM') as $r)  $this->importFamily($r, $treeId);
         $this->insertAssociations();   // Beteiligte an Familienereignissen (Trauzeugen …)
+        $this->flushRows();            // applyPedigree ändert family_members
         foreach ($this->records('INDI') as $r) $this->applyPedigree($r);
         $this->applyFamc();
         $this->importPlaces($treeId);
         // Medien, auf die nichts verweist, trotzdem in die Mediathek übernehmen
         foreach (array_keys($this->objes) as $xref) $this->mediaFor(['tag' => 'OBJE', 'xref' => null, 'value' => $xref, 'children' => []]);
         $this->importMediaDetails();
+        $this->flushRows();
         PersonQuery::refreshSortNames($this->db, [], $treeId);   // Sortiernamen der neuen und ergänzten Personen
         // Notiz im Kopf → Beschreibung des Stammbaums, wenn er noch keine hat
         if ($this->headNote !== null) {
@@ -1996,13 +2002,20 @@ final class GedcomImporter
 
         $quay = $this->value($this->child($s, 'QUAY'));   // Verlässlichkeit 0–3
         [$event, $role] = $this->citedEvent($this->child($s, 'EVEN'));
-        $stmt->execute([$eventId, $sourceId, self::cut($page, 250), self::cut($text, 65000), self::cut($url, 500),
-                        ...array_values(GedcomTags::citationDetails([
-                            'entry_date'  => $this->value($this->child($this->child($s, 'DATA'), 'DATE')),
-                            'cited_event' => $event, 'cited_role' => $role, 'notes' => $this->notesOf($s),
-                        ])),
-                        preg_match('/^[0-3]$/', $quay) ? (int) $quay : null, min($order, 255)]);
-        if ($media) $this->links->insert($this->citationKinds[$stmt], (int) $this->db->lastInsertId(), $media);
+        $values = [$eventId, $sourceId, self::cut($page, 250), self::cut($text, 65000), self::cut($url, 500),
+                   ...array_values(GedcomTags::citationDetails([
+                       'entry_date'  => $this->value($this->child($this->child($s, 'DATA'), 'DATE')),
+                       'cited_event' => $event, 'cited_role' => $role, 'notes' => $this->notesOf($s),
+                   ])),
+                   preg_match('/^[0-3]$/', $quay) ? (int) $quay : null, min($order, 255)];
+        if ($media) {
+            // die Medien brauchen die ID der Quellenangabe: einzeln schreiben, die gesammelten davor zuerst
+            $this->flushRows($stmt->queryString);
+            $stmt->execute($values);
+            $this->links->insert($this->citationKinds[$stmt], (int) $this->db->lastInsertId(), $media);
+        } else {
+            $this->addRow($stmt->queryString, $values);
+        }
         $this->stats['citations']++;
         return true;
     }
@@ -2131,7 +2144,7 @@ final class GedcomImporter
             $n = $order[$okey] = ($order[$okey] ?? -1) + 1;
             $params = [$ownerId, $personId, $role, self::cut($phrase, 200), min($n, 255), self::cut($notes, 65000)];
             if ($table !== 'person_associations') $params[] = $name;
-            $this->stmt($sql[$table])->execute($params);
+            $this->addRow($sql[$table], $params);
             $this->stats['associations']++;
         }
         $this->pendingAssos = [];
@@ -2149,6 +2162,43 @@ final class GedcomImporter
         $stmt = $this->stmts[$sql] ??= $this->db->prepare($sql);
         $stmt->closeCursor();
         return $stmt;
+    }
+
+    /**
+     * Zeile für eine Tabelle, deren neue IDs niemand braucht (Quellenangaben, Familienmitglieder, Verknüpfungen):
+     * bei einem frischen Import gesammelt und mit vielen Zeilen je INSERT geschrieben – eine Rundreise zum
+     * Datenbankserver je Zeile kostet ein Vielfaches des Schreibens selbst. Beim Zusammenführen sofort,
+     * weil dort zwischendurch gelesen wird, was schon da ist. Wer die Tabelle liest oder ändert, ruft vorher flushRows().
+     * @param string $sql einzeiliges INSERT … VALUES (?, …)
+     */
+    private function addRow(string $sql, array $values): void
+    {
+        if ($this->merge) {
+            $this->stmt($sql)->execute($values);
+            return;
+        }
+        $b = &$this->batches[$sql];
+        $b ??= ['rows' => [], 'bytes' => 0];
+        $b['rows'][] = $values;
+        foreach ($values as $v) $b['bytes'] += is_string($v) ? strlen($v) + 9 : 9;
+        if (count($b['rows']) >= self::BATCH_ROWS || $b['bytes'] >= self::BATCH_BYTES) $this->flushRows($sql);
+    }
+
+    /** Gesammelte Zeilen schreiben – die zu diesem INSERT oder (ohne Angabe) alle */
+    private function flushRows(?string $sql = null): void
+    {
+        foreach ($sql !== null ? [$sql] : array_keys($this->batches) as $key) {
+            $rows = $this->batches[$key]['rows'] ?? [];
+            if (!$rows) continue;
+            $this->batches[$key] = ['rows' => [], 'bytes' => 0];
+            $pos   = strripos($key, 'VALUES');
+            $tuple = trim(substr($key, $pos + 6));
+            $multi = substr($key, 0, $pos) . 'VALUES ' . implode(', ', array_fill(0, count($rows), $tuple));
+            // volle Blöcke wiederverwenden; Reste haben jedes Mal eine andere Länge und blieben sonst als
+            // vorbereitete Anweisungen auf dem Server liegen (max_prepared_stmt_count)
+            $stmt = count($rows) === self::BATCH_ROWS ? $this->stmt($multi) : $this->db->prepare($multi);
+            $stmt->execute(array_merge(...$rows));
+        }
     }
 
     /** Name mit Notiz, Quellenangaben und Umschriften (ROMN, FONE, TRAN) anlegen; $n: der Namensknoten */
@@ -2177,19 +2227,19 @@ final class GedcomImporter
             if ($kind === 'TRAN' && preg_match('/^und-(Latn(?:-x-(.+))?|x-phonetic(?:-(.+))?)$/', $method, $m)) {
                 [$kind, $method] = [str_starts_with($m[1], 'Latn') ? 'ROMN' : 'FONE', ($m[2] ?? '') ?: ($m[3] ?? '')];
             }
-            $this->stmt('
-                INSERT INTO person_name_variants
-                    (name_id, kind, method, name_prefix, given_name, nickname, surname_prefix, surname, name_suffix, sort_order)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ')->execute([$nameId, $kind, self::cut($method !== '' ? $method : null, 120),
-                         $vp['npfx'], $vp['givn'], $vp['nick'], $vp['spfx'], $vp['surn'], $vp['nsfx'], min($j, 255)]);
+            $this->addRow('INSERT INTO person_name_variants
+                               (name_id, kind, method, name_prefix, given_name, nickname, surname_prefix, surname, name_suffix, sort_order)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                          [$nameId, $kind, self::cut($method !== '' ? $method : null, 120),
+                           $vp['npfx'], $vp['givn'], $vp['nick'], $vp['spfx'], $vp['surn'], $vp['nsfx'], min($j, 255)]);
         }
     }
 
     private function insertMembers(int $familyId, array $members): void
     {
-        $stmt = $this->stmt('INSERT IGNORE INTO family_members (family_id, person_id, role) VALUES (?, ?, ?)');
-        foreach ($members as [$pid, $role]) $stmt->execute([$familyId, $pid, $role]);
+        foreach ($members as [$pid, $role]) {
+            $this->addRow('INSERT IGNORE INTO family_members (family_id, person_id, role) VALUES (?, ?, ?)', [$familyId, $pid, $role]);
+        }
     }
 
     private function personEventInsert(): PDOStatement
