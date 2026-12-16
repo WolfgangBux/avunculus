@@ -198,6 +198,15 @@ class TreeController extends BaseController
                 $newId  = (int) $this->db->lastInsertId();
                 $importer = new GedcomImporter($this->db);
                 $result   = $importer->import(file_get_contents($ged), $newId, [], false, $zipPath);
+                // Links der Personen gehen nicht über GEDCOM – direkt übertragen
+                $links = $this->db->prepare('SELECT person_id, label, url, sort_order FROM person_links l JOIN persons p ON p.id = l.person_id
+                                             WHERE p.tree_id = ? ORDER BY l.person_id, l.sort_order, l.id');
+                $links->execute([$id]);
+                $copy = $this->db->prepare('INSERT INTO person_links (person_id, label, url, sort_order) VALUES (?, ?, ?, ?)');
+                foreach ($links->fetchAll() as $l) {
+                    $to = $importer->importedPersonId("@I{$l['person_id']}@");
+                    if ($to) $copy->execute([$to, $l['label'], $l['url'], $l['sort_order']]);
+                }
                 // Ausgangsperson wird Startperson des neuen Baums
                 if ($startPersonId) $this->db->prepare('UPDATE trees SET start_person_id = ? WHERE id = ?')
                     ->execute([$importer->importedPersonId("@I$startPersonId@"), $newId]);

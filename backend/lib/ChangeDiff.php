@@ -299,6 +299,11 @@ final class ChangeDiff
         }
 
         $items += $this->taskItems('person', $id);
+        $stmt = $this->db->prepare('SELECT id, label, url FROM person_links WHERE person_id = ? ORDER BY sort_order, id');
+        $stmt->execute([$id]);
+        foreach ($stmt->fetchAll() as $l) {
+            $items['link:' . $l['id']] = ['l' => 'link', 'p' => ['' => trim(($l['label'] ? "{$l['label']}: " : '') . $l['url'])]];
+        }
 
         // Medien-Verknüpfungen werden ersetzt → nach Medium vergleichen
         $stmt = $this->db->prepare('SELECT m.id, COALESCE(NULLIF(m.title, \'\'), m.original_name) AS title, pm.is_primary

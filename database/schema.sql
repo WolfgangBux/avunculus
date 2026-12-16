@@ -16,7 +16,7 @@ CREATE TABLE settings (
     name  VARCHAR(64) NOT NULL PRIMARY KEY,
     value TEXT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-INSERT INTO settings (name, value) VALUES ('schema_version', '25');
+INSERT INTO settings (name, value) VALUES ('schema_version', '26');
 
 -- Benutzer; ohne Anmeldung ist man Besucher (sieht nur öffentliche Bäume, Lebende anonymisiert)
 CREATE TABLE users (
@@ -812,6 +812,17 @@ CREATE TABLE family_event_associations (
     FOREIGN KEY (event_id)  REFERENCES family_events(id) ON DELETE CASCADE,
     FOREIGN KEY (person_id) REFERENCES persons(id)       ON DELETE CASCADE,
     INDEX idx_event  (event_id),
+    INDEX idx_person (person_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Links einer Person (z. B. ihr Eintrag bei MyHeritage); werden nie exportiert, nur für Angemeldete sichtbar
+CREATE TABLE person_links (
+    id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    person_id  INT UNSIGNED  NOT NULL,
+    label      VARCHAR(120)  NULL     COMMENT 'Bezeichnung, z. B. MyHeritage',
+    url        VARCHAR(1000) NOT NULL COMMENT 'http(s)-Adresse',
+    sort_order TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    FOREIGN KEY (person_id) REFERENCES persons(id) ON DELETE CASCADE,
     INDEX idx_person (person_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

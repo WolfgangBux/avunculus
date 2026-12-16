@@ -224,8 +224,9 @@ export const citationFromApi = c => ({
 export function personFromApi(person) {
   if (!person) {
     return { sex: '', restriction: [], notes: '', names: [blankName()], events: [blankEvent()],
-             citations: [], associations: [], media: [], tasks: [] }
+             citations: [], associations: [], media: [], tasks: [], identifiers: [], links: [] }
   }
+  const events = (person.events ?? []).map(eventFromApi)
   return {
     sex:         person.sex ?? 'U',
     restriction: (person.restriction ?? '').split(',').map(x => x.trim()).filter(Boolean),
@@ -237,6 +238,7 @@ export function personFromApi(person) {
       role_phrase: str(a.role_phrase), notes: str(a.notes),
     })),
     tasks:       tasksFromApi(person.tasks),
+    links:       (person.links ?? []).map(l => ({ id: l.id ?? null, label: str(l.label), url: str(l.url) })),
     names: (person.names ?? []).length
       ? person.names.map(n => ({
           id: n.id ?? null,
@@ -251,8 +253,14 @@ export function personFromApi(person) {
           })),
         }))
       : [blankName()],
-    events: (person.events ?? []).length
-      ? person.events.map(e => ({
+    // Kennnummern ohne weitere Angaben stehen im Abschnitt „Kennungen“ (PersonIdentifiers), die übrigen bei den Ereignissen
+    identifiers: events.filter(isPlainIdentifier),
+    events: events.some(e => !isPlainIdentifier(e)) ? events.filter(e => !isPlainIdentifier(e)) : (person.events ?? []).length ? [] : [blankEvent()],
+  }
+}
+
+function eventFromApi(e) {
+  return {
           id: e.id ?? null,
           event_type: e.event_type ?? 'EVEN', event_date: str(e.event_date), place_id: e.place_id ?? null,
           event_place: str(e.event_place), event_value: str(e.event_value), event_descriptor: str(e.event_descriptor),
@@ -265,10 +273,23 @@ export function personFromApi(person) {
             id: a.id ?? null, person_id: str(a.person_id), person_label: a.person_id ? str(a.display_name) : '',
             name: str(a.name), role: str(a.role), role_phrase: str(a.role_phrase), notes: str(a.notes),
           })),
-        }))
-      : [blankEvent()],
   }
 }
+
+// ── Kennungen (Kennnummern ohne Datum, Ort, Quellen …) ─────────
+const PLAIN_ID_EMPTY = ['event_date', 'event_place', 'age', 'cause', 'agency', 'religion', 'event_time', 'notes', ...EVENT_EXTRA_FIELDS]
+/** Kennnummer, die nichts als Nummer und Art hat – wie GedcomExporter::isPlainId, ohne die Bedingung an die Nummer */
+export const isPlainIdentifier = e => e.event_type === 'IDNO' && !String(e.event_value ?? '').includes('\n')
+  && PLAIN_ID_EMPTY.every(k => !String(e[k] ?? '').trim()) && !e.place_id && !e.famc_id
+  && !e.citations?.length && !e.media?.length && !e.associations?.length
+export const blankIdentifier = (descriptor = '') => ({ ...blankEvent('IDNO'), id: null, event_descriptor: descriptor })
+/** Kennungen, die gespeichert werden (ohne Nummer entfallen sie) */
+export const filledIdentifiers = list => (list ?? []).filter(i => String(i.event_value ?? '').trim())
+/** Links (nicht exportiert), die gespeichert werden: nur mit http(s)-Adresse */
+export const isLinkUrl   = url => /^https?:\/\/\S+$/i.test(String(url ?? '').trim())
+export const filledLinks = list => (list ?? []).filter(l => isLinkUrl(l.url))
+/** Ereignisse samt Kennungen – so werden sie gesendet, Kennungen am Ende */
+const allEvents = s => [...s.events, ...filledIdentifiers(s.identifiers)]
 
 // ── Formular → API ─────────────────────────────────────────────
 const hasPerson = a => a.person_id !== '' && a.person_id !== null
@@ -294,13 +315,14 @@ export function personToApi(s) {
     media:        s.media.map(m => ({ id: m.id, is_primary: m.is_primary })),
     associations: associationsToApi(s.associations, false),
     tasks:        tasksToApi(s.tasks),
+    links:        filledLinks(s.links).map(l => ({ id: l.id ?? null, label: l.label.trim() || null, url: l.url.trim() })),
     notes:        s.notes,
     names:        s.names.map(n => ({
       ...n,
       citations: filledCitations(n.citations ?? []).map(citationToApi),
       variants:  (n.variants ?? []).filter(isFilledVariant).map(v => ({ ...v })),
     })),
-    events: s.events.map(e => ({
+    events: allEvents(s).map(e => ({
       id:               e.id ?? null,
       event_type:       e.event_type,
       event_date:       toGedcomDate(e.event_date, { period: isPeriodType(e.event_type) }),
@@ -342,7 +364,8 @@ export function sentRows(s) {
     citations:    filledCitations(s.citations),
     associations: s.associations.filter(hasPerson),
     tasks:        filledTasks(s.tasks),
-    events: s.events.map(e => ({
+    links:        filledLinks(s.links),
+    events: allEvents(s).map(e => ({
       row: e, citations: filledCitations(e.citations), associations: e.associations.filter(hasEntry),
     })),
   }
@@ -361,6 +384,7 @@ export function assignIds(rows, data, person) {
     [rows.citations, data.citations, person.citations],
     [rows.associations, data.associations, person.associations],
     [rows.tasks, data.tasks, person.tasks],
+    [rows.links, data.links, person.links],
     [rows.events.map(e => e.row), data.events, events],
   ]
   rows.nameParts.forEach((n, i) => {

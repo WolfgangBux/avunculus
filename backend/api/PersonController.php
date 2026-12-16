@@ -41,7 +41,10 @@ class PersonController extends TreeScopedController
         $person['associated_in'] = $this->fetchAssociatedIn($id);
         $person['media']    = $this->media()->fetch('person', [$id])[$id] ?? [];
         // Aufgaben sind Arbeitsstand der Bearbeiter, nichts für Besucher
-        if (!Auth::isGuest()) $person['tasks'] = $this->tasks()->fetch('person', [$id])[$id] ?? [];
+        if (!Auth::isGuest()) {
+            $person['tasks'] = $this->tasks()->fetch('person', [$id])[$id] ?? [];
+            $person['links'] = $this->fetchLinks($id);
+        }
         return $person;
     }
 
@@ -72,6 +75,7 @@ class PersonController extends TreeScopedController
             if (array_key_exists('media', $data))     $this->media()->save('person', $id, (array) $data['media']);
             if (array_key_exists('associations', $data)) $this->saveAssociations($id, (array) $data['associations']);
             if (array_key_exists('tasks', $data))        $this->tasks()->save('person', $id, $data['tasks']);
+            if (array_key_exists('links', $data))        $this->saveLinks($id, $data['links']);
             $this->db->commit();
         } catch (\Throwable $e) {
             $this->db->rollBack();
@@ -98,6 +102,7 @@ class PersonController extends TreeScopedController
             if (array_key_exists('media', $data))     $this->media()->save('person', $id, (array) $data['media']);
             if (array_key_exists('associations', $data)) $this->saveAssociations($id, (array) $data['associations']);
             if (array_key_exists('tasks', $data))        $this->tasks()->save('person', $id, $data['tasks']);
+            if (array_key_exists('links', $data))        $this->saveLinks($id, $data['links']);
             $this->db->commit();
         } catch (\Throwable $e) {
             $this->db->rollBack();
@@ -153,6 +158,8 @@ class PersonController extends TreeScopedController
             $this->moveCitations('person_citations', 'person_id', $id, $target, 'person_citation_media');
             $this->moveMediaLinks('person_media', 'person_id', $id, $target, true);
             $this->tasks()->move('person', $id, $target);
+            $this->db->prepare('UPDATE person_links SET person_id = ?, sort_order = LEAST(255, sort_order + 100) WHERE person_id = ?')
+                     ->execute([$target, $id]);
 
             // Beziehungen: eigene wandern mit, Verweise auf diese Person zeigen auf die Zielperson; Bezug auf sich selbst entfällt
             $this->db->prepare('UPDATE person_associations SET person_id = ? WHERE person_id = ?')->execute([$target, $id]);
@@ -406,6 +413,30 @@ class PersonController extends TreeScopedController
             'sex'          => $r['sex'],
             'display_name' => $r['display_name'] ?: '–',
         ]), $stmt->fetchAll());
+    }
+
+    /** Links der Person (z. B. Eintrag bei MyHeritage) – werden nicht exportiert */
+    private function fetchLinks(int $personId): array
+    {
+        $stmt = $this->db->prepare('SELECT id, label, url FROM person_links WHERE person_id = ? ORDER BY sort_order, id');
+        $stmt->execute([$personId]);
+        return array_map(fn(array $r) => ['id' => (int) $r['id'], 'label' => $r['label'], 'url' => $r['url']], $stmt->fetchAll());
+    }
+
+    /** Links abgleichen; nur http(s)-Adressen */
+    private function saveLinks(int $personId, mixed $list): void
+    {
+        $sync  = new RowSync($this->db, 'person_links', 'person_id', $personId);
+        $order = 0;
+        foreach (is_array($list) ? $list : [] as $l) {
+            if (!is_array($l)) continue;
+            $url = trim((string) (is_scalar($l['url'] ?? null) ? $l['url'] : ''));
+            if (!preg_match('#^https?://\S+$#i', $url) || mb_strlen($url) > 1000) continue;
+            $label = trim((string) (is_scalar($l['label'] ?? null) ? $l['label'] : ''));
+            $sync->save($l['id'] ?? null, ['label' => $label !== '' ? mb_substr($label, 0, 120) : null, 'url' => $url,
+                                           'sort_order' => min($order++, 255)]);
+        }
+        $sync->deleteRest();
     }
 
     /** Verknüpfte Personen der Person ersetzen; nur Personen aus diesem Baum, nicht sie selbst */
