@@ -208,6 +208,8 @@ final class GedcomImporter
     private ?MediaLinks $links  = null;
     /** @var WeakMap<PDOStatement, string> Einfüge-Anweisung für Quellenangaben → Art ihrer Medien (MediaLinks::KINDS) */
     private WeakMap $citationKinds;
+    /** @var array<string, PDOStatement> vorbereitete Anweisungen nach SQL-Text (stmt()) */
+    private array $stmts = [];
 
     public function __construct(private readonly PDO $db)
     {
@@ -301,7 +303,7 @@ final class GedcomImporter
         $this->mapping = $mapping;
         $this->placeIndex = new PlaceIndex($this->db);
         if ($merge) {
-            $stmt = $this->db->prepare('SELECT id, title FROM sources WHERE tree_id = ?');
+            $stmt = $this->stmt('SELECT id, title FROM sources WHERE tree_id = ?');
             $stmt->execute([$treeId]);
             foreach ($stmt->fetchAll() as $s) {
                 $this->sourceTitles[DuplicateMatcher::normalize($s['title'])] ??= (int) $s['id'];
@@ -309,7 +311,7 @@ final class GedcomImporter
         }
 
         if ($merge) {
-            $stmt = $this->db->prepare('SELECT id, name FROM repositories WHERE tree_id = ?');
+            $stmt = $this->stmt('SELECT id, name FROM repositories WHERE tree_id = ?');
             $stmt->execute([$treeId]);
             foreach ($stmt->fetchAll() as $rp) $this->repoNames[DuplicateMatcher::normalize($rp['name'])] ??= (int) $rp['id'];
         }
@@ -329,11 +331,11 @@ final class GedcomImporter
         PersonQuery::refreshSortNames($this->db, [], $treeId);   // Sortiernamen der neuen und ergänzten Personen
         // Notiz im Kopf → Beschreibung des Stammbaums, wenn er noch keine hat
         if ($this->headNote !== null) {
-            $this->db->prepare("UPDATE trees SET description = ? WHERE id = ? AND (description IS NULL OR description = '')")
+            $this->stmt("UPDATE trees SET description = ? WHERE id = ? AND (description IS NULL OR description = '')")
                      ->execute([self::cut($this->headNote, 65000), $treeId]);
         }
         // Urheberrechtsvermerk und Sprache, wenn der Stammbaum noch keine hat
-        $this->db->prepare("UPDATE trees SET copyright = COALESCE(NULLIF(copyright, ''), ?), language = COALESCE(NULLIF(language, ''), ?) WHERE id = ?")
+        $this->stmt("UPDATE trees SET copyright = COALESCE(NULLIF(copyright, ''), ?), language = COALESCE(NULLIF(language, ''), ?) WHERE id = ?")
                  ->execute([$this->headCopr, self::cut($this->headLang, 40), $treeId]);
         $this->zip?->close();
 
@@ -665,7 +667,7 @@ final class GedcomImporter
     {
         $c = $this->child($o, 'CROP');
         if (!$c) return null;
-        $stmt = $this->db->prepare('SELECT file_name, mime_type, width, height FROM media WHERE id = ?');
+        $stmt = $this->stmt('SELECT file_name, mime_type, width, height FROM media WHERE id = ?');
         $stmt->execute([$mediaId]);
         $m = $stmt->fetch();
         if (!$m || !$m['width'] || !$m['height']) {
@@ -720,7 +722,7 @@ final class GedcomImporter
         $cleanup = function () use ($files): void { foreach ($files as $f) if ($f['src']['tmp'] ?? false) @unlink($f['src']['source']); };
 
         if ($src = $main['src']) {
-            $stmt = $this->db->prepare('SELECT id, mime_type FROM media WHERE tree_id = ? AND checksum = ? LIMIT 1');
+            $stmt = $this->stmt('SELECT id, mime_type FROM media WHERE tree_id = ? AND checksum = ? LIMIT 1');
             $stmt->execute([$this->treeId, sha1_file($src['source'])]);
             if ($found = $stmt->fetch()) {
                 $cleanup();
@@ -759,7 +761,7 @@ final class GedcomImporter
         }
 
         // weitere FILE → media_files
-        $ins = $this->db->prepare('INSERT INTO media_files (media_id, title, file_name, original_name, file_ref, mime_type, media_type,
+        $ins = $this->stmt('INSERT INTO media_files (media_id, title, file_name, original_name, file_ref, mime_type, media_type,
                                                             file_size, width, height, checksum, sort_order)
                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
         foreach ($extras as $i => $f) {
@@ -824,7 +826,7 @@ final class GedcomImporter
     /** Weitere Dateien eines vorhandenen Mediums ohne Datei nachtragen (gleicher Pfad) */
     private function attachExtras(int $mediaId, array $extras): void
     {
-        $stmt = $this->db->prepare('SELECT id FROM media_files WHERE media_id = ? AND file_name IS NULL AND file_ref = ? ORDER BY id LIMIT 1');
+        $stmt = $this->stmt('SELECT id FROM media_files WHERE media_id = ? AND file_name IS NULL AND file_ref = ? ORDER BY id LIMIT 1');
         foreach ($extras as $f) {
             if (!$f['src'] || $f['path'] === '') continue;
             $stmt->execute([$mediaId, $f['path']]);
@@ -851,7 +853,7 @@ final class GedcomImporter
     private function sameMedia(?string $name, ?string $title): ?int
     {
         if ($name === null || $name === '') return null;
-        $stmt = $this->db->prepare('SELECT id FROM media WHERE tree_id = ? AND file_name IS NOT NULL AND original_name = ?
+        $stmt = $this->stmt('SELECT id FROM media WHERE tree_id = ? AND file_name IS NOT NULL AND original_name = ?
                                     AND COALESCE(title, \'\') = ? ORDER BY id LIMIT 1');
         $stmt->execute([$this->treeId, $name, (string) self::cut($title, 300)]);
         return ($id = $stmt->fetchColumn()) !== false ? (int) $id : null;
@@ -861,7 +863,7 @@ final class GedcomImporter
     private function missingMedia(string $path): ?int
     {
         if ($path === '' || mb_strlen($path) > 1000) return null;
-        $stmt = $this->db->prepare('SELECT id FROM media WHERE tree_id = ? AND file_name IS NULL AND file_ref = ? ORDER BY id LIMIT 1');
+        $stmt = $this->stmt('SELECT id FROM media WHERE tree_id = ? AND file_name IS NULL AND file_ref = ? ORDER BY id LIMIT 1');
         $stmt->execute([$this->treeId, $path]);
         return ($id = $stmt->fetchColumn()) !== false ? (int) $id : null;
     }
@@ -871,7 +873,7 @@ final class GedcomImporter
     {
         $title = $this->fullText(($file ? $this->child($file, 'TITL') : null) ?? $this->child($rec, 'TITL') ?? []);
         $date  = $this->value($this->child($rec, 'DATE')) ?: $this->value($this->child($rec, '_DATE'));
-        $this->db->prepare('
+        $this->stmt('
             INSERT INTO media (tree_id, title, file_name, original_name, file_ref, mime_type, media_type, file_size, width, height, checksum, media_date, notes)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ')->execute([
@@ -1033,7 +1035,7 @@ final class GedcomImporter
     {
         if (!$this->placeInfo && !$this->locs) return;
         $index = $this->placeIndex;
-        $fill  = $this->db->prepare('UPDATE places SET latitude = COALESCE(latitude, ?), longitude = COALESCE(longitude, ?),
+        $fill  = $this->stmt('UPDATE places SET latitude = COALESCE(latitude, ?), longitude = COALESCE(longitude, ?),
                                      gov_id = COALESCE(gov_id, ?), place_type = COALESCE(place_type, ?) WHERE id = ?');
         $matched = [];   // places.id → [_LOC-xref, Nr. des passenden Namens]
 
@@ -1043,7 +1045,7 @@ final class GedcomImporter
             $hasMap = $info['lat'] !== null && $info['lon'] !== null;
             $fill->execute([$hasMap ? $info['lat'] : null, $hasMap ? $info['lon'] : null, $info['gov'], null, $id]);
             if ($info['note'] !== null) {
-                $this->db->prepare("UPDATE places SET notes = ? WHERE id = ? AND (notes IS NULL OR notes = '')")
+                $this->stmt("UPDATE places SET notes = ? WHERE id = ? AND (notes IS NULL OR notes = '')")
                          ->execute([self::cut($info['note'], 65000), $id]);
             }
             if ($info['vars']) $this->addPlaceVariants($id, $info['vars']);
@@ -1129,7 +1131,7 @@ final class GedcomImporter
      */
     private function applyPlaceForms(): void
     {
-        $fill = $this->db->prepare("UPDATE places SET place_type = ? WHERE id = ? AND (place_type IS NULL OR place_type = '')");
+        $fill = $this->stmt("UPDATE places SET place_type = ? WHERE id = ? AND (place_type IS NULL OR place_type = '')");
         $done = [];
         foreach ($this->placeForms as $place => $form) {
             $types = array_map('trim', explode(',', $form));
@@ -1153,12 +1155,12 @@ final class GedcomImporter
     private function addPlaceVariants(int $placeId, array $vars): void
     {
         // gleiche Schreibweise nur einmal (5.5.1 schreibt eine Übersetzung als Umschrift – Orte gelten für alle Bäume)
-        $stmt = $this->db->prepare('SELECT LOWER(name), MAX(sort_order) FROM place_names WHERE place_id = ? GROUP BY LOWER(name)');
+        $stmt = $this->stmt('SELECT LOWER(name), MAX(sort_order) FROM place_names WHERE place_id = ? GROUP BY LOWER(name)');
         $stmt->execute([$placeId]);
         $known = [];
         $order = 0;
         foreach ($stmt->fetchAll(PDO::FETCH_NUM) as [$n, $o]) { $known[$n] = true; $order = max($order, (int) $o + 1); }
-        $ins = $this->db->prepare('INSERT INTO place_names (place_id, name, language, variant, method, sort_order) VALUES (?, ?, ?, ?, ?, ?)');
+        $ins = $this->stmt('INSERT INTO place_names (place_id, name, language, variant, method, sort_order) VALUES (?, ?, ?, ?, ?, ?)');
         foreach ($vars as [$variant, $name, $method, $lang]) {
             $key = mb_strtolower($name);
             if (isset($known[$key])) continue;
@@ -1198,7 +1200,7 @@ final class GedcomImporter
                         self::cut($gov, 60), self::cut($type, 60), $placeId]);
         $notes = $this->notesOf($rec);
         $name  = $this->children($rec, 'NAME')[$matched] ?? null;
-        $this->db->prepare("UPDATE places SET notes = COALESCE(NULLIF(notes, ''), ?), religion = COALESCE(religion, ?),
+        $this->stmt("UPDATE places SET notes = COALESCE(NULLIF(notes, ''), ?), religion = COALESCE(religion, ?),
                                               name_language = COALESCE(name_language, ?), name_date = COALESCE(name_date, ?) WHERE id = ?")
                  ->execute([self::cut($notes, 65000), self::cut($this->value($this->child($rec, 'RELI')), 120),
                             self::cut(GedcomTags::languageCode($this->value($this->child($name, 'LANG'))), 40),
@@ -1214,14 +1216,14 @@ final class GedcomImporter
         }
 
         // Ortsarten: die eigene (samt Zeitraum und Quellen), wenn sie die des Orts ist – sonst eine weitere
-        $stmt = $this->db->prepare('SELECT place_type FROM places WHERE id = ?');
+        $stmt = $this->stmt('SELECT place_type FROM places WHERE id = ?');
         $stmt->execute([$placeId]);
         $own = mb_strtolower(trim((string) $stmt->fetchColumn()));
         foreach ($types as $k => $t) {
             $value = self::locType($this->value($t));
             $date  = $this->value($this->child($t, 'DATE'));
             if ($k === $main && $value !== null && mb_strtolower($value) === $own) {
-                $this->db->prepare("UPDATE places SET type_date = COALESCE(type_date, ?) WHERE id = ?")->execute([self::cut($date, 100), $placeId]);
+                $this->stmt("UPDATE places SET type_date = COALESCE(type_date, ?) WHERE id = ?")->execute([self::cut($date, 100), $placeId]);
                 $this->placeCitations($t, $placeId, 'TYPE');
             } elseif ($value !== null) {
                 $this->addPlaceFact($placeId, null, 'TYPE', $value, null, $date, null, $t);
@@ -1229,11 +1231,11 @@ final class GedcomImporter
         }
 
         // weitere Namen samt Abkürzungen und Quellenangaben
-        $stmt = $this->db->prepare('SELECT LOWER(name), id FROM place_names WHERE place_id = ? ORDER BY sort_order, id');
+        $stmt = $this->stmt('SELECT LOWER(name), id FROM place_names WHERE place_id = ? ORDER BY sort_order, id');
         $stmt->execute([$placeId]);
         $known = [];
         foreach ($stmt->fetchAll(PDO::FETCH_NUM) as [$lower, $nid]) $known[$lower] ??= (int) $nid;
-        $ins   = $this->db->prepare('INSERT INTO place_names (place_id, name, language, date_period, sort_order) VALUES (?, ?, ?, ?, ?)');
+        $ins   = $this->stmt('INSERT INTO place_names (place_id, name, language, date_period, sort_order) VALUES (?, ?, ?, ?, ?)');
         $order = count($known);
         foreach ($this->children($rec, 'NAME') as $k => $n) {
             $other = self::cut($this->value($n), 200);
@@ -1262,11 +1264,11 @@ final class GedcomImporter
                                     $tag === 'EVEN' ? $this->notesOf($f) : null, $f);
             }
         }
-        if ($wd !== null) $this->db->prepare('UPDATE places SET wikidata_id = COALESCE(wikidata_id, ?) WHERE id = ?')->execute([$wd, $placeId]);
+        if ($wd !== null) $this->stmt('UPDATE places SET wikidata_id = COALESCE(wikidata_id, ?) WHERE id = ?')->execute([$wd, $placeId]);
 
         // übergeordnete Orte: der Oberort der Ortsliste ohne weitere Angaben ergibt sich aus der Hierarchie; kirchliche
         // Zugehörigkeit nach Jahren ist eine Pfarrei; alles andere wird eine Zugehörigkeit mit Art, Zeitraum und Quellen
-        $stmt = $this->db->prepare('SELECT parent_id FROM places WHERE id = ?');
+        $stmt = $this->stmt('SELECT parent_id FROM places WHERE id = ?');
         $stmt->execute([$placeId]);
         $structural = (int) $stmt->fetchColumn();
         foreach ($this->children($rec, '_LOC') as $l) {
@@ -1281,13 +1283,13 @@ final class GedcomImporter
                 $this->addParish($placeId, $target, ...$years);
                 continue;
             }
-            $stmt = $this->db->prepare('SELECT id FROM place_jurisdictions WHERE place_id = ? AND parent_id = ? AND kind = ? AND date_period <=> ?');
+            $stmt = $this->stmt('SELECT id FROM place_jurisdictions WHERE place_id = ? AND parent_id = ? AND kind = ? AND date_period <=> ?');
             $stmt->execute([$placeId, $target, $kind, self::cut($date, 100)]);
             $jid = (int) $stmt->fetchColumn();
             if (!$jid) {
-                $cnt = $this->db->prepare('SELECT COUNT(*) FROM place_jurisdictions WHERE place_id = ?');
+                $cnt = $this->stmt('SELECT COUNT(*) FROM place_jurisdictions WHERE place_id = ?');
                 $cnt->execute([$placeId]);
-                $this->db->prepare('INSERT INTO place_jurisdictions (place_id, parent_id, kind, date_period, sort_order) VALUES (?, ?, ?, ?, ?)')
+                $this->stmt('INSERT INTO place_jurisdictions (place_id, parent_id, kind, date_period, sort_order) VALUES (?, ?, ?, ?, ?)')
                          ->execute([$placeId, $target, $kind, self::cut($date, 100), min((int) $cnt->fetchColumn(), 255)]);
                 $jid = (int) $this->db->lastInsertId();
             }
@@ -1313,12 +1315,12 @@ final class GedcomImporter
     /** Pfarrei-Zuordnung ergänzen, falls neu */
     private function addParish(int $placeId, int $parishId, ?int $from, ?int $to): void
     {
-        $stmt = $this->db->prepare('SELECT COUNT(*) FROM place_parishes WHERE place_id = ? AND parish_id = ? AND year_from <=> ? AND year_to <=> ?');
+        $stmt = $this->stmt('SELECT COUNT(*) FROM place_parishes WHERE place_id = ? AND parish_id = ? AND year_from <=> ? AND year_to <=> ?');
         $stmt->execute([$placeId, $parishId, $from, $to]);
         if ((int) $stmt->fetchColumn()) return;
-        $cnt = $this->db->prepare('SELECT COUNT(*) FROM place_parishes WHERE place_id = ?');
+        $cnt = $this->stmt('SELECT COUNT(*) FROM place_parishes WHERE place_id = ?');
         $cnt->execute([$placeId]);
-        $this->db->prepare('INSERT INTO place_parishes (place_id, parish_id, year_from, year_to, sort_order) VALUES (?, ?, ?, ?, ?)')
+        $this->stmt('INSERT INTO place_parishes (place_id, parish_id, year_from, year_to, sort_order) VALUES (?, ?, ?, ?, ?)')
                  ->execute([$placeId, $parishId, $from, $to, min((int) $cnt->fetchColumn(), 255)]);
     }
 
@@ -1329,14 +1331,14 @@ final class GedcomImporter
         if ($kind === '–') $kind = '';   // Platzhalter des Exports für eine fehlende, aber vorgeschriebene Art
         $row = [self::cut($value, 250), self::cut($kind, 120), self::cut($date, 100)];
         if ($row[0] === null && $row[1] === null && $notes === null) return;
-        $stmt = $this->db->prepare('SELECT id FROM place_facts WHERE place_id = ? AND place_name_id <=> ? AND fact = ?
+        $stmt = $this->stmt('SELECT id FROM place_facts WHERE place_id = ? AND place_name_id <=> ? AND fact = ?
                                     AND value <=> ? AND kind <=> ? AND date_period <=> ?');
         $stmt->execute([$placeId, $nameId, $fact, ...$row]);
         $id = (int) $stmt->fetchColumn();
         if (!$id) {
-            $cnt = $this->db->prepare('SELECT COUNT(*) FROM place_facts WHERE place_id = ?');
+            $cnt = $this->stmt('SELECT COUNT(*) FROM place_facts WHERE place_id = ?');
             $cnt->execute([$placeId]);
-            $this->db->prepare('INSERT INTO place_facts (place_id, place_name_id, fact, value, kind, date_period, notes, sort_order)
+            $this->stmt('INSERT INTO place_facts (place_id, place_name_id, fact, value, kind, date_period, notes, sort_order)
                                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
                      ->execute([$placeId, $nameId, $fact, ...$row, self::cut($notes, 65000), min((int) $cnt->fetchColumn(), 255)]);
             $id = (int) $this->db->lastInsertId();
@@ -1362,7 +1364,7 @@ final class GedcomImporter
         // feste Werte kommen aus dem Code (Zahlen bzw. Kürzel) und stehen direkt in der Anweisung
         $sql   = fn($v) => $v === null ? 'NULL' : (is_int($v) ? (string) $v : $this->db->quote($v));
         $where = implode(' AND ', array_map(fn($c, $v) => "$c <=> " . $sql($v), array_keys($fixed), $fixed));
-        $q = $this->db->prepare("SELECT source_id, page, MAX(sort_order) AS so FROM $table WHERE $ownerCol = ? AND $where GROUP BY source_id, page");
+        $q = $this->stmt("SELECT source_id, page, MAX(sort_order) AS so FROM $table WHERE $ownerCol = ? AND $where GROUP BY source_id, page");
         $q->execute([$ownerId]);
         $seen  = [];
         $order = 0;
@@ -1370,7 +1372,7 @@ final class GedcomImporter
             $seen[($c['source_id'] ?? '') . '|' . DuplicateMatcher::normalize($c['page'])] = true;
             $order = max($order, (int) $c['so'] + 1);
         }
-        $stmt = $this->db->prepare("INSERT INTO $table (" . implode(', ', array_keys($fixed)) . ", $ownerCol, source_id, page, transcription, url,
+        $stmt = $this->stmt("INSERT INTO $table (" . implode(', ', array_keys($fixed)) . ", $ownerCol, source_id, page, transcription, url,
                                                          entry_date, cited_event, cited_role, notes, quality, sort_order)
                                     VALUES (" . implode(', ', array_map($sql, $fixed)) . ', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
         foreach ($this->children($node, 'SOUR') as $s) {
@@ -1446,7 +1448,7 @@ final class GedcomImporter
     private function existingProfiles(int $treeId): array
     {
         $q = function (string $sql) use ($treeId): array {
-            $stmt = $this->db->prepare($sql);
+            $stmt = $this->stmt($sql);
             $stmt->execute([$treeId]);
             return $stmt->fetchAll();
         };
@@ -1553,7 +1555,7 @@ final class GedcomImporter
         }
 
         $a = $this->address($node);
-        $this->db->prepare('
+        $this->stmt('
             INSERT INTO repositories (tree_id, name, address, postal_code, city, state, country, phone, email, fax, website, notes)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ')->execute([
@@ -1603,7 +1605,7 @@ final class GedcomImporter
             return;
         }
 
-        $this->db->prepare('
+        $this->stmt('
             INSERT INTO sources (tree_id, title, abbreviation, author, publication, repository_id, call_number, media_type,
                                  repository_notes, data_agency, data_notes, source_text, notes)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1625,11 +1627,11 @@ final class GedcomImporter
 
         $id = (int) $this->db->lastInsertId();
         foreach (array_slice($repos, 1) as $i => $row) {
-            $this->db->prepare('INSERT INTO source_repositories (source_id, repository_id, call_number, media_type, notes, sort_order)
+            $this->stmt('INSERT INTO source_repositories (source_id, repository_id, call_number, media_type, notes, sort_order)
                                 VALUES (?, ?, ?, ?, ?, ?)')->execute([$id, ...$row, min($i, 255)]);
         }
         foreach ($this->children($data, 'EVEN') as $i => $ev) {
-            $this->db->prepare('INSERT INTO source_data_events (source_id, events, date_period, place, sort_order) VALUES (?, ?, ?, ?, ?)')
+            $this->stmt('INSERT INTO source_data_events (source_id, events, date_period, place, sort_order) VALUES (?, ?, ?, ?, ?)')
                 ->execute([$id, self::cut($this->value($ev) ?: null, 250), self::cut($this->value($this->child($ev, 'DATE')) ?: null, 100),
                            self::cut($this->value($this->child($ev, 'PLAC')) ?: null, 500), min($i, 255)]);
         }
@@ -1656,7 +1658,7 @@ final class GedcomImporter
         $sex = strtoupper(substr($this->value($this->child($r, 'SEX')), 0, 1));
         if (!in_array($sex, ['M', 'F', 'X', 'U'], true)) $sex = 'U';
 
-        $this->db->prepare('INSERT INTO persons (tree_id, sex, restriction, notes) VALUES (?, ?, ?, ?)')
+        $this->stmt('INSERT INTO persons (tree_id, sex, restriction, notes) VALUES (?, ?, ?, ?)')
             ->execute([$treeId, $sex, GedcomTags::restriction($this->value($this->child($r, 'RESN'))),
                        self::cut($this->notesOf($r), 65000)]);
         $personId = (int) $this->db->lastInsertId();
@@ -1703,20 +1705,20 @@ final class GedcomImporter
         $this->mergedIds[$personId]  = true;
         $this->stats['persons_merged']++;
 
-        $stmt = $this->db->prepare('SELECT sex, restriction, notes FROM persons WHERE id = ?');
+        $stmt = $this->stmt('SELECT sex, restriction, notes FROM persons WHERE id = ?');
         $stmt->execute([$personId]);
         $cur = $stmt->fetch();
 
         // Geschlecht nur setzen, wenn bisher unbekannt
         $sex = strtoupper(substr($this->value($this->child($r, 'SEX')), 0, 1));
         if ($cur['sex'] === 'U' && in_array($sex, ['M', 'F', 'X'], true)) {
-            $this->db->prepare('UPDATE persons SET sex = ? WHERE id = ?')->execute([$sex, $personId]);
+            $this->stmt('UPDATE persons SET sex = ? WHERE id = ?')->execute([$sex, $personId]);
         }
 
         // Datenschutz-Kennzeichen nur setzen, wenn bisher keines
         $resn = GedcomTags::restriction($this->value($this->child($r, 'RESN')));
         if ($resn && !$cur['restriction']) {
-            $this->db->prepare('UPDATE persons SET restriction = ? WHERE id = ?')->execute([$resn, $personId]);
+            $this->stmt('UPDATE persons SET restriction = ? WHERE id = ?')->execute([$resn, $personId]);
         }
 
         // Notizen anhängen, wenn sie noch nicht enthalten sind
@@ -1724,13 +1726,13 @@ final class GedcomImporter
         if ($fileNotes !== null) {
             $curNotes = (string) $cur['notes'];
             if ($curNotes === '' || !str_contains($curNotes, $fileNotes)) {
-                $this->db->prepare('UPDATE persons SET notes = ? WHERE id = ?')
+                $this->stmt('UPDATE persons SET notes = ? WHERE id = ?')
                     ->execute([self::cut($curNotes === '' ? $fileNotes : $curNotes . "\n\n" . $fileNotes, 65000), $personId]);
             }
         }
 
         // Fehlende Namensvarianten ergänzen
-        $stmt = $this->db->prepare('SELECT given_name, surname_prefix, surname, sort_order FROM person_names WHERE person_id = ?');
+        $stmt = $this->stmt('SELECT given_name, surname_prefix, surname, sort_order FROM person_names WHERE person_id = ?');
         $stmt->execute([$personId]);
         $known = [];
         $order = 0;
@@ -1786,7 +1788,7 @@ final class GedcomImporter
             }
         }
 
-        $this->db->prepare('INSERT INTO families (tree_id, notes, restriction) VALUES (?, ?, ?)')
+        $this->stmt('INSERT INTO families (tree_id, notes, restriction) VALUES (?, ?, ?)')
             ->execute([$treeId, self::cut($this->notesOf($r), 65000), GedcomTags::restriction($this->value($this->child($r, 'RESN')))]);
         $familyId = (int) $this->db->lastInsertId();
         if ($r['xref']) $this->famIds[$r['xref']] = $familyId;
@@ -1820,7 +1822,7 @@ final class GedcomImporter
     private function findFamily(int $treeId, array $partnerIds): ?int
     {
         $in   = implode(',', array_fill(0, count($partnerIds), '?'));
-        $stmt = $this->db->prepare("
+        $stmt = $this->stmt("
             SELECT fm.family_id
             FROM family_members fm JOIN families f ON f.id = fm.family_id
             WHERE f.tree_id = ? AND fm.role <> 'CHIL' AND fm.person_id IN ($in)
@@ -1841,11 +1843,11 @@ final class GedcomImporter
 
         $fileNotes = $this->notesOf($r);
         if ($fileNotes !== null) {
-            $this->db->prepare('UPDATE families SET notes = ? WHERE id = ? AND (notes IS NULL OR notes = \'\')')
+            $this->stmt('UPDATE families SET notes = ? WHERE id = ? AND (notes IS NULL OR notes = \'\')')
                 ->execute([self::cut($fileNotes, 65000), $familyId]);
         }
         $resn = GedcomTags::restriction($this->value($this->child($r, 'RESN')));
-        if ($resn !== null) $this->db->prepare('UPDATE families SET restriction = ? WHERE id = ? AND restriction IS NULL')->execute([$resn, $familyId]);
+        if ($resn !== null) $this->stmt('UPDATE families SET restriction = ? WHERE id = ? AND restriction IS NULL')->execute([$resn, $familyId]);
 
         $this->mergeCitations($r, $familyId, 'family_citations',
                               $this->citationInsert('family_citations', 'family_id'), 'family_id');
@@ -1875,7 +1877,7 @@ final class GedcomImporter
             ? ['event_date', 'place_id', 'event_value', 'event_descriptor', 'age', 'cause', 'agency', 'religion', 'event_time', 'notes', ...self::EVENT_EXTRA_COLS]
             : ['event_date', 'place_id', 'event_value', 'event_descriptor', 'husb_age', 'wife_age', 'cause', 'agency', 'religion', 'event_time', 'notes', ...self::EVENT_EXTRA_COLS];
 
-        $stmt = $this->db->prepare('SELECT id, event_type, sort_order, ' . implode(', ', $fields)
+        $stmt = $this->stmt('SELECT id, event_type, sort_order, ' . implode(', ', $fields)
                                  . " FROM $table WHERE $ownerCol = ? ORDER BY sort_order, id");
         $stmt->execute([$ownerId]);
         $existing = $stmt->fetchAll();
@@ -1883,7 +1885,7 @@ final class GedcomImporter
 
         $evtStmt = $isPerson ? $this->personEventInsert() : $this->familyEventInsert();
         $citStmt = $this->citationInsert($citTable);
-        $update  = $this->db->prepare("UPDATE $table SET " . implode(', ', array_map(fn($f) => "$f = ?", $fields))
+        $update  = $this->stmt("UPDATE $table SET " . implode(', ', array_map(fn($f) => "$f = ?", $fields))
                                     . ', date_sort = ?, year_from = ?, year_to = ? WHERE id = ?');
 
         foreach ($r['children'] as $c) {
@@ -1957,7 +1959,7 @@ final class GedcomImporter
         $sources = $this->children($event, 'SOUR');
         if (!$sources) return;
 
-        $q = $this->db->prepare("SELECT source_id, page, MAX(sort_order) AS so FROM $citTable WHERE $ownerCol = ? GROUP BY source_id, page");
+        $q = $this->stmt("SELECT source_id, page, MAX(sort_order) AS so FROM $citTable WHERE $ownerCol = ? GROUP BY source_id, page");
         $q->execute([$eventId]);
         $seen  = [];
         $order = 0;
@@ -2104,7 +2106,6 @@ final class GedcomImporter
             'family_event_associations' => ['event_id', 'person_id'],
             'person_associations'       => ['person_id', 'associate_id'],
         ];
-        $stmts = [];
         $order = [];
         foreach ($this->pendingAssos as $pending) {
             [$table, $ownerId, $ref, $rela, $phrase, $notes] = $pending;
@@ -2116,12 +2117,12 @@ final class GedcomImporter
             $okey = "$table:$ownerId";
             // Beim Import in einen bestehenden Baum: dieselbe Person (denselben Namen) nicht zweimal verknüpfen, hinten anfügen
             if ($this->merge) {
-                $chk = $this->db->prepare($personId ? "SELECT 1 FROM $table WHERE $ownerCol = ? AND $personCol = ?"
+                $chk = $this->stmt($personId ? "SELECT 1 FROM $table WHERE $ownerCol = ? AND $personCol = ?"
                                                     : "SELECT 1 FROM $table WHERE $ownerCol = ? AND $personCol IS NULL AND name = ?");
                 $chk->execute([$ownerId, $personId ?: $name]);
                 if ($chk->fetch()) continue;
                 if (!isset($order[$okey])) {
-                    $max = $this->db->prepare("SELECT COALESCE(MAX(sort_order), -1) FROM $table WHERE $ownerCol = ?");
+                    $max = $this->stmt("SELECT COALESCE(MAX(sort_order), -1) FROM $table WHERE $ownerCol = ?");
                     $max->execute([$ownerId]);
                     $order[$okey] = (int) $max->fetchColumn();
                 }
@@ -2130,7 +2131,7 @@ final class GedcomImporter
             $n = $order[$okey] = ($order[$okey] ?? -1) + 1;
             $params = [$ownerId, $personId, $role, self::cut($phrase, 200), min($n, 255), self::cut($notes, 65000)];
             if ($table !== 'person_associations') $params[] = $name;
-            ($stmts[$table] ??= $this->db->prepare($sql[$table]))->execute($params);
+            $this->stmt($sql[$table])->execute($params);
             $this->stats['associations']++;
         }
         $this->pendingAssos = [];
@@ -2138,10 +2139,22 @@ final class GedcomImporter
 
     // ── Kleine Helfer zum Schreiben ───────────────────────
 
+    /**
+     * Vorbereitete Anweisung zu diesem SQL-Text, je Import nur einmal vorbereitet. Ohne Wiederverwendung kostet
+     * jede Zeile ein eigenes PREPARE beim Datenbankserver – bei 57.000 Personen über 400.000 Rundreisen, ein
+     * Viertel der Importzeit. closeCursor(): Reste einer vorigen Abfrage (fetch() nur der ersten Zeile) verwerfen.
+     */
+    private function stmt(string $sql): PDOStatement
+    {
+        $stmt = $this->stmts[$sql] ??= $this->db->prepare($sql);
+        $stmt->closeCursor();
+        return $stmt;
+    }
+
     /** Name mit Notiz, Quellenangaben und Umschriften (ROMN, FONE, TRAN) anlegen; $n: der Namensknoten */
     private function insertName(int $personId, array $p, int $order, array $n): void
     {
-        $this->db->prepare('
+        $this->stmt('
             INSERT INTO person_names
                 (person_id, name_type, name_type_phrase, name_prefix, given_name, call_name, nickname, surname_prefix, surname, name_suffix,
                  notes, sort_order)
@@ -2164,7 +2177,7 @@ final class GedcomImporter
             if ($kind === 'TRAN' && preg_match('/^und-(Latn(?:-x-(.+))?|x-phonetic(?:-(.+))?)$/', $method, $m)) {
                 [$kind, $method] = [str_starts_with($m[1], 'Latn') ? 'ROMN' : 'FONE', ($m[2] ?? '') ?: ($m[3] ?? '')];
             }
-            $this->db->prepare('
+            $this->stmt('
                 INSERT INTO person_name_variants
                     (name_id, kind, method, name_prefix, given_name, nickname, surname_prefix, surname, name_suffix, sort_order)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -2175,13 +2188,13 @@ final class GedcomImporter
 
     private function insertMembers(int $familyId, array $members): void
     {
-        $stmt = $this->db->prepare('INSERT IGNORE INTO family_members (family_id, person_id, role) VALUES (?, ?, ?)');
+        $stmt = $this->stmt('INSERT IGNORE INTO family_members (family_id, person_id, role) VALUES (?, ?, ?)');
         foreach ($members as [$pid, $role]) $stmt->execute([$familyId, $pid, $role]);
     }
 
     private function personEventInsert(): PDOStatement
     {
-        return $this->db->prepare('
+        return $this->stmt('
             INSERT INTO person_events (person_id, event_type, event_date, date_sort, year_from, year_to, place_id,
                                        event_value, event_descriptor, age, cause, agency, religion, event_time, notes,
                                        address, postal_code, city, state, country, phone, email, fax, website, restriction,
@@ -2242,7 +2255,7 @@ final class GedcomImporter
 
     private function applyFamc(): void
     {
-        $stmt = $this->db->prepare('UPDATE person_events SET famc_id = COALESCE(famc_id, ?), adopted_by = COALESCE(adopted_by, ?) WHERE id = ?');
+        $stmt = $this->stmt('UPDATE person_events SET famc_id = COALESCE(famc_id, ?), adopted_by = COALESCE(adopted_by, ?) WHERE id = ?');
         foreach ($this->pendingFamc as [$eventId, $famc, $by]) {
             if (isset($this->famIds[$famc])) $stmt->execute([$this->famIds[$famc], $by, $eventId]);
         }
@@ -2277,7 +2290,7 @@ final class GedcomImporter
             $pedigree = GedcomTags::pedigree($this->value($this->child($famc, 'PEDI')))
                      ?? $this->relPedigree($famc) ?? $this->childPedigree[$this->value($famc) . '|' . $r['xref']] ?? null;
             if (!$familyId || !$pedigree) continue;
-            $this->db->prepare("UPDATE family_members SET pedigree = ?
+            $this->stmt("UPDATE family_members SET pedigree = ?
                                 WHERE family_id = ? AND person_id = ? AND role = 'CHIL' AND pedigree IS NULL")
                 ->execute([$pedigree, $familyId, $personId]);
         }
@@ -2287,7 +2300,7 @@ final class GedcomImporter
                 $familyId = $this->famIds[$this->value($link)] ?? null;
                 $note     = $this->notesOf($link);
                 if (!$familyId || $note === null) continue;
-                $this->db->prepare("UPDATE family_members SET notes = ? WHERE family_id = ? AND person_id = ? AND $role
+                $this->stmt("UPDATE family_members SET notes = ? WHERE family_id = ? AND person_id = ? AND $role
                                     AND (notes IS NULL OR notes = '')")
                     ->execute([self::cut($note, 65000), $familyId, $personId]);
             }
@@ -2296,7 +2309,7 @@ final class GedcomImporter
         foreach ($this->children($r, 'ADOP') as $adop) {
             $familyId = $this->famIds[$this->value($this->child($adop, 'FAMC'))] ?? null;
             if (!$familyId) continue;
-            $this->db->prepare("UPDATE family_members SET pedigree = 'ADOPTED'
+            $this->stmt("UPDATE family_members SET pedigree = 'ADOPTED'
                                 WHERE family_id = ? AND person_id = ? AND role = 'CHIL' AND pedigree IS NULL")
                 ->execute([$familyId, $personId]);
         }
@@ -2304,7 +2317,7 @@ final class GedcomImporter
 
     private function citationInsert(string $table, string $ownerCol = 'event_id'): PDOStatement
     {
-        $stmt = $this->db->prepare("INSERT INTO $table ($ownerCol, source_id, page, transcription, url,
+        $stmt = $this->stmt("INSERT INTO $table ($ownerCol, source_id, page, transcription, url,
                                                         entry_date, cited_event, cited_role, notes, quality, sort_order)
                                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
         if (isset(MediaLinks::CITATION_KINDS[$table])) $this->citationKinds[$stmt] = MediaLinks::CITATION_KINDS[$table];   // für die Medien der Quellenangabe
@@ -2313,7 +2326,7 @@ final class GedcomImporter
 
     private function familyEventInsert(): PDOStatement
     {
-        return $this->db->prepare('
+        return $this->stmt('
             INSERT INTO family_events (family_id, event_type, event_date, date_sort, year_from, year_to, place_id, event_value, event_descriptor,
                                        husb_age, wife_age, cause, agency, religion, event_time, notes,
                                        address, postal_code, city, state, country, phone, email, fax, website, restriction,

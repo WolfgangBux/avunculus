@@ -70,6 +70,7 @@ final class PlaceIndex
     /** @var array<string, int> Schlüssel (Oberort + Name) → id */
     private array $index = [];
     private bool $loaded = false;
+    private ?PDOStatement $insertStmt = null;   // INSERT eines Ortes (insert(): beim Import tausende Male)
 
     public function __construct(private readonly PDO $db) {}
 
@@ -445,7 +446,7 @@ final class PlaceIndex
     private function insert(?int $parentId, string $name): int
     {
         $full = $parentId !== null ? $name . ', ' . $this->fullName($parentId) : $name;
-        $this->db->prepare('INSERT INTO places (parent_id, name, full_name) VALUES (?, ?, ?)')
+        ($this->insertStmt ??= $this->db->prepare('INSERT INTO places (parent_id, name, full_name) VALUES (?, ?, ?)'))
             ->execute([$parentId, $name, mb_substr($full, 0, 1000)]);
         $id = (int) $this->db->lastInsertId();
         $this->nodes[$id] = ['id' => $id, 'parent_id' => $parentId, 'name' => $name];
