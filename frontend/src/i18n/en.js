@@ -1572,7 +1572,7 @@ export default {
   gedcom: {
     sourceUpload: 'Upload from computer',
     sourceServer: 'From web space',
-    serverHint:   'Large files can be copied by FTP or your host\'s file manager into the folder “{{dir}}” of the installation (next to “backend” and “public”). GEDCOM files (.ged) and ZIP archives with media (.zip, .gdz) then appear here. Media files the GEDCOM file refers to can simply go into the same folder too, also in subfolders. The files stay there until you delete them.',
+    serverHint:   'Large files can be copied by FTP or your host\'s file manager into the folder “{{dir}}” of the installation (next to “backend” and “public”). GEDCOM files (.ged) and ZIP archives with media (.zip, .gdz) then appear here. Media files the GEDCOM file refers to can simply go into the same folder too, also in subfolders. Once the import has succeeded, all files in the import folder can be deleted – the media have been copied by then.',
     serverLoading: 'Looking for files …',
     serverEmpty:  'There is no GEDCOM file in the folder “{{dir}}” yet.',
     serverError:  'The folder could not be read.',

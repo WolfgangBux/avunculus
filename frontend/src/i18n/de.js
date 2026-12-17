@@ -1573,7 +1573,7 @@ export default {
   gedcom: {
     sourceUpload: 'Vom Computer hochladen',
     sourceServer: 'Vom Webspace',
-    serverHint:   'Große Dateien lassen sich per FTP oder im Dateimanager Ihres Hosters in den Ordner „{{dir}}“ der Installation laden (neben „backend“ und „public“). GEDCOM-Dateien (.ged) und ZIP-Archive mit Medien (.zip, .gdz) erscheinen dann hier. Mediendateien, auf die die GEDCOM-Datei verweist, können Sie auch einfach mit in diesen Ordner legen, gern in Unterordnern. Die Dateien bleiben dort liegen, bis Sie sie löschen.',
+    serverHint:   'Große Dateien lassen sich per FTP oder im Dateimanager Ihres Hosters in den Ordner „{{dir}}“ der Installation laden (neben „backend“ und „public“). GEDCOM-Dateien (.ged) und ZIP-Archive mit Medien (.zip, .gdz) erscheinen dann hier. Mediendateien, auf die die GEDCOM-Datei verweist, können Sie auch einfach mit in diesen Ordner legen, gern in Unterordnern. Nach dem erfolgreichen Import können alle Dateien im Importordner wieder gelöscht werden – die Medien sind dann übernommen.',
     serverLoading: 'Suche Dateien …',
     serverEmpty:  'Im Ordner „{{dir}}“ liegt noch keine GEDCOM-Datei.',
     serverError:  'Der Ordner konnte nicht gelesen werden.',

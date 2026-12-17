@@ -53,13 +53,16 @@ final class MediaStore
         $ext  = self::EXT[$mime] ?? strtolower(preg_replace('/[^A-Za-z0-9]/', '', pathinfo($originalName, PATHINFO_EXTENSION)) ?: 'bin');
         $dir  = self::treeDir($treeId);
         if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
-            throw new RuntimeException("Medienordner kann nicht angelegt werden: $dir");
+            // HttpError statt allgemeinem Serverfehler: das kann der Betreiber selbst beheben
+            error_log("[Avunculus] Medienordner kann nicht angelegt werden: $dir");
+            throw new HttpError(500, 'Der Medienordner kann nicht angelegt werden – bitte prüfen, ob der Webserver in „data/media“ schreiben darf.');
         }
         $name   = bin2hex(random_bytes(12)) . '.' . substr($ext, 0, 10);
         $target = "$dir/$name";
         $info   = self::describe($tmpFile, $mime);
         if (!($move ? rename($tmpFile, $target) : copy($tmpFile, $target))) {
-            throw new RuntimeException('Die Datei konnte nicht gespeichert werden.');
+            error_log("[Avunculus] Mediendatei kann nicht gespeichert werden: $tmpFile → $target");
+            throw new HttpError(500, 'Eine Mediendatei konnte nicht gespeichert werden – bitte prüfen, ob der Webserver in „data/media“ schreiben darf und genug Platz frei ist.');
         }
         self::$written[] = $target;
         return ['file_name' => $name, 'mime_type' => $mime, ...$info];
@@ -137,7 +140,8 @@ final class MediaStore
 
     /**
      * Pfadende (klein) → Pfad, für alle Dateien in einem Ordner samt Unterordnern. Versteckte Dateien und
-     * symbolische Links werden übergangen – gefunden wird nur, was wirklich in diesem Ordner liegt.
+     * symbolische Links werden übergangen – gefunden wird nur, was wirklich in diesem Ordner liegt. Unterordner,
+     * die der Webserver nicht lesen darf (FTP-Rechte), werden übersprungen statt den Import abzubrechen.
      */
     public static function indexDir(string $dir): array
     {
@@ -147,7 +151,7 @@ final class MediaStore
         $it = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(
             new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS | FilesystemIterator::UNIX_PATHS),
             fn(SplFileInfo $f) => !str_starts_with($f->getFilename(), '.') && !$f->isLink()
-        ));
+        ), RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
         foreach ($it as $f) {
             if (!$f->isFile()) continue;
             $abs = str_replace('\\', '/', $f->getPathname());
