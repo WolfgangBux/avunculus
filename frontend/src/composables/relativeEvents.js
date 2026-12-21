@@ -3,6 +3,7 @@ import { fetchPersonFamilies } from '../api/families.js'
 import { dateKey, extractYear } from '../gedcom.js'
 import { t } from '../i18n/index.js'
 import { assoRole } from '../format.js'
+import { AFTER_ALL } from '../personModel.js'
 
 const STORAGE_KEY  = 'avunculus.showRelativeEvents'
 const INVOLVED_KEY = 'avunculus.showInvolvedEvents'
@@ -128,15 +129,23 @@ export function useRelativeEvents(personId, events, refresh, associatedIn = () =
 
   /**
    * Eigene Ereignisse in ihrer Reihenfolge, dazwischen die Familienereignisse nach Datum:
-   * jeweils vor dem ersten eigenen Ereignis mit späterem Datum, Undatiertes ans Ende.
+   * jeweils vor dem ersten eigenen Ereignis mit späterem Datum, Undatiertes ans Ende. Tod, Begräbnis … ohne Datum
+   * gelten wie beim Sortieren (sortEventsByDate) als das späteste datierte davon, ohne eines als Lebensende:
+   * alle datierten Familienereignisse stehen dann davor.
    * Zeilen: { evt, ei } für eigene, { rel } für Familienereignisse.
    */
   const rows = computed(() => {
     const rel = list.value
+    const endKeys = events.value.flatMap(e => {
+      const k = AFTER_ALL.includes(e.event_type) ? dateKey(e.event_date) : null
+      return k === null ? [] : [k]
+    })
+    const lifeEnd = endKeys.length ? Math.max(...endKeys) : Infinity
     let next = 0
     const out = []
     events.value.forEach((evt, ei) => {
-      const k = dateKey(evt.event_date)
+      let k = dateKey(evt.event_date)
+      if (k === null && AFTER_ALL.includes(evt.event_type)) k = lifeEnd
       if (k !== null) while (next < rel.length && rel[next].key !== null && rel[next].key < k) out.push({ rel: rel[next++] })
       out.push({ evt, ei })
     })

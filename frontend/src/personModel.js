@@ -413,7 +413,7 @@ const LIFE_ORDER = {
   DEAT: 10, CREM: 11, BURI: 11, PROB: 12,
 }
 const BEFORE_ALL = ['BIRT', 'CHR', 'BAPM']
-const AFTER_ALL  = ['DEAT', 'CREM', 'BURI', 'PROB']
+export const AFTER_ALL = ['DEAT', 'CREM', 'BURI', 'PROB']
 
 /**
  * Ereignisse an Ort und Stelle chronologisch ordnen. Ohne Datum: Geburt/Taufe neben ihr datiertes Gegenstück
