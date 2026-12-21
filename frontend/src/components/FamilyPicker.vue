@@ -8,7 +8,8 @@ import RecordLink from './RecordLink.vue'
 import { t } from '../i18n/index.js'
 
 /**
- * Eingabefeld zur Auswahl einer Familie per Server-Suche über die Namen der Partner („Baumgartner Sachsenhauser“).
+ * Eingabefeld zur Auswahl einer Familie per Server-Suche über die Namen der Partner („Baumgartner Sachsenhauser“)
+ * oder die Familiennummer („123“, „#123“).
  * v-model ist die Familien-ID ('' = keine); label zeigt die Partner einer gewählten Familie an.
  */
 const props = defineProps({

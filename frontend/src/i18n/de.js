@@ -1474,7 +1474,7 @@ export default {
     joinedExisting: 'In die vorhandene Familie von {{name}} eingetragen',
     deleteFamily:  'Familie löschen',
     mergeTitle:    'Zusammenführen',
-    mergePlaceholder: 'Familie wählen, in der diese aufgehen soll („Baumgartner Sachsenhauser“) …',
+    mergePlaceholder: 'Familie wählen, in der diese aufgehen soll („Baumgartner Sachsenhauser“ oder „#123“) …',
     mergeHint:     'Für doppelt erfasste Familien: Partner, Kinder, Ereignisse, Quellenangaben und Medien wandern zur gewählten Familie, Doppeltes entfällt. Haben die Familien verschiedene Partner, erst die Personen zusammenführen.',
     merge:         'Zusammenführen',
     merged:        'Familien zusammengeführt.',

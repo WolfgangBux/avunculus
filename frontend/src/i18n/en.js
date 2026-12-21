@@ -1473,7 +1473,7 @@ export default {
     joinedExisting: 'Added to the existing family of {{name}}',
     deleteFamily:  'Delete family',
     mergeTitle:    'Merge',
-    mergePlaceholder: 'Choose the family this one should be merged into (“Baumgartner Sachsenhauser”) …',
+    mergePlaceholder: 'Choose the family this one should be merged into (“Baumgartner Sachsenhauser” or “#123”) …',
     mergeHint:     'For families entered twice: partners, children, events, citations and media move to the chosen family, duplicates are dropped. If the families have different partners, merge the people first.',
     merge:         'Merge',
     merged:        'Families merged.',

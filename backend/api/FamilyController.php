@@ -50,11 +50,15 @@ class FamilyController extends TreeScopedController
         }
         // partners=1: nur die Namen der Partner (globale Suche „Baumgartner Sachsenhauser“) – sonst auch die der Kinder
         $roles  = !empty($_GET['partners']) ? " AND fm.role IN ('HUSB', 'WIFE')" : '';
-        foreach (array_slice(preg_split('/\s+/', trim((string) ($_GET['q'] ?? '')), -1, PREG_SPLIT_NO_EMPTY), 0, 6) as $tok) {
-            $where   .= " AND EXISTS (SELECT 1 FROM family_members fm JOIN person_names n ON n.person_id = fm.person_id
+        $q      = trim((string) ($_GET['q'] ?? ''));
+        // Familiennummer („123“ oder „#123“): diese Familie als ersten Treffer
+        $byId   = preg_match('/^#?(\d{1,9})$/', $q, $m) ? (int) $m[1] : 0;
+        $or     = $byId ? " OR f.id = $byId" : '';
+        foreach (array_slice(preg_split('/\s+/', $q, -1, PREG_SPLIT_NO_EMPTY), 0, 6) as $tok) {
+            $where   .= " AND (EXISTS (SELECT 1 FROM family_members fm JOIN person_names n ON n.person_id = fm.person_id
                                       JOIN persons sp ON sp.id = fm.person_id
                                       WHERE fm.family_id = f.id$roles" . Privacy::personSql('sp') . "
-                                        AND CONCAT_WS(' ', n.given_name, n.surname_prefix, n.surname) LIKE ?)";
+                                        AND CONCAT_WS(' ', n.given_name, n.surname_prefix, n.surname) LIKE ?)$or)";
             $params[] = '%' . addcslashes($tok, '%_\\') . '%';
         }
 
@@ -66,7 +70,7 @@ class FamilyController extends TreeScopedController
         $stmt = $this->db->prepare("
             SELECT f.id FROM families f
             WHERE f.tree_id = ? $where
-            ORDER BY (
+            ORDER BY f.id = $byId DESC, (
                 SELECT CONCAT_WS(' ', n.surname, n.given_name)
                 FROM family_members fm JOIN person_names n ON n.person_id = fm.person_id
                 WHERE fm.family_id = f.id AND fm.role IN ('HUSB', 'WIFE')

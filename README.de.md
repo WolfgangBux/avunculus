@@ -23,7 +23,7 @@ Diese Seite beschreibt Avunculus für Anwender und für alle, die es auf einem e
   - Ein Ereignis, das bei der falschen Person eingetragen wurde, lässt sich zu einer anderen verschieben oder kopieren, mit Quellenangaben, Originalen, Medien und verknüpften Personen.
   - Alle Formulare speichern beim Tippen. Das Entfernen eines Namens, Ereignisses oder einer Quellenangabe lässt sich rückgängig machen, und das Personenformular ist vollständig mit der Tastatur bedienbar.
 - **Nachnamen-Übersicht** als Einstieg in große Bäume: Nachnamen nach Anfangsbuchstaben mit Anzahl, eine Wolke der häufigsten Namen, alle Träger eines Namens und seine Stämme (die Nachkommen, die den Namen weitergeben, mit ihren Partnern). Beim Tippen in der Suche springt die Liste zum passenden Nachnamen.
-- **Schnellsuche** (Strg+K) nach Personen, Familien, Orten, Quellen und Medien, von überall in der Anwendung. Name und Ort lassen sich kombinieren („Raab Hobelsberg“ findet die Raabs, die in Hobelsberg lebten). Familien findet man über die Namen beider Partner, Personen auch über ihre Nummer.
+- **Schnellsuche** (Strg+K) nach Personen, Familien, Orten, Quellen und Medien, von überall in der Anwendung. Name und Ort lassen sich kombinieren („Raab Hobelsberg“ findet die Raabs, die in Hobelsberg lebten). Familien findet man über die Namen beider Partner, Personen und Familien auch über ihre Nummer.
 - **Erweiterte Suche** mit Filtern nach dem Vorbild von Gramps:
   - Regeln für Name, Geschlecht, Eltern sowie Ereignisse und Merkmale (Art, Jahre, Ort samt seinen Unterorten, Wert, mit oder ohne Quellenangabe),
   - „belegt durch eine Quelle“, wahlweise eine einzelne oder alle, deren Titel einen Text enthält, etwa alle Kirchenbücher einer Pfarrei,
