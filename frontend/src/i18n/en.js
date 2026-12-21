@@ -1167,6 +1167,18 @@ export default {
       typePlaceholder: 'e.g. Reference number (card index) or https://…/',
       value:           'Identifier',
       open:            'Open profile',
+      search: {
+        button:         'Search online',
+        tree:           'family tree',
+        records:        'records',
+        meta:           'metasearch',
+        hint:           'Opens the provider’s search in a new tab, filled in with name, dates and place. These details are sent to the provider; please keep this in mind for living people. Some providers require you to sign in.',
+        noName:         'The person needs a name to search for.',
+        urlPlaceholder: 'Found them? Paste the address of the profile here',
+        take:           'Add',
+        invalid:        'This is not a web address (https://…).',
+        exists:         'This profile has already been added.',
+      },
       placeholders: {
         familysearch: 'e.g. LZ4X-ABC', wikitree: 'e.g. Smith-123', findagrave: 'e.g. 12345678', wikidata: 'e.g. Q42', custom: 'Number',
       },

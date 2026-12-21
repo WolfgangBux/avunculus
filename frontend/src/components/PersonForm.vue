@@ -324,7 +324,7 @@ const relativesTree = () => emit('relatives-tree', { id: personId.value, name: h
       :person-id="personId" @go-person="goPerson" />
 
     <!-- ── Kennungen: FamilySearch, WikiTree … und Nummern aus anderen Programmen ── -->
-    <PersonIdentifiers :key="'i' + formKey" v-model="form.identifiers" v-model:links="form.links" />
+    <PersonIdentifiers :key="'i' + formKey" v-model="form.identifiers" v-model:links="form.links" :person="form" />
 
     <!-- ── Aufgaben: was an dieser Person noch zu tun ist ── -->
     <TaskList :key="'t' + formKey" v-model="form.tasks" id-prefix="ptask" />

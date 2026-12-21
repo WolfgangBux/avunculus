@@ -14,6 +14,11 @@ import { canEdit } from '../auth.js'
 import { focusLast } from '../focusFirst.js'
 import { blankIdentifier, isLinkUrl } from '../personModel.js'
 import { PROVIDERS, providerOf, identifierLabel, identifierUrl } from '../personIds.js'
+import { LOOKUPS, lookupFacts, parseProfileUrl } from '../personLookup.js'
+
+const props = defineProps({
+  person: { type: Object, required: true },   // Formularstand: Namen, Ereignisse, Geschlecht (für die Online-Suche)
+})
 
 const identifiers = defineModel({ type: Array, required: true })
 const links       = defineModel('links', { type: Array, default: () => [] })
@@ -55,6 +60,33 @@ function add() {
   identifiers.value.push(blankIdentifier(PROVIDERS[0].type))
   focusLast(rootEl, '.pid-row-id')
 }
+
+// ── Online suchen: Suchseiten der Anbieter mit den Angaben der Person, gefundenes Profil übernehmen ──
+const searching  = ref(false)
+const facts      = computed(() => searching.value ? lookupFacts(props.person) : null)
+const lookups    = computed(() => !facts.value ? [] : LOOKUPS.filter(l => !l.needs || facts.value[l.needs]).map(l => ({
+  key: l.key, label: l.label + (l.note ? ` (${t('person.identifiers.search.' + l.note)})` : ''), url: l.url(facts.value),
+})))
+const profileUrl = ref('')
+const profileMsg = ref('')   // 'invalid' | 'exists' | ''
+function takeProfile() {
+  const p = parseProfileUrl(profileUrl.value)
+  profileMsg.value = ''
+  if (!p) { profileMsg.value = 'invalid'; return }
+  const exists = p.type
+    ? identifiers.value.some(r => providerOf(r.event_descriptor)?.type === p.type && r.event_value?.trim() === p.value)
+    : links.value.some(l => l.url === p.url)
+  if (exists) { profileMsg.value = 'exists'; return }
+  if (p.type) identifiers.value.push({ ...blankIdentifier(p.type), event_value: p.value })
+  else links.value.push({ id: null, label: p.label, url: p.url })
+  profileUrl.value = ''
+}
+// ganze Profiladresse statt der Nummer in eine Zeile eingefügt: Anbieter und Nummer daraus nehmen
+function adoptUrl(row) {
+  const p = parseProfileUrl(row.event_value)
+  if (p?.type) Object.assign(row, { event_descriptor: p.type, event_value: p.value })
+}
+
 const remove     = i => identifiers.value.splice(i, 1)
 const removeLink = i => links.value.splice(i, 1)
 const linkTitle  = l => l.label || (() => { try { return new URL(l.url).hostname.replace(/^www\./, '') } catch { return l.url } })()
@@ -73,7 +105,7 @@ const shown      = computed(() => canEdit.value || identifiers.value.length || l
         <InputText v-if="providerKey(row) === CUSTOM" v-model.trim="row.event_descriptor" size="small"
           :placeholder="t('person.identifiers.typePlaceholder')" :aria-label="t('person.identifiers.type')" />
         <InputText v-model.trim="row.event_value" size="small" :id="'pid_val' + i" :placeholder="valuePlaceholder(row)"
-          :aria-label="t('person.identifiers.value')" :class="{ 'pid-span-2': providerKey(row) !== CUSTOM }" />
+          :aria-label="t('person.identifiers.value')" :class="{ 'pid-span-2': providerKey(row) !== CUSTOM }" @change="adoptUrl(row)" />
         <a v-if="identifierUrl(row.event_descriptor, row.event_value)" :href="identifierUrl(row.event_descriptor, row.event_value)"
           target="_blank" rel="noopener" class="pid-open" :title="t('person.identifiers.open')" :aria-label="t('person.identifiers.open')">
           <i class="pi pi-external-link" /></a>
@@ -97,6 +129,28 @@ const shown      = computed(() => canEdit.value || identifiers.value.length || l
       <p v-if="!identifiers.length && !links.length" class="field-hint">{{ t('person.identifiers.hint') }}</p>
       <p v-else-if="links.length" class="field-hint">{{ t('person.identifiers.linkHint') }}</p>
       <Button type="button" :label="t('person.identifiers.add')" icon="pi pi-id-card" text size="small" class="slot-add" @click="add" />
+      <Button type="button" :label="t('person.identifiers.search.button')" icon="pi pi-search" text size="small" class="slot-add"
+        :aria-expanded="searching" aria-controls="pid-search" @click="searching = !searching" />
+
+      <div v-if="searching" id="pid-search" class="pid-search">
+        <p v-if="!facts" class="field-hint">{{ t('person.identifiers.search.noName') }}</p>
+        <template v-else>
+          <div class="pid-search-links">
+            <a v-for="l in lookups" :key="l.key" :href="l.url" target="_blank" rel="noopener noreferrer">{{ l.label }}
+              <i class="pi pi-external-link pid-icon" /></a>
+          </div>
+          <p class="field-hint">{{ t('person.identifiers.search.hint') }}</p>
+        </template>
+        <div class="pid-take">
+          <InputText v-model.trim="profileUrl" type="url" size="small" :placeholder="t('person.identifiers.search.urlPlaceholder')"
+            :aria-label="t('person.identifiers.search.urlPlaceholder')" :invalid="profileMsg === 'invalid'"
+            @update:model-value="profileMsg = ''" @keydown.enter.prevent="takeProfile" />
+          <Button type="button" :label="t('person.identifiers.search.take')" icon="pi pi-check" size="small" outlined
+            :disabled="!profileUrl" @click="takeProfile" />
+        </div>
+        <small v-if="profileMsg" :class="profileMsg === 'invalid' ? 'error-msg' : 'field-hint'" role="status">
+          {{ t('person.identifiers.search.' + profileMsg) }}</small>
+      </div>
     </template>
 
     <!-- nur lesen -->
@@ -123,6 +177,13 @@ const shown      = computed(() => canEdit.value || identifiers.value.length || l
 .pid-span-2 { grid-column: span 2; }
 .pid-open { display: inline-flex; justify-content: center; color: var(--color-primary); }
 .pid-icon { font-size: .7rem; }
+.pid-search { margin-top: .4rem; padding: .6rem .75rem; border: 1px solid var(--color-border); border-radius: 6px; }
+.pid-search-links { display: flex; flex-wrap: wrap; gap: .35rem 1rem; }
+.pid-search-links a { white-space: nowrap; color: var(--color-primary); text-decoration: none; }
+.pid-search-links a:hover { text-decoration: underline; }
+.pid-search .field-hint { margin-top: .35rem; }
+.pid-take { display: flex; gap: .4rem; margin-top: .5rem; }
+.pid-take > :first-child { flex: 1; min-width: 0; }
 .view-fields a { word-break: break-all; }
 @media (max-width: 600px) {
   .pid-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 2rem auto; }

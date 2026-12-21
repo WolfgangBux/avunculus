@@ -1167,6 +1167,18 @@ export default {
       typePlaceholder: 'z. B. Referenznummer (Kartei) oder https://…/',
       value:           'Kennung',
       open:            'Profil öffnen',
+      search: {
+        button:         'Online suchen',
+        tree:           'Stammbaum',
+        records:        'Dokumente',
+        meta:           'Metasuche',
+        hint:           'Öffnet die Suche beim Anbieter in einem neuen Tab, ausgefüllt mit Name, Lebensdaten und Ort. Diese Angaben gehen dabei an den Anbieter; bei lebenden Personen bitte bedenken. Manche Anbieter verlangen eine Anmeldung.',
+        noName:         'Zum Suchen braucht die Person einen Namen.',
+        urlPlaceholder: 'Gefunden? Adresse des Profils hier einfügen',
+        take:           'Übernehmen',
+        invalid:        'Das ist keine Internetadresse (https://…).',
+        exists:         'Dieses Profil ist schon eingetragen.',
+      },
       placeholders: {
         familysearch: 'z. B. LZ4X-ABC', wikitree: 'z. B. Huber-123', findagrave: 'z. B. 12345678', wikidata: 'z. B. Q42', custom: 'Nummer',
       },
